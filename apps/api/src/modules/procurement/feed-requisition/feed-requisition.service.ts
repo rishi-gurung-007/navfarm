@@ -3018,10 +3018,8 @@ export class FeedRequisitionService implements OnModuleInit {
         for (const link of links ?? []) {
           if (link.status === 'POSTED' || link.status === 'CANCELLED') continue;
           const shortfall = settled.byTransfer.get(link.transfer_id);
-          // A shortfall its receipt explained is asked to be written off on the transfer under that receipt's reason; nothing
-          // else is (anything unexplained was refused above). Known gap, 26 Nov live check: close() reads in-transit from ledger
-          // rows filed under the transfer no., but event shipments and receipts are filed under their SH-/RC- nos., so it finds
-          // none and posts nothing; the shortfall's value stays in GL Inventory in Transit (1040). Raised with Rishi.
+          // A shortfall its receipt explained is written off on the transfer under that receipt's reason, at the value it holds
+          // in GL Inventory in Transit; nothing else is (anything unexplained was refused above).
           await this.stockTransfers!.close(
             link.transfer_id,
             tenantId,

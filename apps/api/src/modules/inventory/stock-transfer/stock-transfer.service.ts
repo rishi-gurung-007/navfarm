@@ -110,6 +110,9 @@ import { syncRequisitionFulfilment } from '../../procurement/requisition/requisi
 import { assertNoBiologicalAssets } from '../../../common/biological-assets';
 import { lotBalances } from '../inventory-ledger/lot-balance';
 
+/** Four places, as the quantity columns store them. */
+const roundQty = (n: number) => Math.round((n + Number.EPSILON) * 10_000) / 10_000;
+
 const toMysqlTimestamp = (date: Date = new Date()) => {
   return date.toISOString().slice(0, 19).replace('T', ' ');
 };
@@ -3698,9 +3701,15 @@ export class StockTransferService {
         transfer.lines,
         existingLedger,
       );
-      const inTransitTotal = enrichedLines.reduce(
+      const legacyInTransit = enrichedLines.reduce(
         (acc, l) => acc + l.qty_in_transit,
         0,
+      );
+      // Shipments and receipts posted as events (Part E Task 4) are filed in the ledger under their own SH-/RC- nos., not the
+      // transfer no. the history above reads, so what they left In Transit is counted from the events themselves.
+      const eventInTransit = await this.eventInTransit(transfer, tenantId);
+      const inTransitTotal = roundQty(
+        legacyInTransit + eventInTransit.reduce((acc, e) => acc + e.qty, 0),
       );
 
       let closeNote =
@@ -3817,6 +3826,7 @@ export class StockTransferService {
               );
             }
           }
+          await this.clearEventInTransit(transfer, eventInTransit, 'WRITE_OFF', tenantId, userPayload?.userId);
         } else if (body?.returnToSource) {
           const returnReason =
             body.reason?.trim() || 'Returned In-Transit Stock to Source';
@@ -3905,6 +3915,7 @@ export class StockTransferService {
               );
             }
           }
+          await this.clearEventInTransit(transfer, eventInTransit, 'RETURN', tenantId, userPayload?.userId);
         } else {
           throw new BadRequestException(
             `Cannot close Transfer Order while ${inTransitTotal} units are still In Transit. Receive, return to source, or write off in-transit discrepancy first.`,
@@ -3938,5 +3949,140 @@ export class StockTransferService {
 
       return this.findOne(id);
     });
+  }
+  /**
+   * What event shipments still hold In Transit, per shipment line: its quantity less what receipts posted against it, with the
+   * value still in GL In Transit for it (transferShipmentRemainingValue) and the lot/serials not yet received.
+   */
+  private async eventInTransit(
+    transfer: { transfer_id: string; lines: Array<typeof schema.stockTransferLine.$inferSelect> },
+    tenantId: string,
+  ) {
+    const shipmentLines = await this.db
+      .select({
+        shipment_line_id: schema.transferShipmentLine.shipment_line_id,
+        line_id: schema.transferShipmentLine.line_id,
+        quantity: schema.transferShipmentLine.quantity,
+        lot_no: schema.transferShipmentLine.lot_no,
+        serial_no: schema.transferShipmentLine.serial_no,
+        shipment_id: schema.transferShipment.shipment_id,
+        shipment_no: schema.transferShipment.shipment_no,
+      })
+      .from(schema.transferShipmentLine)
+      .innerJoin(
+        schema.transferShipment,
+        eq(schema.transferShipmentLine.shipment_id, schema.transferShipment.shipment_id),
+      )
+      .where(
+        and(
+          eq(schema.transferShipment.transfer_id, transfer.transfer_id),
+          eq(schema.transferShipment.tenant_id, tenantId),
+          isNull(schema.transferShipment.deleted_at),
+        ),
+      );
+    const out: Array<{
+      line: typeof schema.stockTransferLine.$inferSelect;
+      shipmentNo: string;
+      qty: number;
+      value: number;
+      lotNo: string | null;
+      serialNo: string | null;
+    }> = [];
+    const byShipment = new Map<string, Awaited<ReturnType<StockTransferService['receivedAgainstShipment']>>>();
+    for (const sl of shipmentLines ?? []) {
+      if (!byShipment.has(sl.shipment_id))
+        byShipment.set(sl.shipment_id, await this.receivedAgainstShipment(sl.shipment_id, tenantId));
+      const received = byShipment.get(sl.shipment_id)!.get(sl.shipment_line_id) ?? { qty: 0, receiptNos: [] };
+      const qty = roundQty(Number(sl.quantity) - received.qty);
+      if (!(qty > 0)) continue;
+      const line = transfer.lines.find((l) => l.line_id === sl.line_id);
+      if (!line) continue;
+      const value = await this.ledgerService.transferShipmentRemainingValue({
+        tenantId,
+        shipmentNo: sl.shipment_no,
+        lineId: sl.line_id,
+        receiptNos: received.receiptNos,
+      });
+      let serialNo = sl.serial_no;
+      if (serialNo && received.receiptNos.length) {
+        const receivedSerials = new Set(
+          (
+            await this.db
+              .select({ serial_no: schema.transferReceiptLine.serial_no })
+              .from(schema.transferReceiptLine)
+              .where(eq(schema.transferReceiptLine.shipment_line_id, sl.shipment_line_id))
+          )
+            .flatMap((r) => (r.serial_no ?? '').split(','))
+            .map((x) => x.trim())
+            .filter(Boolean),
+        );
+        serialNo =
+          serialNo
+            .split(',')
+            .map((x) => x.trim())
+            .filter((x) => x && !receivedSerials.has(x))
+            .join(', ') || null;
+      }
+      out.push({ line, shipmentNo: sl.shipment_no, qty, value, lotNo: sl.lot_no, serialNo });
+    }
+    return out;
+  }
+
+  /**
+   * Clears what event shipments left In Transit when a transfer is closed: written off at the destination (a receipt into it at
+   * the shipment's remaining value, then the same quantity out as VARIANCE_NEGATIVE), or returned into the source. Filed under
+   * the shipment no., so the value leaves GL In Transit for the shipment that put it there.
+   */
+  private async clearEventInTransit(
+    transfer: { company_id: string; from_warehouse_id: string; to_warehouse_id: string },
+    pending: Awaited<ReturnType<StockTransferService['eventInTransit']>>,
+    mode: 'WRITE_OFF' | 'RETURN',
+    tenantId: string,
+    userId?: string,
+  ) {
+    const today = new Date().toISOString().slice(0, 10);
+    for (const p of pending) {
+      const warehouseId = mode === 'RETURN' ? transfer.from_warehouse_id : transfer.to_warehouse_id;
+      const receipt = await this.ledgerService.writePositiveEntry({
+        tenantId,
+        companyId: transfer.company_id,
+        itemId: p.line.item_id,
+        documentType: 'STOCK_TRANSFER',
+        documentNo: p.shipmentNo,
+        documentLineId: p.line.line_id,
+        postingDate: today,
+        transactionType: 'TRANSFER_RECEIPT',
+        entryType: 'TRANSFER',
+        quantity: p.qty,
+        uom: p.line.uom,
+        rate: p.qty > 0 ? p.value / p.qty : 0,
+        amount: p.value,
+        lotNo: p.lotNo ?? undefined,
+        serialNo: p.serialNo ?? undefined,
+        warehouseId,
+        userId,
+      });
+      await this.glPostingService.postInventoryLedgerEntry(receipt, userId);
+      if (mode === 'RETURN') continue;
+      const loss = await this.ledgerService.writeNegativeEntry({
+        tenantId,
+        companyId: transfer.company_id,
+        itemId: p.line.item_id,
+        documentType: 'STOCK_TRANSFER',
+        documentNo: p.shipmentNo,
+        documentLineId: p.line.line_id,
+        postingDate: today,
+        transactionType: 'VARIANCE_NEGATIVE',
+        entryType: 'NEGATIVE',
+        quantity: p.qty,
+        uom: p.line.uom,
+        lotNo: p.lotNo ?? undefined,
+        serialNo: p.serialNo ?? undefined,
+        warehouseId,
+        userId,
+        sourceLedgerId: receipt.ledger_id,
+      });
+      await this.glPostingService.postInventoryLedgerEntry(loss, userId);
+    }
   }
 }

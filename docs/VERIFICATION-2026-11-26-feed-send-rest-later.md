@@ -212,3 +212,44 @@ Tests: feed-requisition + feed-forecast + stock-transfer, 57 suites, 967
 passed; API typecheck clean outside `src/scripts/`. **Undo:** API stopped,
 `nf_cccshow` dropped and reloaded from the dump, all 190 checksums
 matched, migrations 265.
+
+---
+
+# The transfer close counts event shipments (26 Nov 2026, late)
+
+Rishi's ruling on the GL 1040 residue: **fix the transfer close.**
+`StockTransferService.close` now also counts what event shipments still
+hold In Transit: per shipment line, its quantity less the receipts
+posted against it (`eventInTransit`). With no option it refuses, as it
+always did for transfer-no. ledger rows. With `writeOffInTransit` it
+receives the quantity into the destination at the value the shipment
+still holds In Transit (`transferShipmentRemainingValue`) and writes the
+same quantity out as `VARIANCE_NEGATIVE`. With `returnToSource` it
+receives it back into the source. The rows are filed under the shipment
+no. (`clearEventInTransit`). The existing Stock Transfer "resolve
+in-transit discrepancy" dialog uses the same route, so it now works on
+event-posted transfers too.
+
+Live on `nf_cccshow` (restored from the same dump; the checksums showed
+the database still matched it): REQ-POR100-2026-00001, TR-000035, shipped
+2,000 (SH-2026-0035), received 1,950 with "Spillage in transit"
+(RC-2026-0035), then Close (short) with "Diet changed":
+
+| Ledger row | Qty | Amount | Where |
+|---|---|---|---|
+| SH-2026-0035 TRANSFER_SHIPMENT | −2,000 | −704.80 | MUBIN-DRYSOW |
+| RC-2026-0035 TRANSFER_RECEIPT | 1,950 | 687.18 | PDSD-04 |
+| SH-2026-0035 TRANSFER_RECEIPT (close) | 50 | 17.62 | PDSD-04 |
+| SH-2026-0035 VARIANCE_NEGATIVE (close) | −50 | −17.62 | PDSD-04 |
+
+GL: the close posted Dr 1010 / Cr 1040 17.62, then Dr 5070 Inventory
+Adjustment Loss / Cr 1010 17.62. **1040 nets to 0.0000 for this
+transfer.** TR-000035 `RECEIVED`, remark "Order closed with In-Transit
+Write-Off (50 units): Diet changed (receipt shortfall: Spillage in
+transit)". Requisition `RECEIVED`, closed short.
+
+Tests: feed-requisition + feed-forecast + stock-transfer, 58 suites, 971
+passed (new `stock-transfer.close-events.spec.ts`: refuse, write-off,
+return, and nothing to clear); API typecheck clean outside
+`src/scripts/`. **Undo:** API stopped, `nf_cccshow` reloaded from the
+dump, all 190 checksums matched, migrations 265.
