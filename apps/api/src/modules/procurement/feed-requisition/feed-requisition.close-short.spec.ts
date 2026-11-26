@@ -6,6 +6,7 @@ import { FeedRequisitionService } from './feed-requisition.service';
 function harness(
   state: { fulfilment_status: string | null; short_closed_at?: string | null; qty_shipped: string; qty_received: string },
   transfers: Array<{ transfer_id: string; status: string }> = [{ transfer_id: 'tr-1', status: 'PARTIALLY_RECEIVED' }],
+  receiptReads: unknown[][] = [],
 ) {
   const queue: unknown[][] = [];
   const chain = (rows: unknown[]) => {
@@ -29,7 +30,8 @@ function harness(
     update: jest.fn((table: unknown) => ({ set: (values: unknown) => (updates.push({ table, values }), { where: async () => undefined }) })),
   };
   // closeShort's reads, in order: the requisition and its line totals, the linked transfers.
-  queue.push([{ req_no: 'REQ-1', short_closed_at: null, ...state }], transfers);
+  // Then, for settled shortfalls: the transfer lines with their requisition line totals, and their receipt lines.
+  queue.push([{ req_no: 'REQ-1', short_closed_at: null, ...state }], transfers, ...receiptReads);
   const stockTransfers = { close: jest.fn().mockResolvedValue({}) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const service = new FeedRequisitionService(
@@ -80,6 +82,38 @@ describe('FeedRequisitionService.closeShort', () => {
     // Dispatched parts arrived (nothing is in transit), so they are received, and the loading screen offers nothing more.
     expect(updates.some((u) => u.values.status === 'RECEIVED')).toBe(true);
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'FEED_REQUISITION_CLOSED_SHORT', entityId: 'req-1' }));
+  });
+
+  it('counts a shortfall its receipt explained as settled, and writes it off on the transfer under that reason', async () => {
+    const { service, stockTransfers, updates } = harness(
+      { fulfilment_status: 'PARTIALLY_RECEIVED', qty_shipped: '2000', qty_received: '1950' },
+      [{ transfer_id: 'tr-1', status: 'PARTIALLY_RECEIVED' }],
+      [
+        [{ line_id: 'tl-1', transfer_id: 'tr-1', qty_shipped: '2000', qty_received: '1950' }],
+        [{ line_id: 'tl-1', variance_qty: '50.0000', variance_reason: 'Spillage', created_at: '2026-11-26 10:00:00', receipt_no: 'RC-1' }],
+      ],
+    );
+    await service.closeShort('req-1', { reason: 'Diet changed' }, 't-1', user);
+    expect(stockTransfers.close).toHaveBeenCalledWith('tr-1', 't-1', user, {
+      reason: 'Diet changed (receipt shortfall: Spillage)',
+      writeOffInTransit: true,
+    });
+    expect(updates.find((u) => 'short_close_reason' in u.values)!.values).toMatchObject({ fulfilment_status: 'RECEIVED' });
+  });
+
+  it('still refuses what was shipped after the receipt that explained a shortfall', async () => {
+    const { service, stockTransfers } = harness(
+      { fulfilment_status: 'PARTIALLY_RECEIVED', qty_shipped: '3000', qty_received: '1950' },
+      [{ transfer_id: 'tr-1', status: 'PARTIALLY_RECEIVED' }],
+      [
+        [{ line_id: 'tl-1', transfer_id: 'tr-1', qty_shipped: '3000', qty_received: '1950' }],
+        [{ line_id: 'tl-1', variance_qty: '50.0000', variance_reason: 'Spillage', created_at: '2026-11-26 10:00:00', receipt_no: 'RC-1' }],
+      ],
+    );
+    await expect(service.closeShort('req-1', { reason: 'Diet changed' }, 't-1', user)).rejects.toThrow(
+      '1,000 KG is still on the way: receive it before closing.',
+    );
+    expect(stockTransfers.close).not.toHaveBeenCalled();
   });
 
   it('refuses while feed is in transit', async () => {

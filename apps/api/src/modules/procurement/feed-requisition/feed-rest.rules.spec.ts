@@ -1,4 +1,4 @@
-import { closeShortProblem, loadingSheetNo, openPartPerLine, outstandingKg, restProblem, type LoadingPart } from './feed-rest.rules';
+import { closeShortProblem, loadingSheetNo, openPartPerLine, settledShortfallKg, outstandingKg, restProblem, type LoadingPart } from './feed-rest.rules';
 
 const part = (p: Partial<LoadingPart>): LoadingPart => ({
   part_no: 1,
@@ -108,5 +108,22 @@ describe('openPartPerLine', () => {
       ['rl-1', 'a2'],
       ['rl-2', 'b1'],
     ]);
+  });
+});
+
+describe('settledShortfallKg', () => {
+  it('settles what the latest receipt explained, never more than is in transit, and nothing without a reason', () => {
+    expect(settledShortfallKg([{ inTransitKg: 50, latestReceipt: { varianceKg: 50, varianceReason: 'Spillage' } }])).toBe(50);
+    // Shipped 1,000 more after that receipt: only the explained 50 settles.
+    expect(settledShortfallKg([{ inTransitKg: 1050, latestReceipt: { varianceKg: 50, varianceReason: 'Spillage' } }])).toBe(50);
+    expect(settledShortfallKg([{ inTransitKg: 20, latestReceipt: { varianceKg: 50, varianceReason: 'Spillage' } }])).toBe(20);
+    expect(settledShortfallKg([{ inTransitKg: 50, latestReceipt: { varianceKg: 50, varianceReason: '  ' } }])).toBe(0);
+    expect(settledShortfallKg([{ inTransitKg: 50, latestReceipt: null }])).toBe(0);
+  });
+
+  it('lets a close through once the only shortfall is explained', () => {
+    const ok = { fulfilmentStatus: 'PARTIALLY_RECEIVED', shortClosed: false, reason: 'Diet changed' };
+    expect(closeShortProblem({ ...ok, qtyShipped: 2000, qtyReceived: 1950, settledKg: 50 })).toBeNull();
+    expect(closeShortProblem({ ...ok, qtyShipped: 2000, qtyReceived: 1950 })).toBe('50 KG is still on the way: receive it before closing.');
   });
 });

@@ -166,3 +166,49 @@ assignments are gone.
 leaves `qty_shipped > qty_received`, so Close (short) refuses "still on the
 way" for ever) and issue 7 (owed is computed from `kg_loaded`, the shipment
 quantity is typed separately). Neither was exercised here.
+
+---
+
+# Close (short) counts an explained receipt shortfall as settled (26 Nov 2026, late)
+
+Rishi's ruling on review issue 6: **count it as settled.** A transfer
+line's latest receipt records `variance_qty` (what was still unreceived on
+the line after it) and `variance_reason`. When that receipt gave a reason,
+that much of the line's in-transit is settled, not "on the way"
+(`settledShortfallKg`). Anything shipped after that receipt is still on
+the way and still refuses the close. Close (short) then asks the transfer
+close to write the settled shortfall off under the receipt's reason.
+
+Live on `nf_cccshow` (restored from the same pre-run dump, which the
+checksums showed the database still matched):
+
+- REQ-POR100-2026-00001, one line, 3,000 KG FEED000010 to PDSD-04,
+  TR-000035. Shipped 2,000 (SH-2026-0035), dispatched, received **1,950**
+  with variance reason "Spillage in transit" (RC-2026-0035,
+  `variance_qty` 50). `PARTIALLY_RECEIVED`, line 2,000 shipped / 1,950
+  received.
+- `POST :id/close-short {"reason":"Diet changed"}`: **"Feed requisition
+  closed short."** (Before this change it was refused with "50 KG is still
+  on the way".) Requisition `RECEIVED`/`RECEIVED`; loading sheet
+  `RECEIVED`; TR-000035 `RECEIVED`; audit `FEED_REQUISITION_CLOSED_SHORT`.
+
+**Found, not fixed: the shortfall's value is left in GL 1040.** The
+transfer close wrote nothing off. `StockTransferService.close` reads
+in-transit from `inventory_ledger` rows whose `document_no` is the
+transfer no. (`getLedgerHistory`). Event shipments and receipts are filed
+under their own SH-/RC- nos., so it finds no shipment, counts 0 in
+transit, and its `writeOffInTransit` path never runs. Quantity is already
+right: 2,000 left MUBIN-DRYSOW and 1,950 reached PDSD-04. Value is not:
+Dr 1040 Inventory in Transit 704.80 on the shipment, Cr 687.18 on the
+receipt, so **17.62 stays in 1040**. This is the same for any short
+receipt with a variance on an event-posted transfer, and it predates this
+branch. It also means the transfer close's own in-transit check is no
+second lock for event-posted transfers; the requisition-level check is the
+only one. Needs Rishi's call: either make `close()` read the event
+shipment and receipt rows, or post the variance loss when the receipt
+records it.
+
+Tests: feed-requisition + feed-forecast + stock-transfer, 57 suites, 967
+passed; API typecheck clean outside `src/scripts/`. **Undo:** API stopped,
+`nf_cccshow` dropped and reloaded from the dump, all 190 checksums
+matched, migrations 265.

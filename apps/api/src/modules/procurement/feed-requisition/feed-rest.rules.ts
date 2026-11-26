@@ -63,11 +63,13 @@ export function closeShortProblem(a: {
   shortClosed: boolean;
   qtyShipped: number;
   qtyReceived: number;
+  /** Shipped but never received, and explained by its receipt's variance reason (settledShortfallKg): not on the way. */
+  settledKg?: number;
   reason: string;
 }): string | null {
   if (a.shortClosed) return 'This requisition is already closed.';
   if (a.fulfilmentStatus !== 'PARTIALLY_RECEIVED') return 'Only a partly received requisition can be closed short.';
-  const onTheWay = round4(Number(a.qtyShipped) - Number(a.qtyReceived));
+  const onTheWay = round4(Number(a.qtyShipped) - Number(a.qtyReceived) - Number(a.settledKg ?? 0));
   if (onTheWay > 0) return `${kg(onTheWay)} KG is still on the way: receive it before closing.`;
   if (!a.reason?.trim()) return 'Give a reason for closing short.';
   return null;
@@ -88,4 +90,21 @@ export function openPartPerLine(
       chosen.set(sheet.requisition_line_id, { id: sheet.loading_sheet_id, part: sheet.part_no });
   }
   return new Map([...chosen].map(([line, v]) => [line, v.id]));
+}
+
+/**
+ * What a Close (short) counts as settled rather than still on the way (Rishi, 26 Nov): per transfer line, the shortfall its latest
+ * receipt recorded with a variance reason. That receipt's variance is what was still unreceived on the line when it was posted, so
+ * anything shipped after it is not covered and stays on the way. Never more than the line's own in-transit.
+ */
+export function settledShortfallKg(
+  lines: Array<{ inTransitKg: number; latestReceipt: { varianceKg: number | null; varianceReason: string | null } | null }>,
+): number {
+  let settled = 0;
+  for (const line of lines) {
+    const receipt = line.latestReceipt;
+    if (!receipt?.varianceReason?.trim()) continue;
+    settled += Math.max(0, Math.min(Number(line.inTransitKg) || 0, Number(receipt.varianceKg) || 0));
+  }
+  return round4(settled);
 }

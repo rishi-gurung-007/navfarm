@@ -49,7 +49,7 @@ import { userHasPermission } from '../../../common/permissions';
 import { resolveItemFeedForm } from '../../../common/feed-form';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
-import { closeShortProblem } from './feed-rest.rules';
+import { closeShortProblem, settledShortfallKg } from './feed-rest.rules';
 import { isDuplicateEntry } from '../../../common/filters/http-exception.filter';
 import {
   draftForecastRange,
@@ -2909,6 +2909,67 @@ export class FeedRequisitionService implements OnModuleInit {
   }
 
   /**
+   * The receipt shortfalls a Close (short) counts as settled (settledShortfallKg), per requisition and per transfer: for each
+   * feed transfer line, its in-transit and its latest receipt's recorded variance and reason.
+   */
+  private async settledShortfalls(requisitionId: string, transferIds: string[]) {
+    const byTransfer = new Map<string, { kg: number; reasons: string[] }>();
+    if (!transferIds.length) return { totalKg: 0, byTransfer };
+    const TL = schema.stockTransferLine;
+    const RL = schema.requisitionLine;
+    const lines = await this.db
+      .select({
+        line_id: TL.line_id,
+        transfer_id: TL.transfer_id,
+        qty_shipped: RL.qty_shipped,
+        qty_received: RL.qty_received,
+      })
+      .from(TL)
+      .innerJoin(RL, eq(RL.line_id, TL.requisition_line_id))
+      .where(and(inArray(TL.transfer_id, transferIds), eq(RL.requisition_id, requisitionId)));
+    if (!lines?.length) return { totalKg: 0, byTransfer };
+    const RCL = schema.transferReceiptLine;
+    const RC = schema.transferReceipt;
+    const receipts = await this.db
+      .select({
+        line_id: RCL.line_id,
+        variance_qty: RCL.variance_qty,
+        variance_reason: RCL.variance_reason,
+        created_at: RC.created_at,
+        receipt_no: RC.receipt_no,
+      })
+      .from(RCL)
+      .innerJoin(RC, eq(RC.receipt_id, RCL.receipt_id))
+      .where(and(inArray(RCL.line_id, lines.map((l) => l.line_id)), isNull(RC.deleted_at)));
+    const latest = new Map<string, { variance_qty: string | null; variance_reason: string | null; key: string }>();
+    for (const r of receipts ?? []) {
+      const key = `${r.created_at ?? ''}|${r.receipt_no}`;
+      const current = latest.get(r.line_id);
+      if (!current || key > current.key) latest.set(r.line_id, { ...r, key });
+    }
+    let totalKg = 0;
+    for (const line of lines) {
+      const receipt = latest.get(line.line_id);
+      const kg = settledShortfallKg([
+        {
+          inTransitKg: Number(line.qty_shipped ?? 0) - Number(line.qty_received ?? 0),
+          latestReceipt: receipt
+            ? { varianceKg: receipt.variance_qty == null ? null : Number(receipt.variance_qty), varianceReason: receipt.variance_reason }
+            : null,
+        },
+      ]);
+      if (!(kg > 0)) continue;
+      totalKg += kg;
+      const entry = byTransfer.get(line.transfer_id) ?? { kg: 0, reasons: [] };
+      entry.kg += kg;
+      if (receipt?.variance_reason && !entry.reasons.includes(receipt.variance_reason.trim()))
+        entry.reasons.push(receipt.variance_reason.trim());
+      byTransfer.set(line.transfer_id, entry);
+    }
+    return { totalKg, byTransfer };
+  }
+
+  /**
    * Close (short), plan 2026-11-26-feed-send-rest-later: the requestor ends a partly received requisition at what arrived. The
    * transfer's unshipped balance is cancelled, open loading sheet parts are cancelled so the mill does not send them, and the
    * requisition is RECEIVED with who closed it and why, which frees its silo and feed for a new requisition. Feed still on the
@@ -2937,14 +2998,6 @@ export class FeedRequisitionService implements OnModuleInit {
           .for('update');
         if (!row) throw new NotFoundException(`Requisition '${requisitionId}' not found.`);
         const reason = dto.reason?.trim() ?? '';
-        const problem = closeShortProblem({
-          fulfilmentStatus: row.fulfilment_status,
-          shortClosed: !!row.short_closed_at,
-          qtyShipped: Number(row.qty_shipped),
-          qtyReceived: Number(row.qty_received),
-          reason,
-        });
-        if (problem) throw new BadRequestException(problem);
         // Release can make one transfer per line; each still open has its unshipped balance cancelled. One already POSTED
         // (everything on it received) or CANCELLED has nothing left to close.
         const links = await this.db
@@ -2952,9 +3005,32 @@ export class FeedRequisitionService implements OnModuleInit {
           .from(schema.feedRequisitionTransfer)
           .innerJoin(schema.stockTransfer, eq(schema.stockTransfer.transfer_id, schema.feedRequisitionTransfer.transfer_id))
           .where(and(eq(schema.feedRequisitionTransfer.requisition_id, requisitionId), eq(schema.feedRequisitionTransfer.tenant_id, tenantId)));
-        for (const link of links ?? [])
-          if (link.status !== 'POSTED' && link.status !== 'CANCELLED')
-            await this.stockTransfers!.close(link.transfer_id, tenantId, user, { reason });
+        const settled = await this.settledShortfalls(requisitionId, (links ?? []).map((l) => l.transfer_id));
+        const problem = closeShortProblem({
+          fulfilmentStatus: row.fulfilment_status,
+          shortClosed: !!row.short_closed_at,
+          qtyShipped: Number(row.qty_shipped),
+          qtyReceived: Number(row.qty_received),
+          settledKg: settled.totalKg,
+          reason,
+        });
+        if (problem) throw new BadRequestException(problem);
+        for (const link of links ?? []) {
+          if (link.status === 'POSTED' || link.status === 'CANCELLED') continue;
+          const shortfall = settled.byTransfer.get(link.transfer_id);
+          // A shortfall its receipt explained is asked to be written off on the transfer under that receipt's reason; nothing
+          // else is (anything unexplained was refused above). Known gap, 26 Nov live check: close() reads in-transit from ledger
+          // rows filed under the transfer no., but event shipments and receipts are filed under their SH-/RC- nos., so it finds
+          // none and posts nothing; the shortfall's value stays in GL Inventory in Transit (1040). Raised with Rishi.
+          await this.stockTransfers!.close(
+            link.transfer_id,
+            tenantId,
+            user,
+            shortfall
+              ? { reason: `${reason} (receipt shortfall: ${shortfall.reasons.join('; ')})`, writeOffInTransit: true }
+              : { reason },
+          );
+        }
         const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
         await this.db
           .update(R)
