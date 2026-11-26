@@ -473,11 +473,13 @@ export class FeedLoadingService {
       status: row.status,
       scheduled_qty_kg: Number(row.scheduled_qty_kg),
       kg_loaded: row.kg_loaded == null ? null : Number(row.kg_loaded),
+      shipment_id: row.shipment_id,
     }));
     const [requisition] = await this.db
       .select({
         req_no: schema.requisition.req_no,
         line_seq: schema.requisitionLine.line_seq,
+        qty_shipped: schema.requisitionLine.qty_shipped,
         document_status: schema.requisition.document_status,
         short_closed_at: schema.requisition.short_closed_at,
       })
@@ -490,7 +492,7 @@ export class FeedLoadingService {
       .limit(1)
       .for('update');
     if (!requisition) throw new NotFoundException('Requisition line for the loading sheet was not found.');
-    const owed = outstandingKg(Number(first.mill_approved_qty_kg), parts);
+    const owed = outstandingKg(Number(first.mill_approved_qty_kg), parts, Number(requisition.qty_shipped ?? 0));
     const problem = restProblem({
       documentStatus: requisition.document_status,
       shortClosed: !!requisition.short_closed_at,
@@ -747,6 +749,8 @@ export class FeedLoadingService {
         scheduled_qty_kg: schema.feedLoadingSheet.scheduled_qty_kg,
         kg_loaded: schema.feedLoadingSheet.kg_loaded,
         mill_approved_qty_kg: schema.feedLoadingSheet.mill_approved_qty_kg,
+        shipment_id: schema.feedLoadingSheet.shipment_id,
+        requisition_line_id: schema.feedLoadingSheet.requisition_line_id,
       })
       .from(schema.feedLoadingSheet)
       .where(
@@ -755,6 +759,15 @@ export class FeedLoadingService {
           inArray(schema.feedLoadingSheet.consolidation_line_id, lineIds),
         ),
       );
+    // What each requisition line's shipments carried: what was sent counts from here, not from kg typed as loaded.
+    const requisitionLineIds = [...new Set(rows.map((row) => row.requisition_line_id))];
+    const shippedRows = requisitionLineIds.length
+      ? await this.db
+          .select({ line_id: schema.requisitionLine.line_id, qty_shipped: schema.requisitionLine.qty_shipped })
+          .from(schema.requisitionLine)
+          .where(inArray(schema.requisitionLine.line_id, requisitionLineIds))
+      : [];
+    const shippedByRequisitionLine = new Map((shippedRows ?? []).map((r) => [r.line_id, Number(r.qty_shipped ?? 0)]));
     const owedByLine = new Map<string, number>();
     for (const lineId of lineIds) {
       const read = (allParts ?? []).filter((p) => p.consolidation_line_id === lineId);
@@ -770,7 +783,9 @@ export class FeedLoadingService {
             status: p.status,
             scheduled_qty_kg: Number(p.scheduled_qty_kg),
             kg_loaded: p.kg_loaded == null ? null : Number(p.kg_loaded),
+            shipment_id: p.shipment_id,
           })),
+          shippedByRequisitionLine.get(first.requisition_line_id) ?? 0,
         ),
       );
     }

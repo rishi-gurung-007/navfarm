@@ -1052,6 +1052,8 @@ export class FeedConsolidationService {
         scheduled_qty_kg: S.scheduled_qty_kg,
         kg_loaded: S.kg_loaded,
         mill_approved_qty_kg: S.mill_approved_qty_kg,
+        shipment_id: S.shipment_id,
+        qty_shipped: schema.requisitionLine.qty_shipped,
         production_date: S.production_date,
         requisition_id: S.requisition_id,
         req_no: R.req_no,
@@ -1062,6 +1064,7 @@ export class FeedConsolidationService {
       .from(S)
       .innerJoin(schema.feedConsolidation, eq(schema.feedConsolidation.consolidation_id, S.consolidation_id))
       .innerJoin(R, eq(R.requisition_id, S.requisition_id))
+      .innerJoin(schema.requisitionLine, eq(schema.requisitionLine.line_id, S.requisition_line_id))
       .innerJoin(schema.itemMaster, eq(schema.itemMaster.item_id, S.item_id))
       .leftJoin(farm as any, eq(farm.location_id, S.farm_id))
       .leftJoin(silo as any, eq(silo.location_id, S.destination_silo_id))
@@ -1082,6 +1085,8 @@ export class FeedConsolidationService {
     const rows = [...byLine.values()].flatMap((parts) => {
       const first = parts.find((p) => p.part_no === 1) ?? parts[0];
       const approved = Number(first.mill_approved_qty_kg);
+      // Sent is what the line's shipments carried (review issue 7), not the kg typed as loaded.
+      const sent = Number(first.qty_shipped ?? 0);
       const owed = outstandingKg(
         approved,
         parts.map((p) => ({
@@ -1090,12 +1095,11 @@ export class FeedConsolidationService {
           status: p.status,
           scheduled_qty_kg: Number(p.scheduled_qty_kg),
           kg_loaded: p.kg_loaded == null ? null : Number(p.kg_loaded),
+          shipment_id: p.shipment_id,
         })),
+        sent,
       );
       const open = parts.find((p) => p.status === 'DRAFT' || p.status === 'LOADED') ?? null;
-      const sent = parts
-        .filter((p) => p.status === 'DISPATCHED' || p.status === 'RECEIVED')
-        .reduce((sum, p) => sum + Number(p.kg_loaded ?? 0), 0);
       if (!(owed > 0) && !(open && first !== open)) return [];
       return [
         {
@@ -1107,7 +1111,7 @@ export class FeedConsolidationService {
           item_code: first.item_code,
           mill_approved_kg: approved,
           sent_kg: Math.round(sent * 10_000) / 10_000,
-          outstanding_kg: Math.round((approved - sent) * 10_000) / 10_000,
+          outstanding_kg: Math.max(0, Math.round((approved - sent) * 10_000) / 10_000),
           first_production_date: day(first.production_date),
           open_part: open && open.part_no > 1
             ? { loading_sheet_id: open.loading_sheet_id, loading_sheet_no: open.loading_sheet_no, production_date: day(open.production_date), status: open.status }

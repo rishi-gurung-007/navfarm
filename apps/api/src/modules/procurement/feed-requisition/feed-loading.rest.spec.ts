@@ -57,7 +57,7 @@ describe('FeedLoadingService — send the rest', () => {
     shipment_no: 'SH-2026-0035',
     status: 'DISPATCHED',
   };
-  const requisition = { req_no: 'REQ-MUL100-2026-00002', line_seq: 10000, document_status: 'RELEASED', short_closed_at: null };
+  const requisition = { req_no: 'REQ-MUL100-2026-00002', line_seq: 10000, qty_shipped: '2000.0000', document_status: 'RELEASED', short_closed_at: null };
   const item = { item_code: 'FEED000010' };
   /** scheduleRest's reads, in order: the sheet, the line's parts, the requisition and its line, the item. */
   const reads = (parts: unknown[] = [part1]) => queue.push([part1], parts, [requisition], [item]);

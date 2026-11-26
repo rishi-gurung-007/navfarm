@@ -11,10 +11,11 @@ export interface LoadingPart {
   status: string;
   scheduled_qty_kg: number;
   kg_loaded: number | null;
+  /** Set once a shipment is posted on the part (linkShipment). */
+  shipment_id?: string | null;
 }
 
 const OPEN = new Set(['DRAFT', 'LOADED']);
-const SENT = new Set(['DISPATCHED', 'RECEIVED']);
 const round4 = (n: number) => Math.round((n + Number.EPSILON) * 10_000) / 10_000;
 const kg = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 4 });
 
@@ -24,16 +25,17 @@ export function loadingSheetNo(reqNo: string, lineSeq: number, partNo = 1): stri
 }
 
 /**
- * What the mill still owes on a line: approved, less what sent parts loaded and what open parts are scheduled to carry.
- * A cancelled part carries nothing.
+ * What the mill still owes on a line (Rishi, 26 Nov, review issue 7: from what was shipped, not what was typed as loaded):
+ * approved, less what the line's shipments carried (the requisition line's qty_shipped), less what open parts with no shipment
+ * yet are scheduled to carry. An open part that already carries a shipment is in the shipped quantity. A cancelled part carries
+ * nothing.
  */
-export function outstandingKg(millApprovedKg: number, parts: LoadingPart[]): number {
-  const taken = parts.reduce((sum, p) => {
-    if (SENT.has(p.status)) return sum + Number(p.kg_loaded ?? 0);
-    if (OPEN.has(p.status)) return sum + Number(p.scheduled_qty_kg ?? 0);
-    return sum;
-  }, 0);
-  return Math.max(0, round4(Number(millApprovedKg) - taken));
+export function outstandingKg(millApprovedKg: number, parts: LoadingPart[], shippedKg: number): number {
+  const scheduled = parts.reduce(
+    (sum, p) => (OPEN.has(p.status) && !p.shipment_id ? sum + Number(p.scheduled_qty_kg ?? 0) : sum),
+    0,
+  );
+  return Math.max(0, round4(Number(millApprovedKg) - Number(shippedKg || 0) - scheduled));
 }
 
 /** Why the mill cannot schedule the rest now, or null. One open part at a time, so the same kilograms are never scheduled twice. */

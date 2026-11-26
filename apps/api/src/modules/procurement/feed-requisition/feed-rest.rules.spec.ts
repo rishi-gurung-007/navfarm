@@ -10,22 +10,32 @@ const part = (p: Partial<LoadingPart>): LoadingPart => ({
 });
 
 describe('outstandingKg', () => {
+  it('takes what was sent from the shipped quantity, not what was typed as loaded', () => {
+    // Part 1 says 2,000 loaded but the shipment carried 1,950: 1,050 is still owed.
+    expect(outstandingKg(3000, [part({ kg_loaded: 2000, shipment_id: 'sh-1' })], 1950)).toBe(1050);
+  });
+
   it('never schedules more than approved', () => {
-    expect(outstandingKg(3000, [part({})])).toBe(1000);
+    expect(outstandingKg(3000, [part({ shipment_id: 'sh-1' })], 2000)).toBe(1000);
     expect(
-      outstandingKg(3000, [part({}), part({ part_no: 2, status: 'DRAFT', scheduled_qty_kg: 1000, kg_loaded: null })]),
+      outstandingKg(3000, [part({ shipment_id: 'sh-1' }), part({ part_no: 2, status: 'DRAFT', scheduled_qty_kg: 1000, kg_loaded: null })], 2000),
     ).toBe(0);
   });
 
-  it('counts a received part by what was loaded and leaves out a cancelled one', () => {
-    expect(outstandingKg(3000, [part({ status: 'RECEIVED' })])).toBe(1000);
+  it('does not count an open part twice once its shipment is posted', () => {
+    const open = part({ part_no: 2, status: 'LOADED', scheduled_qty_kg: 1000, kg_loaded: 1000, shipment_id: 'sh-2' });
+    expect(outstandingKg(3000, [part({ shipment_id: 'sh-1' }), open], 3000)).toBe(0);
+    expect(outstandingKg(3000, [part({ shipment_id: 'sh-1' }), { ...open, shipment_id: null }], 2000)).toBe(0);
+  });
+
+  it('leaves out a cancelled part', () => {
     expect(
-      outstandingKg(3000, [part({}), part({ part_no: 2, status: 'CANCELLED', scheduled_qty_kg: 1000, kg_loaded: null })]),
+      outstandingKg(3000, [part({ shipment_id: 'sh-1' }), part({ part_no: 2, status: 'CANCELLED', scheduled_qty_kg: 1000, kg_loaded: null })], 2000),
     ).toBe(1000);
   });
 
   it('is never below zero', () => {
-    expect(outstandingKg(3000, [part({ kg_loaded: 3000.00001 })])).toBe(0);
+    expect(outstandingKg(3000, [part({})], 3000.00001)).toBe(0);
   });
 });
 

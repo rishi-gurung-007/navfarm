@@ -253,3 +253,41 @@ passed (new `stock-transfer.close-events.spec.ts`: refuse, write-off,
 return, and nothing to clear); API typecheck clean outside
 `src/scripts/`. **Undo:** API stopped, `nf_cccshow` reloaded from the
 dump, all 190 checksums matched, migrations 265.
+
+---
+
+# What is owed comes from what was shipped (26 Nov 2026, late)
+
+Rishi's ruling on review issue 7: **use the shipped quantity.**
+`outstandingKg(approved, parts, shippedKg)` is now approved, less the
+requisition line's `qty_shipped`, less what open parts with no shipment
+yet are scheduled to carry. An open part that already carries a shipment
+is in `qty_shipped`, so it is not counted twice. `kg_loaded` no longer
+decides what is owed. The Loading screen (`decorate`), Send the rest
+(`scheduleRest`) and Still owed (`outstanding()`, whose `sent_kg` is now
+`qty_shipped`) all use it.
+
+Live on `nf_cccshow` (same dump, checksums still matched first):
+REQ-POR100-2026-00001, 3,000 KG FEED000010 to PDSD-04.
+
+- Shipped **1,950** (SH-2026-0035), then recorded **2,000** loaded and
+  dispatched. `qty_shipped` 1,950, `kg_loaded` 2,000.
+- Loading screen owed **1,050**; Still owed `sent_kg` 1,950,
+  `outstanding_kg` 1,050. (Before: 1,000, from `kg_loaded`.)
+- Send the rest on 30 Nov: part 2 scheduled **1,050**.
+- Shipped 1,050 (SH-2026-0036) while part 2 was still DRAFT: owed stayed
+  **0**, so the shipment was not counted twice. Loaded and dispatched part
+  2.
+- Received 1,950 and then 1,050. The first needed a variance reason,
+  because the existing receipt rule counts the whole line's shipped
+  quantity, including the second shipment still on the road. Requisition
+  `RECEIVED`/`RECEIVED`, 3,000 shipped and received, both parts
+  `RECEIVED`, Still owed `[]`. With the old rule the mill would have sent
+  only 1,000 more: 2,950 in all, left partly received.
+
+Tests: feed-requisition + feed-forecast + stock-transfer, 58 suites, 974
+passed; API typecheck clean outside `src/scripts/`. **Undo:** API
+stopped, `nf_cccshow` reloaded from the dump, all 190 checksums matched,
+migrations 265.
+
+All final-review findings are now fixed or ruled on.
