@@ -189,6 +189,20 @@ export class FeedRequisitionController {
     };
   }
 
+  @Get('consolidations/outstanding')
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'view')
+  async getOutstandingConsolidations(@Req() req: any) {
+    const data = await this.consolidations!.outstanding(
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return {
+      success: true,
+      message: 'What the mill still owes, oldest first.',
+      data,
+    };
+  }
+
   @Get('consolidations/:id')
   @RequirePermission('PROCUREMENT', 'REQUISITION', 'view')
   async getConsolidation(

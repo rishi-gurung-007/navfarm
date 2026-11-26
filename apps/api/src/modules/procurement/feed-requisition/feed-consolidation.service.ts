@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/mysql-core';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
@@ -29,6 +30,7 @@ import type {
   FeedConsolidationQueryDto,
 } from './dto/feed-requisition.dto';
 import { activeBinAssignments } from './feed-bin-assignments.query';
+import { outstandingKg } from './feed-rest.rules';
 import { resolveLoadingBinId } from './feed-requisition-transfer.rules';
 import {
   FeedLoadingService,
@@ -1026,6 +1028,95 @@ export class FeedConsolidationService {
         lineCount: selected.length,
       };
     });
+  }
+
+  /**
+   * Still owed (plan 2026-11-26-feed-send-rest-later): every finalized line the mill has not sent in full, on a requisition that is
+   * still open, oldest production date first, so the earlier requirement is sent before the day's new ones. Each row says what was
+   * approved and sent, what is owed, and the part being loaded now, if any.
+   */
+  async outstanding(tenantId: string, user: User) {
+    const farmIds = await this.allowedFarmIds(tenantId, user);
+    if (!farmIds.length) return [];
+    const S = schema.feedLoadingSheet;
+    const R = schema.requisition;
+    const farm = alias(schema.locationMaster, 'owed_farm');
+    const silo = alias(schema.locationMaster, 'owed_silo');
+    const sheets = await this.db
+      .select({
+        consolidation_line_id: S.consolidation_line_id,
+        loading_sheet_id: S.loading_sheet_id,
+        loading_sheet_no: S.loading_sheet_no,
+        part_no: S.part_no,
+        status: S.status,
+        scheduled_qty_kg: S.scheduled_qty_kg,
+        kg_loaded: S.kg_loaded,
+        mill_approved_qty_kg: S.mill_approved_qty_kg,
+        production_date: S.production_date,
+        requisition_id: S.requisition_id,
+        req_no: R.req_no,
+        farm_code: farm.location_code,
+        silo_code: silo.location_code,
+        item_code: schema.itemMaster.item_code,
+      })
+      .from(S)
+      .innerJoin(schema.feedConsolidation, eq(schema.feedConsolidation.consolidation_id, S.consolidation_id))
+      .innerJoin(R, eq(R.requisition_id, S.requisition_id))
+      .innerJoin(schema.itemMaster, eq(schema.itemMaster.item_id, S.item_id))
+      .leftJoin(farm as any, eq(farm.location_id, S.farm_id))
+      .leftJoin(silo as any, eq(silo.location_id, S.destination_silo_id))
+      .where(
+        and(
+          eq(S.tenant_id, tenantId),
+          inArray(S.farm_id, farmIds),
+          eq(schema.feedConsolidation.status, 'CONSOLIDATED'),
+          sql`COALESCE(${R.document_status}, '') <> 'RECEIVED'`,
+          isNull(R.short_closed_at),
+          isNull(R.deleted_at),
+        ),
+      )
+      .orderBy(S.consolidation_line_id, S.part_no);
+    const byLine = new Map<string, typeof sheets>();
+    for (const sheet of sheets) byLine.set(sheet.consolidation_line_id, [...(byLine.get(sheet.consolidation_line_id) ?? []), sheet]);
+    const day = (d: unknown) => (d == null ? null : String(d).slice(0, 10));
+    const rows = [...byLine.values()].flatMap((parts) => {
+      const first = parts.find((p) => p.part_no === 1) ?? parts[0];
+      const approved = Number(first.mill_approved_qty_kg);
+      const owed = outstandingKg(
+        approved,
+        parts.map((p) => ({
+          part_no: p.part_no,
+          loading_sheet_no: p.loading_sheet_no,
+          status: p.status,
+          scheduled_qty_kg: Number(p.scheduled_qty_kg),
+          kg_loaded: p.kg_loaded == null ? null : Number(p.kg_loaded),
+        })),
+      );
+      const open = parts.find((p) => p.status === 'DRAFT' || p.status === 'LOADED') ?? null;
+      const sent = parts
+        .filter((p) => p.status === 'DISPATCHED' || p.status === 'RECEIVED')
+        .reduce((sum, p) => sum + Number(p.kg_loaded ?? 0), 0);
+      if (!(owed > 0) && !(open && first !== open)) return [];
+      return [
+        {
+          requisition_id: first.requisition_id,
+          req_no: first.req_no,
+          farm_code: first.farm_code ?? null,
+          silo_code: first.silo_code ?? null,
+          item_code: first.item_code,
+          mill_approved_kg: approved,
+          sent_kg: Math.round(sent * 10_000) / 10_000,
+          outstanding_kg: Math.round((approved - sent) * 10_000) / 10_000,
+          first_production_date: day(first.production_date),
+          open_part: open && open.part_no > 1
+            ? { loading_sheet_id: open.loading_sheet_id, loading_sheet_no: open.loading_sheet_no, production_date: day(open.production_date), status: open.status }
+            : null,
+        },
+      ];
+    });
+    return rows.sort(
+      (a, b) => String(a.first_production_date ?? '').localeCompare(String(b.first_production_date ?? '')) || a.req_no.localeCompare(b.req_no),
+    );
   }
 
   async list(query: FeedConsolidationQueryDto, tenantId: string, user: User) {
