@@ -19,9 +19,8 @@ import type {
   UpdateFeedLoadingSheetDto,
 } from './dto/feed-requisition.dto';
 
-/** Row 60: LOAD-<Req No>-<Line No>. */
-export const loadingSheetNo = (reqNo: string, lineSeq: number) =>
-  `LOAD-${reqNo}-${lineSeq}`;
+import { loadingSheetNo } from './feed-rest.rules';
+export { loadingSheetNo };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
