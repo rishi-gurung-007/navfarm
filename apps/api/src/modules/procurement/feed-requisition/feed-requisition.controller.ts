@@ -36,6 +36,7 @@ import {
   UpdateFeedLoadingSheetDto,
   DispatchFeedLoadingSheetDto,
   ScheduleRestDto,
+  CloseShortDto,
 } from './dto/feed-requisition.dto';
 import { FeedConsolidationService } from './feed-consolidation.service';
 import { FeedLoadingService } from './feed-loading.service';
@@ -500,6 +501,26 @@ export class FeedRequisitionController {
       req.user,
     );
     return { success: true, message: 'Feed requisition released.', data };
+  }
+
+  @Post(':id/close-short')
+  @HttpCode(200)
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'create')
+  @ApiOperation({
+    summary: 'Close (short): end a partly received feed requisition at what arrived',
+  })
+  async closeShort(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CloseShortDto,
+    @Req() req: any,
+  ) {
+    const data = await this.feedRequisitions.closeShort(
+      id,
+      dto,
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return { success: true, message: 'Feed requisition closed short.', data };
   }
 
   @Post(':id/shipments')

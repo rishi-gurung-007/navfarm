@@ -125,6 +125,14 @@ export class ScheduleRestDto {
   productionDate!: string;
 }
 
+/** Close (short), plan 2026-11-26-feed-send-rest-later: why the requestor ends a partly received requisition. */
+export class CloseShortDto {
+  @ApiProperty({ description: 'Why the rest is no longer wanted' })
+  @IsString()
+  @MaxLength(500)
+  reason!: string;
+}
+
 export class AutoDraftFeedRequisitionDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() farmId?: string;
   @ApiPropertyOptional({

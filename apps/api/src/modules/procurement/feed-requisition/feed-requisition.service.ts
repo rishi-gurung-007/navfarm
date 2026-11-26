@@ -46,6 +46,8 @@ import { isFarmBoundUserType } from '../../../common/user-type-hierarchy';
 import { userHasPermission } from '../../../common/permissions';
 import { resolveItemFeedForm } from '../../../common/feed-form';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
+import { AuditLogService } from '../../system/audit-log/audit-log.service';
+import { closeShortProblem } from './feed-rest.rules';
 import { isDuplicateEntry } from '../../../common/filters/http-exception.filter';
 import {
   draftForecastRange,
@@ -128,6 +130,7 @@ import {
   UpdateFeedRequisitionDto,
   FeedRequisitionReceiptDto,
   FeedRequisitionShipmentDto,
+  CloseShortDto,
 } from './dto/feed-requisition.dto';
 import { activeBinAssignments as activeBinAssignmentsQuery } from './feed-bin-assignments.query';
 import {
@@ -258,6 +261,7 @@ export class FeedRequisitionService implements OnModuleInit {
     private readonly feedSettings: FeedSettingsService,
     @Optional() private readonly stockTransfers?: StockTransferService,
     @Optional() private readonly loading?: FeedLoadingService,
+    @Optional() private readonly audit?: AuditLogService,
   ) {}
 
   private get db(): MySql2Database<typeof schema> {
@@ -2894,6 +2898,85 @@ export class FeedRequisitionService implements OnModuleInit {
           shipment.shipment_no,
           tenantId,
         );
+      return this.readView(requisitionId, tenantId, user);
+    });
+  }
+
+  /**
+   * Close (short), plan 2026-11-26-feed-send-rest-later: the requestor ends a partly received requisition at what arrived. The
+   * transfer's unshipped balance is cancelled, open loading sheet parts are cancelled so the mill does not send them, and the
+   * requisition is RECEIVED with who closed it and why, which frees its silo and feed for a new requisition. Feed still on the
+   * road is received first, never written off here.
+   */
+  async closeShort(requisitionId: string, dto: CloseShortDto, tenantId: string, user: UserCtx) {
+    const { farmId, companyId } = await this.resolveOwnFarm(requisitionId, tenantId, user);
+    return this.forecast.withFarmScope(farmId, companyId, async () => {
+      if (!this.stockTransfers)
+        throw new InternalServerErrorException('Stock transfer service is unavailable.');
+      await withTenantTransaction(this.cls, async () => {
+        const R = schema.requisition;
+        const L = schema.requisitionLine;
+        const [row] = await this.db
+          .select({
+            req_no: R.req_no,
+            fulfilment_status: R.fulfilment_status,
+            short_closed_at: R.short_closed_at,
+            qty_shipped: sql<string>`COALESCE(SUM(${L.qty_shipped}), 0)`,
+            qty_received: sql<string>`COALESCE(SUM(${L.qty_received}), 0)`,
+          })
+          .from(R)
+          .innerJoin(L, eq(L.requisition_id, R.requisition_id))
+          .where(and(eq(R.requisition_id, requisitionId), eq(R.tenant_id, tenantId)))
+          .groupBy(R.requisition_id, R.req_no, R.fulfilment_status, R.short_closed_at)
+          .for('update');
+        if (!row) throw new NotFoundException(`Requisition '${requisitionId}' not found.`);
+        const reason = dto.reason?.trim() ?? '';
+        const problem = closeShortProblem({
+          fulfilmentStatus: row.fulfilment_status,
+          shortClosed: !!row.short_closed_at,
+          qtyShipped: Number(row.qty_shipped),
+          qtyReceived: Number(row.qty_received),
+          reason,
+        });
+        if (problem) throw new BadRequestException(problem);
+        const [link] = await this.db
+          .select({ transfer_id: schema.feedRequisitionTransfer.transfer_id })
+          .from(schema.feedRequisitionTransfer)
+          .where(and(eq(schema.feedRequisitionTransfer.requisition_id, requisitionId), eq(schema.feedRequisitionTransfer.tenant_id, tenantId)))
+          .limit(1);
+        if (link) await this.stockTransfers!.close(link.transfer_id, tenantId, user, { reason });
+        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        await this.db
+          .update(R)
+          .set({
+            fulfilment_status: 'RECEIVED',
+            document_status: 'RECEIVED',
+            short_closed_at: now,
+            short_closed_by: user?.userId ?? null,
+            short_close_reason: reason,
+            updated_by: user?.userId ?? null,
+          })
+          .where(eq(R.requisition_id, requisitionId));
+        await this.db
+          .update(schema.feedLoadingSheet)
+          .set({ status: 'CANCELLED' })
+          .where(
+            and(
+              eq(schema.feedLoadingSheet.tenant_id, tenantId),
+              eq(schema.feedLoadingSheet.requisition_id, requisitionId),
+              inArray(schema.feedLoadingSheet.status, ['DRAFT', 'LOADED']),
+            ),
+          );
+        await this.audit?.log({
+          tenantId,
+          companyId,
+          userId: user?.userId,
+          action: 'FEED_REQUISITION_CLOSED_SHORT',
+          entityName: 'requisition',
+          entityId: requisitionId,
+          newValues: { req_no: row.req_no, received_kg: Number(row.qty_received), reason },
+        });
+      });
       return this.readView(requisitionId, tenantId, user);
     });
   }
