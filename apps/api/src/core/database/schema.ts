@@ -9135,6 +9135,8 @@ export const feedLoadingSheet = mysqlTable(
     shipment_no: varchar('shipment_no', { length: 80 }),
     estimated_arrival_at: datetime('estimated_arrival_at', { mode: 'string' }),
     status: varchar('status', { length: 30 }).notNull().default('DRAFT'),
+    // 0267: 1 is the line's first loading; each later send of what is still owed is the next part.
+    part_no: int('part_no').notNull().default(1),
     created_at: timestamp('created_at', { mode: 'string' })
       .defaultNow()
       .notNull(),
@@ -9144,8 +9146,9 @@ export const feedLoadingSheet = mysqlTable(
       .notNull(),
   },
   (table) => ({
-    lineUnique: uniqueIndex('uq_feed_loading_sheet_consolidation_line').on(
+    linePartUnique: uniqueIndex('uq_feed_loading_sheet_line_part').on(
       table.consolidation_line_id,
+      table.part_no,
     ),
     tenantStatusIdx: index('idx_feed_loading_sheet_tenant_status').on(
       table.tenant_id,
@@ -9292,6 +9295,10 @@ export const requisition = mysqlTable(
     }).references(() => feedConsolidation.consolidation_id, {
       onDelete: 'set null',
     }),
+    // 0267: a partly received feed requisition the requestor closed short, by whom and why.
+    short_closed_at: timestamp('short_closed_at', { mode: 'string' }),
+    short_closed_by: varchar('short_closed_by', { length: 36 }),
+    short_close_reason: varchar('short_close_reason', { length: 500 }),
     production_date: date('production_date', { mode: 'string' }),
     submission_deadline: date('submission_deadline', { mode: 'string' }), // row 35
     remarks: text('remarks'), // row 36

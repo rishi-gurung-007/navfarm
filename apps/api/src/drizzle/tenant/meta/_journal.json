@@ -1849,6 +1849,13 @@
       "when": 1795219200000,
       "tag": "0266_semen_item",
       "breakpoints": true
+    },
+    {
+      "idx": 264,
+      "version": "5",
+      "when": 1795305600000,
+      "tag": "0267_feed_loading_parts",
+      "breakpoints": true
     }
   ]
 }
