@@ -1,5 +1,12 @@
 # Handoff — Feed: send the rest later (26 Nov 2026)
 
+**Update, 26 Nov evening — read this first.** Tasks 1–7 are done (Task 5 `5abf3be`, Task 6 `a9a5140`, Task 7 `9dfcd0b`, record in
+`docs/VERIFICATION-2026-11-26-feed-send-rest-later.md`). The final review found a multi-line-requisition defect and others, fixed in
+`d78c966` (list in the ledger). The "Task 5: exactly where it stopped" section below is history. Left:
+- live-check the fixes on nf_cccshow with a **two-line** requisition (the 26 Nov run used single-line ones);
+- Rishi's ruling on review issues 6 (a receipt with variance leaves the requisition unclosable) and 7 (owed from kg_loaded vs shipped qty);
+- push/merge only on Rishi's word.
+
 **Start here.**
 - **Branch:** `feat/feed-send-rest-later`, in the main checkout `/Users/nero/Desktop/navfarm`. Not pushed. Cut from `main` at `03608049`.
 - **Plan:** `docs/superpowers/plans/2026-11-26-feed-send-rest-later.md`. Read it whole: it carries the decisions, the Global Constraints and the Review Focus.
