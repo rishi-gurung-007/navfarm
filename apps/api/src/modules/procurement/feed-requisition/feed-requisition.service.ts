@@ -2945,12 +2945,16 @@ export class FeedRequisitionService implements OnModuleInit {
           reason,
         });
         if (problem) throw new BadRequestException(problem);
-        const [link] = await this.db
-          .select({ transfer_id: schema.feedRequisitionTransfer.transfer_id })
+        // Release can make one transfer per line; each still open has its unshipped balance cancelled. One already POSTED
+        // (everything on it received) or CANCELLED has nothing left to close.
+        const links = await this.db
+          .select({ transfer_id: schema.feedRequisitionTransfer.transfer_id, status: schema.stockTransfer.status })
           .from(schema.feedRequisitionTransfer)
-          .where(and(eq(schema.feedRequisitionTransfer.requisition_id, requisitionId), eq(schema.feedRequisitionTransfer.tenant_id, tenantId)))
-          .limit(1);
-        if (link) await this.stockTransfers!.close(link.transfer_id, tenantId, user, { reason });
+          .innerJoin(schema.stockTransfer, eq(schema.stockTransfer.transfer_id, schema.feedRequisitionTransfer.transfer_id))
+          .where(and(eq(schema.feedRequisitionTransfer.requisition_id, requisitionId), eq(schema.feedRequisitionTransfer.tenant_id, tenantId)));
+        for (const link of links ?? [])
+          if (link.status !== 'POSTED' && link.status !== 'CANCELLED')
+            await this.stockTransfers!.close(link.transfer_id, tenantId, user, { reason });
         const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
         await this.db
           .update(R)

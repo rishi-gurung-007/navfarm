@@ -3,7 +3,10 @@ import { transactionCls } from '../../../test-utils/transaction-cls';
 import { FeedRequisitionService } from './feed-requisition.service';
 
 // Plan 2026-11-26-feed-send-rest-later, Task 4: the requestor closes a partly received feed requisition short.
-function harness(state: { fulfilment_status: string | null; short_closed_at?: string | null; qty_shipped: string; qty_received: string }) {
+function harness(
+  state: { fulfilment_status: string | null; short_closed_at?: string | null; qty_shipped: string; qty_received: string },
+  transfers: Array<{ transfer_id: string; status: string }> = [{ transfer_id: 'tr-1', status: 'PARTIALLY_RECEIVED' }],
+) {
   const queue: unknown[][] = [];
   const chain = (rows: unknown[]) => {
     const self: any = {
@@ -25,11 +28,8 @@ function harness(state: { fulfilment_status: string | null; short_closed_at?: st
     select: jest.fn(() => chain(queue.shift() ?? [])),
     update: jest.fn((table: unknown) => ({ set: (values: unknown) => (updates.push({ table, values }), { where: async () => undefined }) })),
   };
-  // closeShort's reads, in order: the requisition and its line totals, the linked transfer.
-  queue.push(
-    [{ req_no: 'REQ-1', short_closed_at: null, ...state }],
-    [{ transfer_id: 'tr-1' }],
-  );
+  // closeShort's reads, in order: the requisition and its line totals, the linked transfers.
+  queue.push([{ req_no: 'REQ-1', short_closed_at: null, ...state }], transfers);
   const stockTransfers = { close: jest.fn().mockResolvedValue({}) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const service = new FeedRequisitionService(
@@ -48,6 +48,20 @@ function harness(state: { fulfilment_status: string | null; short_closed_at?: st
 
 describe('FeedRequisitionService.closeShort', () => {
   const user = { userId: 'u-1' };
+
+  it('closes every open transfer of a requisition released as one per line, and skips one already posted', async () => {
+    const { service, stockTransfers } = harness(
+      { fulfilment_status: 'PARTIALLY_RECEIVED', qty_shipped: '5000', qty_received: '5000' },
+      [
+        { transfer_id: 'tr-1', status: 'POSTED' },
+        { transfer_id: 'tr-2', status: 'PARTIALLY_RECEIVED' },
+        { transfer_id: 'tr-3', status: 'CANCELLED' },
+      ],
+    );
+    await service.closeShort('req-1', { reason: 'Diet changed' }, 't-1', user);
+    expect(stockTransfers.close).toHaveBeenCalledTimes(1);
+    expect(stockTransfers.close).toHaveBeenCalledWith('tr-2', 't-1', user, { reason: 'Diet changed' });
+  });
 
   it('closes a partly received requisition', async () => {
     const { service, stockTransfers, audit, updates } = harness({ fulfilment_status: 'PARTIALLY_RECEIVED', qty_shipped: '2000', qty_received: '2000' });

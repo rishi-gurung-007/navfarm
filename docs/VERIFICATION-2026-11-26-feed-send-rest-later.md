@@ -115,3 +115,54 @@ after restore matched the pre-run checksums exactly (`diff` empty).
 `__drizzle_migrations` count: 265, unchanged. None of this run's test
 requisitions (`REQ-MUL100-2026-00002`, `REQ-POR100-2026-00001..00004`)
 exist in the restored database.
+
+---
+
+# Re-verification after the final review fixes (26 Nov 2026, evening)
+
+Commit `d78c9668` (review fixes) plus the Close (short) fix found here. Built
+`pnpm nx build api`; `dist/main.js` contained `openPartPerLine` and
+`latestPartDate`. Ran against local `nf_cccshow` as
+`tenant.admin@cccshow.local`. Fresh snapshot first (the earlier one
+predated nothing new, but this run's writes were its own): `mysqldump`
+plus `CHECKSUM TABLE` of all 190 tables.
+
+The 26 Nov run used single-line requisitions only. This one used a
+**two-line** requisition: REQ-POR100-2026-00001, FEED000010, 3,000 KG to
+PDSD-04 (line 10000) and 3,000 KG to PDSD-05 (line 20000), delivery
+2026-11-27. (MUL100's MDS-DS2 had no room for the 3,000 KG bulk multiple.)
+Approved in MySQL (the Sunday gate), consolidated at 3,000 per line
+(CONS-202648-001), finalized (two part-1 sheets, production 2026-11-29),
+BIN Diet Assignments posted for MUBIN-DRYSOW on 29 and 30 Nov (farm
+header MUMILL; the BIN is scoped to the mill farm), released.
+
+Release made **one transfer per line**: TR-000035 (line 10000) and
+TR-000036 (line 20000).
+
+| Check | Result |
+|---|---|
+| Ship 2,000 on line 20000 first | Linked to `LOAD-…-20000` only; line 10000's sheet untouched (`shipment_no` NULL). The old code took the lowest-`part_no` open sheet of the whole requisition, either line. |
+| Load and dispatch line 20000's part 1, then ship its remaining 1,000 while line 10000 is still DRAFT | **409** "Every loading sheet for REQ-POR100-2026-00001 on this line (latest LOAD-…-20000) has been dispatched. Send the rest from the Loading screen first." The old requisition-wide check passed this. |
+| Ship 3,000 on line 10000, load, dispatch | Linked to `LOAD-…-10000` (SH-2026-0036); dispatch accepted. |
+| Receive 3,000 + 2,000 at POR100 | `PARTIALLY_RECEIVED`; both part-1 sheets `DISPATCHED`. |
+| Send the rest on 2026-11-29, part 1's own day | **409** "The rest is produced after 2026-11-29, the day the last part was produced." |
+| Send the rest on 2026-11-30 | Part 2 `LOAD-…-20000-2`, DRAFT, 1,000 KG. |
+| `GET consolidations/outstanding` | One row, PDSD-05, sent 2,000, owed 1,000, open part 2, with `consolidation_line_id`. |
+| `GET feed-forecast/mill-compare` | 29 Nov FEED000010 6,000 KG (both lines); 30 Nov 1,000 KG (the rest alone). No kilogram on two days. |
+| Close (short), first attempt | **400 "Transfer Order cannot be closed — it is already POSTED."** New defect: `closeShort` closed only the first linked transfer (`limit(1)`), here the fully received TR-000035. Rolled back; nothing written. **Fixed:** it closes every linked transfer not already POSTED or CANCELLED (spec added). Rebuilt and retried. |
+| Close (short), after the fix | Requisition `RECEIVED`/`RECEIVED`, `short_closed_at` set, reason saved; both part-1 sheets `RECEIVED`, part 2 `CANCELLED`; TR-000036 closed (`RECEIVED`), TR-000035 left `POSTED`; `audit_log` row `FEED_REQUISITION_CLOSED_SHORT`. |
+| After close | `GET loading-sheets` owes 0 on every part, so Send the rest is not offered; `GET consolidations/outstanding` is `[]`; `POST …/rest` refused 409 "This requisition is closed." |
+| `POST /stock-transfer/TR-000036/ship` and `/receive` | Both **400** "Stock Transfer TR-000036 belongs to requisition REQ-POR100-2026-00001; post its shipment and receipt from the requisition." |
+
+Tests after the fix: feed-requisition + feed-forecast + stock-transfer,
+57 suites, 963 passed; API typecheck clean outside `src/scripts/`.
+
+**Undo.** API stopped. `nf_cccshow` dropped and reloaded from this run's
+dump; `CHECKSUM TABLE` of all 190 tables matched (`diff` empty);
+`__drizzle_migrations` 265; REQ-POR100-2026-00001 and the two BIN
+assignments are gone.
+
+**Still open (Rishi's call):** review issue 6 (a receipt with a variance
+leaves `qty_shipped > qty_received`, so Close (short) refuses "still on the
+way" for ever) and issue 7 (owed is computed from `kg_loaded`, the shipment
+quantity is typed separately). Neither was exercised here.
