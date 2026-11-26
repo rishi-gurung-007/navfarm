@@ -1099,6 +1099,7 @@ export class FeedConsolidationService {
       if (!(owed > 0) && !(open && first !== open)) return [];
       return [
         {
+          consolidation_line_id: first.consolidation_line_id,
           requisition_id: first.requisition_id,
           req_no: first.req_no,
           farm_code: first.farm_code ?? null,

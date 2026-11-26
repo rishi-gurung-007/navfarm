@@ -43,13 +43,17 @@ export function restProblem(a: {
   outstandingKg: number;
   parts: LoadingPart[];
   productionDate: string;
-  earliestDate: string;
+  /** The latest production date of the line's parts that were not cancelled. */
+  latestPartDate: string;
 }): string | null {
   if (a.shortClosed || a.documentStatus === 'RECEIVED') return 'This requisition is closed.';
   const open = [...a.parts].sort((x, y) => x.part_no - y.part_no).find((p) => OPEN.has(p.status));
   if (open) return `Part ${open.part_no} (${open.loading_sheet_no}) is still open: dispatch it before scheduling more.`;
   if (!(a.outstandingKg > 0)) return 'Everything the mill approved has been sent.';
-  if (a.productionDate < a.earliestDate) return `The rest cannot be produced before ${a.earliestDate}.`;
+  // After the latest part's own production day: that day's demand already counts the line's approved quantity (or that part's
+  // schedule), so a rest part on the same day would count the same kilograms twice in Mill Capacity.
+  if (a.productionDate <= a.latestPartDate)
+    return `The rest is produced after ${a.latestPartDate}, the day the last part was produced.`;
   return null;
 }
 
@@ -67,4 +71,21 @@ export function closeShortProblem(a: {
   if (onTheWay > 0) return `${kg(onTheWay)} KG is still on the way: receive it before closing.`;
   if (!a.reason?.trim()) return 'Give a reason for closing short.';
   return null;
+}
+
+/**
+ * Which loading sheet each shipped line's shipment goes on: per requisition line, its lowest-numbered open (DRAFT/LOADED) part.
+ * A line with no open part gets none.
+ */
+export function openPartPerLine(
+  sheets: Array<{ loading_sheet_id: string; requisition_line_id: string; part_no: number; status: string }>,
+): Map<string, string> {
+  const chosen = new Map<string, { id: string; part: number }>();
+  for (const sheet of sheets) {
+    if (!OPEN.has(sheet.status)) continue;
+    const current = chosen.get(sheet.requisition_line_id);
+    if (!current || sheet.part_no < current.part)
+      chosen.set(sheet.requisition_line_id, { id: sheet.loading_sheet_id, part: sheet.part_no });
+  }
+  return new Map([...chosen].map(([line, v]) => [line, v.id]));
 }

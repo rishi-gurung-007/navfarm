@@ -97,6 +97,9 @@ export class StockTransferController {
     @Req() req: any,
   ) {
     const tenantId = req.user?.tenantId || req['tenantId'];
+    // A requisition's transfer is posted from the requisition (P1 follow-up I1); this older whole-transfer route was a way round
+    // it, and for feed a shipment with no loading sheet (plan 2026-11-26-feed-send-rest-later review).
+    await this.stockTransferService.assertNotRequisitionTransfer(id, tenantId);
     const result = await this.stockTransferService.ship(id, dto, tenantId, req.user);
     return { success: true, message: 'Transfer Order shipped successfully. Stock is now in transit.', data: result };
   }
@@ -107,6 +110,7 @@ export class StockTransferController {
   @ApiParam({ name: 'id', description: 'Transfer Order UUID' })
   async receive(@Param('id') id: string, @Body() dto: ReceiveStockTransferDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
+    await this.stockTransferService.assertNotRequisitionTransfer(id, tenantId);
     const result = await this.stockTransferService.receive(id, dto, tenantId, req.user);
     return { success: true, message: 'Transfer Order received successfully into destination location.', data: result };
   }

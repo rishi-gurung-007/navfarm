@@ -118,32 +118,47 @@ describe('FeedLoadingService — send the rest', () => {
     expect(inserted).toHaveLength(0);
   });
 
-  it('links a shipment to the open part only', async () => {
-    queue.push([{ loading_sheet_id: 'ls-2' }]);
-    await service.linkShipment('req-1', 'sh-2', 'SH-2026-0036', 't-1');
-    // The open part is looked up first, so only that one sheet is updated.
+  it('links a shipment to each shipped line\'s open part', async () => {
+    queue.push([
+      { loading_sheet_id: 'ls-a2', requisition_line_id: 'rl-1', part_no: 2, status: 'DRAFT' },
+      { loading_sheet_id: 'ls-b1', requisition_line_id: 'rl-2', part_no: 1, status: 'LOADED' },
+    ]);
+    await service.linkShipment('req-1', 'sh-2', 'SH-2026-0036', 't-1', ['rl-1', 'rl-2']);
     expect(db.select).toHaveBeenCalledTimes(1);
+    expect(db.update).toHaveBeenCalledTimes(1);
     expect(updated).toEqual([{ shipment_id: 'sh-2', shipment_no: 'SH-2026-0036' }]);
   });
 
   it('links nothing when no part is open', async () => {
     queue.push([]);
-    await service.linkShipment('req-1', 'sh-2', 'SH-2026-0036', 't-1');
+    await service.linkShipment('req-1', 'sh-2', 'SH-2026-0036', 't-1', ['rl-1']);
     expect(updated).toEqual([]);
   });
 
-  it('refuses a shipment when every loading sheet has been dispatched', async () => {
-    queue.push([{ status: 'DISPATCHED', req_no: 'REQ-MUL100-2026-00002' }]);
-    await expect(service.assertCanShip('req-1', 't-1')).rejects.toThrow(
-      'Every loading sheet for REQ-MUL100-2026-00002 has been dispatched. Send the rest from the Loading screen first.',
+  it('refuses a shipment when every loading sheet of a shipped line has been dispatched', async () => {
+    queue.push([{ status: 'DISPATCHED', loading_sheet_no: 'LOAD-REQ-MUL100-2026-00002-10000', requisition_line_id: 'rl-1', req_no: 'REQ-MUL100-2026-00002' }]);
+    await expect(service.assertCanShip('req-1', 't-1', ['rl-1'])).rejects.toThrow(
+      'Every loading sheet for REQ-MUL100-2026-00002 on this line (latest LOAD-REQ-MUL100-2026-00002-10000) has been dispatched. Send the rest from the Loading screen first.',
     );
   });
 
-  it('allows a shipment while a part is open, or before any loading sheet exists', async () => {
-    queue.push([{ status: 'DISPATCHED', req_no: 'R' }, { status: 'DRAFT', req_no: 'R' }]);
-    await expect(service.assertCanShip('req-1', 't-1')).resolves.toBeUndefined();
+  it('refuses a dispatched line even when another line of the requisition still has an open part', async () => {
+    queue.push([
+      { status: 'DISPATCHED', loading_sheet_no: 'LOAD-R-10000', requisition_line_id: 'rl-1', req_no: 'R' },
+      { status: 'DRAFT', loading_sheet_no: 'LOAD-R-20000', requisition_line_id: 'rl-2', req_no: 'R' },
+    ]);
+    await expect(service.assertCanShip('req-1', 't-1', ['rl-1', 'rl-2'])).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('allows a shipment while each shipped line has an open part, or before any loading sheet exists', async () => {
+    queue.push([
+      { status: 'DISPATCHED', loading_sheet_no: 'LOAD-R-10000', requisition_line_id: 'rl-1', req_no: 'R' },
+      { status: 'DRAFT', loading_sheet_no: 'LOAD-R-10000-2', requisition_line_id: 'rl-1', req_no: 'R' },
+      { status: 'DRAFT', loading_sheet_no: 'LOAD-R-20000', requisition_line_id: 'rl-2', req_no: 'R' },
+    ]);
+    await expect(service.assertCanShip('req-1', 't-1', ['rl-1', 'rl-2'])).resolves.toBeUndefined();
     queue.push([]);
-    await expect(service.assertCanShip('req-1', 't-1')).resolves.toBeUndefined();
+    await expect(service.assertCanShip('req-1', 't-1', ['rl-1'])).resolves.toBeUndefined();
   });
 });
 
@@ -169,7 +184,7 @@ describe('FeedRequisitionService.shipment — the loading sheet guard', () => {
     await expect(
       service.shipment('req-1', { transfer_id: 'tr-1', posting_date: '2026-11-30', lines: [{ requisition_line_id: 'rl-1', quantity: 1000 }] }, 't-1', { userId: 'u-1' }),
     ).rejects.toThrow('Send the rest from the Loading screen first.');
-    expect(loading.assertCanShip).toHaveBeenCalledWith('req-1', 't-1');
+    expect(loading.assertCanShip).toHaveBeenCalledWith('req-1', 't-1', ['rl-1']);
     expect(stockTransfers.postShipment).not.toHaveBeenCalled();
   });
 });

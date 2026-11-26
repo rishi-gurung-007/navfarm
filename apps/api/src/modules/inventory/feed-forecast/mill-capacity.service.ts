@@ -155,6 +155,8 @@ export class MillCapacityService {
       })
       .from(S)
       .innerJoin(schema.itemMaster, eq(schema.itemMaster.item_id, S.item_id))
+      // A part on a deleted requisition is not produced.
+      .innerJoin(schema.requisition, and(eq(schema.requisition.requisition_id, S.requisition_id), isNull(schema.requisition.deleted_at)))
       .where(and(...conditions));
     return rows.map((row) => ({
       productionDate: String(row.production_date).slice(0, 10), farmId: row.farm_id, itemId: row.item_id, kg: Number(row.kg) || 0,

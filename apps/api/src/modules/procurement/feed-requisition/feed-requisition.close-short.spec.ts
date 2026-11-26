@@ -63,6 +63,8 @@ describe('FeedRequisitionService.closeShort', () => {
     expect(requisitionUpdate.values.short_closed_at).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/));
     // Its open loading sheet parts are cancelled, so the mill does not send them.
     expect(updates.some((u) => u.values.status === 'CANCELLED')).toBe(true);
+    // Dispatched parts arrived (nothing is in transit), so they are received, and the loading screen offers nothing more.
+    expect(updates.some((u) => u.values.status === 'RECEIVED')).toBe(true);
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'FEED_REQUISITION_CLOSED_SHORT', entityId: 'req-1' }));
   });
 

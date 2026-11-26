@@ -1,4 +1,4 @@
-import { closeShortProblem, loadingSheetNo, outstandingKg, restProblem, type LoadingPart } from './feed-rest.rules';
+import { closeShortProblem, loadingSheetNo, openPartPerLine, outstandingKg, restProblem, type LoadingPart } from './feed-rest.rules';
 
 const part = (p: Partial<LoadingPart>): LoadingPart => ({
   part_no: 1,
@@ -30,7 +30,7 @@ describe('outstandingKg', () => {
 });
 
 describe('restProblem', () => {
-  const ok = { documentStatus: 'RELEASED', shortClosed: false, outstandingKg: 1000, productionDate: '2026-11-30', earliestDate: '2026-11-29' };
+  const ok = { documentStatus: 'RELEASED', shortClosed: false, outstandingKg: 1000, productionDate: '2026-11-30', latestPartDate: '2026-11-29' };
 
   it('allows the rest when something is owed and nothing is open', () => {
     expect(restProblem({ ...ok, parts: [part({})] })).toBeNull();
@@ -54,10 +54,11 @@ describe('restProblem', () => {
     expect(restProblem({ ...ok, shortClosed: true, parts: [part({})] })).toBe('This requisition is closed.');
   });
 
-  it('refuses a date before the first production date', () => {
-    expect(restProblem({ ...ok, productionDate: '2026-11-28', parts: [part({})] })).toBe(
-      'The rest cannot be produced before 2026-11-29.',
-    );
+  it('refuses a date on or before the last part\'s production day', () => {
+    for (const productionDate of ['2026-11-28', '2026-11-29'])
+      expect(restProblem({ ...ok, productionDate, parts: [part({})] })).toBe(
+        'The rest is produced after 2026-11-29, the day the last part was produced.',
+      );
   });
 });
 
@@ -91,5 +92,21 @@ describe('loadingSheetNo', () => {
   it('keeps part 1 as it was and numbers later parts', () => {
     expect(loadingSheetNo('REQ-1', 10000)).toBe('LOAD-REQ-1-10000');
     expect(loadingSheetNo('REQ-1', 10000, 2)).toBe('LOAD-REQ-1-10000-2');
+  });
+});
+
+describe('openPartPerLine', () => {
+  it('picks the lowest open part on each line and skips lines with none open', () => {
+    const chosen = openPartPerLine([
+      { loading_sheet_id: 'a1', requisition_line_id: 'rl-1', part_no: 1, status: 'DISPATCHED' },
+      { loading_sheet_id: 'a3', requisition_line_id: 'rl-1', part_no: 3, status: 'DRAFT' },
+      { loading_sheet_id: 'a2', requisition_line_id: 'rl-1', part_no: 2, status: 'LOADED' },
+      { loading_sheet_id: 'b1', requisition_line_id: 'rl-2', part_no: 1, status: 'DRAFT' },
+      { loading_sheet_id: 'c1', requisition_line_id: 'rl-3', part_no: 1, status: 'RECEIVED' },
+    ]);
+    expect([...chosen]).toEqual([
+      ['rl-1', 'a2'],
+      ['rl-2', 'b1'],
+    ]);
   });
 });

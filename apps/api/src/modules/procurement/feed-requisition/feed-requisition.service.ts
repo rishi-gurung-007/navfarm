@@ -27,9 +27,11 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   like,
   notInArray,
+  or,
   sql,
 } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -2880,7 +2882,10 @@ export class FeedRequisitionService implements OnModuleInit {
         tenantId,
       );
       // A shipment goes out on an open loading sheet part; the rest of a part-sent line is scheduled first (scheduleRest).
-      await this.loading?.assertCanShip(requisitionId, tenantId);
+      const shippedLineIds = dto.lines
+        .filter((line) => Number(line.quantity) > 0)
+        .map((line) => line.requisition_line_id);
+      await this.loading?.assertCanShip(requisitionId, tenantId, shippedLineIds);
       const shipment = await this.stockTransfers.postShipment(
         dto.transfer_id,
         {
@@ -2897,6 +2902,7 @@ export class FeedRequisitionService implements OnModuleInit {
           shipment.shipment_id,
           shipment.shipment_no,
           tenantId,
+          shippedLineIds,
         );
       return this.readView(requisitionId, tenantId, user);
     });
@@ -2957,14 +2963,32 @@ export class FeedRequisitionService implements OnModuleInit {
             updated_by: user?.userId ?? null,
           })
           .where(eq(R.requisition_id, requisitionId));
+        // Nothing is on the road (closeShortProblem), so a part that went out has arrived: it is RECEIVED, as a full receipt
+        // would leave it. An open part that never carried a shipment is cancelled so the mill does not send it; one that did
+        // carry a (now received) shipment arrived too.
+        const LS = schema.feedLoadingSheet;
         await this.db
-          .update(schema.feedLoadingSheet)
+          .update(LS)
+          .set({ status: 'RECEIVED' })
+          .where(
+            and(
+              eq(LS.tenant_id, tenantId),
+              eq(LS.requisition_id, requisitionId),
+              or(
+                eq(LS.status, 'DISPATCHED'),
+                and(inArray(LS.status, ['DRAFT', 'LOADED']), isNotNull(LS.shipment_id)),
+              ),
+            ),
+          );
+        await this.db
+          .update(LS)
           .set({ status: 'CANCELLED' })
           .where(
             and(
-              eq(schema.feedLoadingSheet.tenant_id, tenantId),
-              eq(schema.feedLoadingSheet.requisition_id, requisitionId),
-              inArray(schema.feedLoadingSheet.status, ['DRAFT', 'LOADED']),
+              eq(LS.tenant_id, tenantId),
+              eq(LS.requisition_id, requisitionId),
+              inArray(LS.status, ['DRAFT', 'LOADED']),
+              isNull(LS.shipment_id),
             ),
           );
         await this.audit?.log({

@@ -34,6 +34,8 @@ function serviceWith(linkedRows: unknown[]) {
     postDirectTransfer: jest.spyOn(service, 'postDirectTransfer').mockResolvedValue({ ok: true } as any),
     update: jest.spyOn(service, 'update').mockResolvedValue({ ok: true } as any),
     remove: jest.spyOn(service, 'remove').mockResolvedValue({ ok: true } as any),
+    ship: jest.spyOn(service, 'ship').mockResolvedValue({ ok: true } as any),
+    receive: jest.spyOn(service, 'receive').mockResolvedValue({ ok: true } as any),
   };
   return { controller: new StockTransferController(service), posted };
 }
@@ -49,6 +51,9 @@ const ROUTES: Array<[string, keyof ReturnType<typeof serviceWith>['posted'], (c:
   // what the requisition ships and receives behind its back.
   ['PUT /stock-transfer/:id', 'update', (c) => c.update('tr-1', { remarks: 'x' } as any, REQ)],
   ['DELETE /stock-transfer/:id', 'remove', (c) => c.remove('tr-1', REQ)],
+  // The older whole-transfer routes: shipping a feed transfer here sent it with no loading sheet (send-the-rest review).
+  ['POST /stock-transfer/:id/ship', 'ship', (c) => c.ship('tr-1', {} as any, REQ)],
+  ['POST /stock-transfer/:id/receive', 'receive', (c) => c.receive('tr-1', {} as any, REQ)],
 ];
 
 describe('generic stock-transfer posting, edit and cancel routes refuse a requisition\'s transfer', () => {

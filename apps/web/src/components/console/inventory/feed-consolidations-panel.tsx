@@ -34,7 +34,7 @@ type SheetLine = {
 type SheetDetail = Sheet & { feed_mill_manager_name: string | null; lines: SheetLine[] };
 /** Plan 2026-11-26-feed-send-rest-later, Task 5: GET consolidations/outstanding. */
 type OwedRow = {
-  requisition_id: string; req_no: string; farm_code: string | null; silo_code: string | null; item_code: string;
+  consolidation_line_id?: string; requisition_id: string; req_no: string; farm_code: string | null; silo_code: string | null; item_code: string;
   mill_approved_kg: number; sent_kg: number; outstanding_kg: number; first_production_date: string | null;
   open_part: { loading_sheet_id: string; loading_sheet_no: string; production_date: string | null; status: string } | null;
 };
@@ -108,7 +108,7 @@ export function FeedConsolidationsPanel() {
             </tr></thead>
             <tbody>
               {owed.map((row) => (
-                <tr key={row.requisition_id}>
+                <tr key={row.consolidation_line_id ?? row.requisition_id}>
                   <td className={`${TD} whitespace-nowrap`}><RecordLink code={row.req_no} href={requisitionHref("FEED", row.requisition_id)} /></td>
                   <td className={`${TD} whitespace-nowrap`}>{row.farm_code || na}</td>
                   <td className={`${TD} whitespace-nowrap`}>{row.silo_code || na}</td>

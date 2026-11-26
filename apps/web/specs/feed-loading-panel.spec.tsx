@@ -388,6 +388,26 @@ describe('FeedLoadingPanel Send the rest', () => {
     expect(screen.queryByRole('button', { name: 'flsSendRest' })).toBeNull();
   });
 
+  it('offers Send the rest once per line, on its latest part, dated after that part', async () => {
+    const part2 = {
+      ...sheet,
+      loading_sheet_id: 'ls-9',
+      loading_sheet_no: 'LOAD-REQ-MUL100-2026-00001-10000-2',
+      consolidation_line_id: 'cl-1',
+      part_no: 2,
+      status: 'DISPATCHED',
+      production_date: '2099-01-05',
+      outstanding_kg: 400,
+    };
+    (api.get as jest.Mock).mockResolvedValue({ data: [{ ...part1, outstanding_kg: 400 }, part2] });
+    render(<FeedLoadingPanel />);
+    await screen.findByText(part1.loading_sheet_no);
+    const buttons = screen.getAllByRole('button', { name: 'flsSendRest' });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect((screen.getByLabelText('flsSendRestDate') as HTMLInputElement).value).toBe('2099-01-06');
+  });
+
   it('hides Send the rest when nothing is owed', async () => {
     (api.get as jest.Mock).mockResolvedValue({
       data: [{ ...part1, outstanding_kg: 0 }],

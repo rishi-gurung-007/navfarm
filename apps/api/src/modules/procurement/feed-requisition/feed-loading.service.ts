@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import * as schema from '../../../core/database/schema';
 import { FeedAlertService } from '../../inventory/feed-alert/feed-alert.service';
 import { MillCapacityService } from '../../inventory/feed-forecast/mill-capacity.service';
+import { withTenantTransaction } from '../../../common/tenant-transaction';
 import { activeBinAssignments } from './feed-bin-assignments.query';
 import { resolveLoadingBinId } from './feed-requisition-transfer.rules';
 import type {
@@ -22,6 +23,7 @@ import type {
 
 import {
   loadingSheetNo,
+  openPartPerLine,
   outstandingKg,
   restProblem,
   type LoadingPart,
@@ -346,57 +348,81 @@ export class FeedLoadingService {
   }
 
   /**
-   * A shipment goes on the requisition's open loading sheet part: the lowest-numbered one not yet dispatched. Before 26 Nov
-   * every open sheet of the requisition took it; with parts, only the one being loaded now does.
+   * A shipment goes, line by line, on each shipped line's open loading sheet part: the lowest-numbered one not yet dispatched.
+   * Before 26 Nov every open sheet of the requisition took it; with parts, only the part being loaded now on each line does.
    */
   async linkShipment(
     requisitionId: string,
     shipmentId: string,
     shipmentNo: string,
     tenantId: string,
+    requisitionLineIds: string[],
   ) {
+    if (!requisitionLineIds.length) return;
     const S = schema.feedLoadingSheet;
-    const [open] = await this.db
-      .select({ loading_sheet_id: S.loading_sheet_id })
+    const open = await this.db
+      .select({
+        loading_sheet_id: S.loading_sheet_id,
+        requisition_line_id: S.requisition_line_id,
+        part_no: S.part_no,
+        status: S.status,
+      })
       .from(S)
       .where(
         and(
           eq(S.tenant_id, tenantId),
           eq(S.requisition_id, requisitionId),
+          inArray(S.requisition_line_id, requisitionLineIds),
           inArray(S.status, ['LOADED', 'DRAFT']),
         ),
-      )
-      .orderBy(asc(S.part_no))
-      .limit(1);
-    if (!open) return;
+      );
+    const sheetOfLine = openPartPerLine(open ?? []);
+    if (!sheetOfLine.size) return;
     await this.db
       .update(S)
       .set({ shipment_id: shipmentId, shipment_no: shipmentNo })
-      .where(eq(S.loading_sheet_id, open.loading_sheet_id));
+      .where(inArray(S.loading_sheet_id, [...sheetOfLine.values()]));
   }
 
   /**
-   * A feed shipment needs a loading sheet to go out on. Once every sheet of the requisition has been dispatched, what is still
-   * owed is first scheduled as the next part (scheduleRest); a requisition with no sheets yet is not held up here.
+   * A feed shipment needs a loading sheet to go out on, for every line it ships. Once every sheet of a line has been dispatched,
+   * what is still owed on it is first scheduled as the next part (scheduleRest); a line with no sheets yet is not held up here.
    */
-  async assertCanShip(requisitionId: string, tenantId: string) {
+  async assertCanShip(
+    requisitionId: string,
+    tenantId: string,
+    requisitionLineIds: string[],
+  ) {
+    if (!requisitionLineIds.length) return;
     const S = schema.feedLoadingSheet;
     const sheets = await this.db
-      .select({ status: S.status, req_no: schema.requisition.req_no })
+      .select({
+        status: S.status,
+        loading_sheet_no: S.loading_sheet_no,
+        requisition_line_id: S.requisition_line_id,
+        req_no: schema.requisition.req_no,
+      })
       .from(S)
       .innerJoin(
         schema.requisition,
         eq(schema.requisition.requisition_id, S.requisition_id),
       )
       .where(
-        and(eq(S.tenant_id, tenantId), eq(S.requisition_id, requisitionId)),
+        and(
+          eq(S.tenant_id, tenantId),
+          eq(S.requisition_id, requisitionId),
+          inArray(S.requisition_line_id, requisitionLineIds),
+        ),
       );
-    if (!sheets.length) return;
-    if (sheets.some((s) => s.status === 'DRAFT' || s.status === 'LOADED'))
-      return;
-    throw new ConflictException(
-      `Every loading sheet for ${sheets[0].req_no} has been dispatched. Send the rest from the Loading screen first.`,
-    );
+    for (const lineId of requisitionLineIds) {
+      const ofLine = (sheets ?? []).filter((s) => s.requisition_line_id === lineId);
+      if (!ofLine.length) continue;
+      if (ofLine.some((s) => s.status === 'DRAFT' || s.status === 'LOADED')) continue;
+      const last = ofLine[ofLine.length - 1];
+      throw new ConflictException(
+        `Every loading sheet for ${last.req_no} on this line (latest ${last.loading_sheet_no}) has been dispatched. Send the rest from the Loading screen first.`,
+      );
+    }
   }
 
   /**
@@ -410,6 +436,17 @@ export class FeedLoadingService {
     tenantId: string,
     _user: User,
   ) {
+    // One transaction, so the row locks below hold until the part is written: two Send the rest calls on a line, or a Close
+    // (short) racing one, wait for each other instead of each acting on what it read.
+    const id = await withTenantTransaction(this.cls, () => this.writeRestPart(loadingSheetId, dto, tenantId));
+    return this.findOne(id, tenantId);
+  }
+
+  private async writeRestPart(
+    loadingSheetId: string,
+    dto: { productionDate: string },
+    tenantId: string,
+  ): Promise<string> {
     const S = schema.feedLoadingSheet;
     const [sheet] = await this.db
       .select()
@@ -450,7 +487,8 @@ export class FeedLoadingService {
         eq(schema.requisition.requisition_id, schema.requisitionLine.requisition_id),
       )
       .where(eq(schema.requisitionLine.line_id, sheet.requisition_line_id))
-      .limit(1);
+      .limit(1)
+      .for('update');
     if (!requisition) throw new NotFoundException('Requisition line for the loading sheet was not found.');
     const owed = outstandingKg(Number(first.mill_approved_qty_kg), parts);
     const problem = restProblem({
@@ -459,7 +497,10 @@ export class FeedLoadingService {
       outstandingKg: owed,
       parts,
       productionDate: dto.productionDate,
-      earliestDate: String(first.production_date ?? dto.productionDate).slice(0, 10),
+      latestPartDate: rows
+        .filter((row) => row.status !== 'CANCELLED' && row.production_date)
+        .map((row) => String(row.production_date).slice(0, 10))
+        .reduce((latest, d) => (d > latest ? d : latest), ''),
     });
     if (problem) throw new ConflictException(problem);
 
@@ -524,7 +565,7 @@ export class FeedLoadingService {
       shipment_no: null,
       status: 'DRAFT',
     });
-    return this.findOne(id, tenantId);
+    return id;
   }
 
   async markReceivedForRequisition(requisitionId: string, tenantId: string) {
@@ -600,6 +641,8 @@ export class FeedLoadingService {
       .select({
         id: schema.requisition.requisition_id,
         no: schema.requisition.req_no,
+        document_status: schema.requisition.document_status,
+        short_closed_at: schema.requisition.short_closed_at,
       })
       .from(schema.requisition)
       .where(inArray(schema.requisition.requisition_id, reqIds));
@@ -706,7 +749,12 @@ export class FeedLoadingService {
         mill_approved_qty_kg: schema.feedLoadingSheet.mill_approved_qty_kg,
       })
       .from(schema.feedLoadingSheet)
-      .where(inArray(schema.feedLoadingSheet.consolidation_line_id, lineIds));
+      .where(
+        and(
+          eq(schema.feedLoadingSheet.tenant_id, rows[0].tenant_id),
+          inArray(schema.feedLoadingSheet.consolidation_line_id, lineIds),
+        ),
+      );
     const owedByLine = new Map<string, number>();
     for (const lineId of lineIds) {
       const read = (allParts ?? []).filter((p) => p.consolidation_line_id === lineId);
@@ -782,7 +830,12 @@ export class FeedLoadingService {
         dispatch_notification_at:
           alertBySheet.get(row.loading_sheet_id)?.raised_at ?? null,
         part_no: row.part_no ?? 1,
-        outstanding_kg: owedByLine.get(row.consolidation_line_id) ?? 0,
+        // A closed requisition (all received, or closed short) owes nothing more, whatever its parts loaded.
+        outstanding_kg:
+          reqById.get(row.requisition_id)?.short_closed_at ||
+          reqById.get(row.requisition_id)?.document_status === 'RECEIVED'
+            ? 0
+            : (owedByLine.get(row.consolidation_line_id) ?? 0),
       };
     });
   }
