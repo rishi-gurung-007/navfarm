@@ -1638,6 +1638,12 @@ export const translations = {
       'This action is not available for the current requisition state.',
     rqTransfer: 'Transfer',
     rqReleased: 'Released. The linked transfers are ready for shipment.',
+    // Plan 2026-11-26-feed-send-rest-later, Task 4/6
+    rqCloseShort: 'Close (short)',
+    rqCloseShortReason: 'Reason',
+    rqCloseShortConfirm: 'Close requisition',
+    rqCloseShortDone: 'Requisition closed short.',
+    rqCloseShortClosedOn: 'Closed short on {{date}}: {{reason}}',
     rqListLabel: 'Requisitions',
     rqLinesLabel: 'Requisition lines',
     rqColReqNo: 'Requisition',
@@ -2628,6 +2634,14 @@ export const translations = {
     fcsNoDescription: 'Description not available',
     fcsNoAdjustment: 'No adjustment',
     fcsNotCreated: 'Not created',
+    // Plan 2026-11-26-feed-send-rest-later, Task 5/6
+    fcsOwedLabel: 'Still owed',
+    fcsOwedColSilo: 'Silo',
+    fcsOwedColDiet: 'Diet',
+    fcsOwedColSent: 'Sent',
+    fcsOwedColOwed: 'Owed',
+    fcsOwedColNextLoad: 'Next load',
+    fcsOwedNotScheduled: 'Not scheduled',
     flsTitle: 'Loading Instructions',
     flsIntro:
       'Loading sheets come from Mill Consolidation lines. Record physical loading before dispatch.',
@@ -2661,6 +2675,14 @@ export const translations = {
     flsDialogTotal: 'Total loaded / scheduled',
     flsSave: 'Save',
     flsDispatch: 'Dispatch',
+    // Plan 2026-11-26-feed-send-rest-later, Task 5/6
+    flsPartNo: 'Part {{no}}',
+    flsOwed: 'Owed: {{kg}} KG',
+    flsSendRest: 'Send the rest',
+    flsSendRestDate: 'Production date',
+    flsSendRestConfirm: 'Schedule',
+    flsSendRestDone: 'The rest has been scheduled.',
+    flsSendRestFailed: 'Unable to schedule the rest.',
     fcdTitle: 'Mill Consolidation Sheet',
     fcdIntro:
       'Feed requisitions only. Approved requisitions without a consolidation sheet are eligible.',

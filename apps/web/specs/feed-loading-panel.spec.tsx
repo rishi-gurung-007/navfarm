@@ -336,3 +336,64 @@ describe('FeedLoadingPanel', () => {
     );
   });
 });
+
+// Plan 2026-11-26-feed-send-rest-later, Task 6: the mill schedules the rest from a dispatched or received part.
+describe('FeedLoadingPanel Send the rest', () => {
+  const part1 = {
+    ...sheet,
+    consolidation_line_id: 'cl-1',
+    part_no: 1,
+    status: 'DISPATCHED',
+    outstanding_kg: 1000,
+  };
+  beforeEach(() => {
+    jest.clearAllMocks();
+    window.history.replaceState(
+      {},
+      '',
+      '/inventory/feed-forecast?tab=loading-instructions',
+    );
+  });
+
+  it('shows Send the rest on a dispatched part with nothing open, and posts the production date', async () => {
+    (api.get as jest.Mock).mockResolvedValue({ data: [part1] });
+    (api.post as jest.Mock).mockResolvedValue({ data: { ...part1 } });
+    render(<FeedLoadingPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'flsSendRest' }));
+    fireEvent.change(screen.getByLabelText('flsSendRestDate'), {
+      target: { value: '2026-11-30' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'flsSendRestConfirm' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/feed-requisition/loading-sheets/ls-1/rest',
+        { productionDate: '2026-11-30' },
+      ),
+    );
+  });
+
+  it('hides Send the rest while a part is still open', async () => {
+    const part2 = {
+      ...sheet,
+      loading_sheet_id: 'ls-9',
+      loading_sheet_no: 'LOAD-REQ-MUL100-2026-00001-10000-2',
+      consolidation_line_id: 'cl-1',
+      part_no: 2,
+      status: 'DRAFT',
+      outstanding_kg: 1000,
+    };
+    (api.get as jest.Mock).mockResolvedValue({ data: [part1, part2] });
+    render(<FeedLoadingPanel />);
+    await screen.findByText(part1.loading_sheet_no);
+    expect(screen.queryByRole('button', { name: 'flsSendRest' })).toBeNull();
+  });
+
+  it('hides Send the rest when nothing is owed', async () => {
+    (api.get as jest.Mock).mockResolvedValue({
+      data: [{ ...part1, outstanding_kg: 0 }],
+    });
+    render(<FeedLoadingPanel />);
+    await screen.findByText(part1.loading_sheet_no);
+    expect(screen.queryByRole('button', { name: 'flsSendRest' })).toBeNull();
+  });
+});

@@ -172,6 +172,9 @@ export interface FeedRequisitionDocumentView {
   transfers?: FeedRequisitionTransfer[];
   /** W2T: set only on the response to a posted receipt (Requisition row 150). */
   receipt?: FeedPostedReceipt | null;
+  /** Plan 2026-11-26-feed-send-rest-later, Task 4: set once Close (short) has run. */
+  short_closed_at?: string | null;
+  short_close_reason?: string | null;
 }
 
 export const requisitionWorkflowStatus = (

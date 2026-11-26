@@ -644,3 +644,55 @@ describe('FeedRequisitionDetail sending check', () => {
     expect(gateCalls()).toBe(0);
   });
 });
+
+// Plan 2026-11-26-feed-send-rest-later, Task 4/6: Close (short) on a partly received requisition.
+describe('FeedRequisitionDetail Close (short)', () => {
+  it('shows Close (short) only when the requisition is partly received', () => {
+    renderDetail(base({ fulfilment_status: 'PARTIALLY_RECEIVED' }));
+    expect(screen.getByRole('button', { name: 'rqCloseShort' })).toBeTruthy();
+  });
+
+  it('hides Close (short) when not partly received', () => {
+    renderDetail(base({ fulfilment_status: 'NOT_APPLICABLE' }));
+    expect(screen.queryByRole('button', { name: 'rqCloseShort' })).toBeNull();
+  });
+
+  it('disables the confirm until a reason is typed, then posts it', async () => {
+    const closed = base({
+      fulfilment_status: 'PARTIALLY_RECEIVED',
+      short_closed_at: '2026-11-26 10:00:00',
+      short_close_reason: 'Diet changed',
+    });
+    post.mockResolvedValue({ data: closed });
+    const onView = renderDetail(base({ fulfilment_status: 'PARTIALLY_RECEIVED' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'rqCloseShort' }));
+    const confirm = screen.getByRole('button', { name: 'rqCloseShortConfirm' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'rqCloseShortReason' }), {
+      target: { value: 'Diet changed' },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/feed-requisition/req-1/close-short', {
+        reason: 'Diet changed',
+      }),
+    );
+    expect(onView).toHaveBeenCalledWith(closed);
+  });
+
+  it('shows the closed-short line once short_closed_at is set', () => {
+    renderDetail(
+      base({
+        fulfilment_status: 'RECEIVED',
+        short_closed_at: '2026-11-26 10:00:00',
+        short_close_reason: 'Diet changed',
+      }),
+    );
+    expect(screen.queryByRole('button', { name: 'rqCloseShort' })).toBeNull();
+    expect(screen.getByText(/Diet changed/)).toBeTruthy();
+  });
+});
