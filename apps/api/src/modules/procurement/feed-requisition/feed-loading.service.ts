@@ -5,12 +5,13 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
 import * as schema from '../../../core/database/schema';
 import { FeedAlertService } from '../../inventory/feed-alert/feed-alert.service';
+import { MillCapacityService } from '../../inventory/feed-forecast/mill-capacity.service';
 import { activeBinAssignments } from './feed-bin-assignments.query';
 import { resolveLoadingBinId } from './feed-requisition-transfer.rules';
 import type {
@@ -19,7 +20,12 @@ import type {
   UpdateFeedLoadingSheetDto,
 } from './dto/feed-requisition.dto';
 
-import { loadingSheetNo } from './feed-rest.rules';
+import {
+  loadingSheetNo,
+  outstandingKg,
+  restProblem,
+  type LoadingPart,
+} from './feed-rest.rules';
 export { loadingSheetNo };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,6 +37,7 @@ export class FeedLoadingService {
   constructor(
     private readonly cls: ClsService,
     @Optional() private readonly feedAlerts?: FeedAlertService,
+    @Optional() private readonly millCapacity?: MillCapacityService,
   ) {}
 
   private get db(): MySql2Database<typeof schema> {
@@ -338,22 +345,186 @@ export class FeedLoadingService {
     return dispatched;
   }
 
+  /**
+   * A shipment goes on the requisition's open loading sheet part: the lowest-numbered one not yet dispatched. Before 26 Nov
+   * every open sheet of the requisition took it; with parts, only the one being loaded now does.
+   */
   async linkShipment(
     requisitionId: string,
     shipmentId: string,
     shipmentNo: string,
     tenantId: string,
   ) {
-    await this.db
-      .update(schema.feedLoadingSheet)
-      .set({ shipment_id: shipmentId, shipment_no: shipmentNo })
+    const S = schema.feedLoadingSheet;
+    const [open] = await this.db
+      .select({ loading_sheet_id: S.loading_sheet_id })
+      .from(S)
       .where(
         and(
-          eq(schema.feedLoadingSheet.tenant_id, tenantId),
-          eq(schema.feedLoadingSheet.requisition_id, requisitionId),
-          inArray(schema.feedLoadingSheet.status, ['LOADED', 'DRAFT']),
+          eq(S.tenant_id, tenantId),
+          eq(S.requisition_id, requisitionId),
+          inArray(S.status, ['LOADED', 'DRAFT']),
         ),
+      )
+      .orderBy(asc(S.part_no))
+      .limit(1);
+    if (!open) return;
+    await this.db
+      .update(S)
+      .set({ shipment_id: shipmentId, shipment_no: shipmentNo })
+      .where(eq(S.loading_sheet_id, open.loading_sheet_id));
+  }
+
+  /**
+   * A feed shipment needs a loading sheet to go out on. Once every sheet of the requisition has been dispatched, what is still
+   * owed is first scheduled as the next part (scheduleRest); a requisition with no sheets yet is not held up here.
+   */
+  async assertCanShip(requisitionId: string, tenantId: string) {
+    const S = schema.feedLoadingSheet;
+    const sheets = await this.db
+      .select({ status: S.status, req_no: schema.requisition.req_no })
+      .from(S)
+      .innerJoin(
+        schema.requisition,
+        eq(schema.requisition.requisition_id, S.requisition_id),
+      )
+      .where(
+        and(eq(S.tenant_id, tenantId), eq(S.requisition_id, requisitionId)),
       );
+    if (!sheets.length) return;
+    if (sheets.some((s) => s.status === 'DRAFT' || s.status === 'LOADED'))
+      return;
+    throw new ConflictException(
+      `Every loading sheet for ${sheets[0].req_no} has been dispatched. Send the rest from the Loading screen first.`,
+    );
+  }
+
+  /**
+   * Send the rest (plan 2026-11-26-feed-send-rest-later): what the mill still owes on a consolidation line becomes its next
+   * loading sheet part, produced on `productionDate` from that day's BIN for the diet, within that day's Mill Capacity. It goes
+   * out on the requisition's existing transfer, as a further shipment.
+   */
+  async scheduleRest(
+    loadingSheetId: string,
+    dto: { productionDate: string },
+    tenantId: string,
+    _user: User,
+  ) {
+    const S = schema.feedLoadingSheet;
+    const [sheet] = await this.db
+      .select()
+      .from(S)
+      .where(and(eq(S.loading_sheet_id, loadingSheetId), eq(S.tenant_id, tenantId)))
+      .limit(1)
+      .for('update');
+    if (!sheet) throw new NotFoundException('Loading instruction sheet not found.');
+    const rows = await this.db
+      .select()
+      .from(S)
+      .where(
+        and(
+          eq(S.tenant_id, tenantId),
+          eq(S.consolidation_line_id, sheet.consolidation_line_id),
+        ),
+      )
+      .orderBy(asc(S.part_no))
+      .for('update');
+    const first = rows.find((row) => row.part_no === 1) ?? sheet;
+    const parts: LoadingPart[] = rows.map((row) => ({
+      part_no: row.part_no,
+      loading_sheet_no: row.loading_sheet_no,
+      status: row.status,
+      scheduled_qty_kg: Number(row.scheduled_qty_kg),
+      kg_loaded: row.kg_loaded == null ? null : Number(row.kg_loaded),
+    }));
+    const [requisition] = await this.db
+      .select({
+        req_no: schema.requisition.req_no,
+        line_seq: schema.requisitionLine.line_seq,
+        document_status: schema.requisition.document_status,
+        short_closed_at: schema.requisition.short_closed_at,
+      })
+      .from(schema.requisitionLine)
+      .innerJoin(
+        schema.requisition,
+        eq(schema.requisition.requisition_id, schema.requisitionLine.requisition_id),
+      )
+      .where(eq(schema.requisitionLine.line_id, sheet.requisition_line_id))
+      .limit(1);
+    if (!requisition) throw new NotFoundException('Requisition line for the loading sheet was not found.');
+    const owed = outstandingKg(Number(first.mill_approved_qty_kg), parts);
+    const problem = restProblem({
+      documentStatus: requisition.document_status,
+      shortClosed: !!requisition.short_closed_at,
+      outstandingKg: owed,
+      parts,
+      productionDate: dto.productionDate,
+      earliestDate: String(first.production_date ?? dto.productionDate).slice(0, 10),
+    });
+    if (problem) throw new ConflictException(problem);
+
+    const [item] = await this.db
+      .select({ item_code: schema.itemMaster.item_code })
+      .from(schema.itemMaster)
+      .where(eq(schema.itemMaster.item_id, sheet.item_id))
+      .limit(1);
+    const itemCode = item?.item_code ?? sheet.item_id;
+    const assignments = await activeBinAssignments(
+      this.db,
+      sheet.company_id,
+      [dto.productionDate],
+      [sheet.item_id],
+      tenantId,
+    );
+    const binId = resolveLoadingBinId(
+      { itemId: sheet.item_id, productionDate: dto.productionDate },
+      assignments,
+    );
+    if (!binId)
+      throw new BadRequestException(
+        `${itemCode} has no active mill BIN assignment on ${dto.productionDate}.`,
+      );
+    await this.millCapacity?.assertConsolidationWithinCapacity(
+      tenantId,
+      sheet.company_id,
+      [
+        {
+          productionDate: dto.productionDate,
+          itemId: sheet.item_id,
+          itemCode,
+          millApprovedKg: owed,
+        },
+      ],
+    );
+
+    const partNo = Math.max(...parts.map((p) => p.part_no)) + 1;
+    const id = randomUUID();
+    await this.db.insert(S).values({
+      loading_sheet_id: id,
+      loading_sheet_no: loadingSheetNo(requisition.req_no, requisition.line_seq, partNo),
+      part_no: partNo,
+      tenant_id: tenantId,
+      company_id: sheet.company_id,
+      consolidation_id: sheet.consolidation_id,
+      consolidation_line_id: sheet.consolidation_line_id,
+      requisition_id: sheet.requisition_id,
+      requisition_line_id: sheet.requisition_line_id,
+      farm_id: sheet.farm_id,
+      destination_silo_id: sheet.destination_silo_id,
+      item_id: sheet.item_id,
+      mill_loading_bin_id: binId,
+      requested_qty_kg: String(owed),
+      mill_approved_qty_kg: String(owed),
+      scheduled_qty_kg: String(owed),
+      requested_delivery_date: sheet.requested_delivery_date,
+      production_date: dto.productionDate,
+      compartment_no: null,
+      kg_loaded: null,
+      shipment_id: null,
+      shipment_no: null,
+      status: 'DRAFT',
+    });
+    return this.findOne(id, tenantId);
   }
 
   async markReceivedForRequisition(requisitionId: string, tenantId: string) {
@@ -523,6 +694,38 @@ export class FeedLoadingService {
       current.push(compartment);
       compartmentsBySheet.set(compartment.loading_sheet_id, current);
     }
+    // Every part of each line, so each sheet can say what the mill still owes on its line (Send the rest).
+    const allParts = await this.db
+      .select({
+        consolidation_line_id: schema.feedLoadingSheet.consolidation_line_id,
+        part_no: schema.feedLoadingSheet.part_no,
+        loading_sheet_no: schema.feedLoadingSheet.loading_sheet_no,
+        status: schema.feedLoadingSheet.status,
+        scheduled_qty_kg: schema.feedLoadingSheet.scheduled_qty_kg,
+        kg_loaded: schema.feedLoadingSheet.kg_loaded,
+        mill_approved_qty_kg: schema.feedLoadingSheet.mill_approved_qty_kg,
+      })
+      .from(schema.feedLoadingSheet)
+      .where(inArray(schema.feedLoadingSheet.consolidation_line_id, lineIds));
+    const owedByLine = new Map<string, number>();
+    for (const lineId of lineIds) {
+      const read = (allParts ?? []).filter((p) => p.consolidation_line_id === lineId);
+      const parts = read.length ? read : rows.filter((row) => row.consolidation_line_id === lineId);
+      const first = parts.find((p) => p.part_no === 1) ?? parts[0];
+      owedByLine.set(
+        lineId,
+        outstandingKg(
+          Number(first.mill_approved_qty_kg),
+          parts.map((p) => ({
+            part_no: p.part_no,
+            loading_sheet_no: p.loading_sheet_no,
+            status: p.status,
+            scheduled_qty_kg: Number(p.scheduled_qty_kg),
+            kg_loaded: p.kg_loaded == null ? null : Number(p.kg_loaded),
+          })),
+        ),
+      );
+    }
     return rows.map(({ loaded_by, ...row }) => {
       const location = (id: string | null) =>
         id ? locationById.get(id) : undefined;
@@ -578,6 +781,8 @@ export class FeedLoadingService {
           alertBySheet.get(row.loading_sheet_id)?.message ?? null,
         dispatch_notification_at:
           alertBySheet.get(row.loading_sheet_id)?.raised_at ?? null,
+        part_no: row.part_no ?? 1,
+        outstanding_kg: owedByLine.get(row.consolidation_line_id) ?? 0,
       };
     });
   }

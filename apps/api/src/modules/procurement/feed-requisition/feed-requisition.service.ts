@@ -2875,6 +2875,8 @@ export class FeedRequisitionService implements OnModuleInit {
         dto.transfer_id,
         tenantId,
       );
+      // A shipment goes out on an open loading sheet part; the rest of a part-sent line is scheduled first (scheduleRest).
+      await this.loading?.assertCanShip(requisitionId, tenantId);
       const shipment = await this.stockTransfers.postShipment(
         dto.transfer_id,
         {

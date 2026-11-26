@@ -35,6 +35,7 @@ import {
   FeedConsolidationQueryDto,
   UpdateFeedLoadingSheetDto,
   DispatchFeedLoadingSheetDto,
+  ScheduleRestDto,
 } from './dto/feed-requisition.dto';
 import { FeedConsolidationService } from './feed-consolidation.service';
 import { FeedLoadingService } from './feed-loading.service';
@@ -301,6 +302,27 @@ export class FeedRequisitionController {
       req.user,
     );
     return { success: true, message: 'Feed loading sheet updated.', data };
+  }
+
+  @Post('loading-sheets/:id/rest')
+  @HttpCode(200)
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'approve')
+  @ApiOperation({
+    summary:
+      'Send the rest: schedule what the mill still owes on this line as its next loading sheet part',
+  })
+  async scheduleRest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ScheduleRestDto,
+    @Req() req: any,
+  ) {
+    const data = await this.loading!.scheduleRest(
+      id,
+      dto,
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return { success: true, message: 'The rest is scheduled.', data };
   }
 
   @Post('loading-sheets/:id/dispatch')
