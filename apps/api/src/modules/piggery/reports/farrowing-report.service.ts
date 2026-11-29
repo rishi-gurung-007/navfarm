@@ -24,7 +24,10 @@ import {
   farmPickerConditions,
   farmScope,
 } from '../../../common/farm-scope';
-import { FarrowingReportQueryDto } from './farrowing-report.dto';
+import {
+  FarrowingBatchDetailQueryDto,
+  FarrowingReportQueryDto,
+} from './farrowing-report.dto';
 import {
   commonTargets,
   computeFarrowingMetrics,
@@ -33,15 +36,23 @@ import {
   isEmptyPeriod,
   matchPriorBatch,
   minusOneYear,
+  preWeanMortality,
   selectReportBatches,
   MortalityRow,
-  ServiceRow,
   SowWeightRow,
   Targets,
   targetsFromLifecycle,
-  WeanedRow,
   WeaningData,
 } from './farrowing-report.metrics';
+import {
+  DetailFarrowing,
+  DetailService,
+  DetailWeaned,
+  SowRecord,
+  sowRecords,
+  WeeklyDeaths,
+  weeklyDeaths,
+} from './farrowing-batch-detail.metrics';
 
 export interface FarrowingReportRow {
   batch_id: string | null;
@@ -72,6 +83,13 @@ export interface FarrowingReport {
   rows: FarrowingReportRow[];
 }
 
+export interface FarrowingBatchDetail {
+  batch_id: string;
+  sows: SowRecord[];
+  /** The deaths in Pre-Wean Mortality %, by week. */
+  weekly_deaths: WeeklyDeaths[];
+}
+
 @Injectable()
 export class FarrowingReportService {
   constructor(private readonly cls: ClsService) {}
@@ -87,55 +105,7 @@ export class FarrowingReportService {
     tenantId: string,
     query: FarrowingReportQueryDto,
   ): Promise<FarrowingReport> {
-    const scope = farmScope(this.cls);
-    if (
-      scope.companyId &&
-      query.companyId &&
-      query.companyId !== scope.companyId
-    ) {
-      throw new ForbiddenException('Report company must match the workspace.');
-    }
-    if (scope.farmId && scope.farmId !== query.farmId) {
-      throw new ForbiddenException('This farm is outside your workspace.');
-    }
-    const companyId = scope.companyId || query.companyId || null;
-
-    const [farm] = await this.db
-      .select({
-        farm_id: schema.locationMaster.location_id,
-        farm_code: schema.locationMaster.location_code,
-        farm_name: schema.locationMaster.location_name,
-        company_id: schema.locationMaster.company_id,
-      })
-      .from(schema.locationMaster)
-      .where(
-        and(
-          eq(schema.locationMaster.location_id, query.farmId),
-          eq(schema.locationMaster.tenant_id, tenantId),
-        ),
-      )
-      .limit(1);
-    if (!farm || (companyId && farm.company_id !== companyId))
-      throw new NotFoundException('Farm not found.');
-
-    const batchConditions: SQL[] = [
-      eq(schema.batchHeader.tenant_id, tenantId),
-      eq(schema.batchHeader.farm_id, query.farmId),
-      isNull(schema.batchHeader.deleted_at),
-      ...batchScopeConditions(scope),
-    ];
-    if (companyId)
-      batchConditions.push(eq(schema.batchHeader.company_id, companyId));
-    const farmBatches = await this.db
-      .select({
-        batch_id: schema.batchHeader.batch_id,
-        batch_no: schema.batchHeader.batch_no,
-        breed_id: schema.batchHeader.breed_id,
-        status: schema.batchHeader.status,
-      })
-      .from(schema.batchHeader)
-      .where(and(...batchConditions))
-      .orderBy(asc(schema.batchHeader.batch_no));
+    const { farm, farmBatches } = await this.farmAndBatches(tenantId, query);
 
     let sowCode: string | null = null;
     if (query.sowId) {
@@ -295,6 +265,114 @@ export class FarrowingReportService {
     };
   }
 
+  /** One batch's sow records and weekly pre-weaning deaths, read as the report reads its row. */
+  async getBatchDetail(
+    tenantId: string,
+    query: FarrowingBatchDetailQueryDto,
+  ): Promise<FarrowingBatchDetail> {
+    const { farmBatches } = await this.farmAndBatches(tenantId, query);
+    if (!farmBatches.some((b) => b.batch_id === query.batchId))
+      throw new NotFoundException('Batch not found on this farm.');
+    const data = await this.periodData(
+      [query.batchId],
+      query,
+      query.dateFrom,
+      query.dateTo,
+    );
+    const sowIds = [
+      ...new Set(
+        [...data.services, ...data.farrowings, ...data.weaned]
+          .map((r) => r.sow_animal_id)
+          .filter(Boolean),
+      ),
+    ];
+    const sows = sowIds.length
+      ? await this.db
+          .select({
+            animal_id: schema.animalRegister.animal_id,
+            animal_code: schema.animalRegister.animal_code,
+          })
+          .from(schema.animalRegister)
+          .where(
+            and(
+              inArray(schema.animalRegister.animal_id, sowIds),
+              eq(schema.animalRegister.tenant_id, tenantId),
+            ),
+          )
+      : [];
+    return {
+      batch_id: query.batchId,
+      sows: sowRecords(
+        data.services,
+        data.farrowings,
+        data.weaned,
+        new Map(sows.map((a) => [a.animal_id, a.animal_code])),
+        query.dateTo,
+      ),
+      weekly_deaths: weeklyDeaths(
+        preWeanMortality(data.farrowings, data.mortality),
+      ),
+    };
+  }
+
+  /** The farm a caller asked for, checked against their workspace, with the batches on it they may read. */
+  private async farmAndBatches(
+    tenantId: string,
+    query: { companyId?: string; farmId: string },
+  ) {
+    const scope = farmScope(this.cls);
+    if (
+      scope.companyId &&
+      query.companyId &&
+      query.companyId !== scope.companyId
+    ) {
+      throw new ForbiddenException('Report company must match the workspace.');
+    }
+    if (scope.farmId && scope.farmId !== query.farmId) {
+      throw new ForbiddenException('This farm is outside your workspace.');
+    }
+    const companyId = scope.companyId || query.companyId || null;
+
+    const [farm] = await this.db
+      .select({
+        farm_id: schema.locationMaster.location_id,
+        farm_code: schema.locationMaster.location_code,
+        farm_name: schema.locationMaster.location_name,
+        company_id: schema.locationMaster.company_id,
+      })
+      .from(schema.locationMaster)
+      .where(
+        and(
+          eq(schema.locationMaster.location_id, query.farmId),
+          eq(schema.locationMaster.tenant_id, tenantId),
+        ),
+      )
+      .limit(1);
+    if (!farm || (companyId && farm.company_id !== companyId))
+      throw new NotFoundException('Farm not found.');
+
+    const batchConditions: SQL[] = [
+      eq(schema.batchHeader.tenant_id, tenantId),
+      eq(schema.batchHeader.farm_id, query.farmId),
+      isNull(schema.batchHeader.deleted_at),
+      ...batchScopeConditions(scope),
+    ];
+    if (companyId)
+      batchConditions.push(eq(schema.batchHeader.company_id, companyId));
+    const farmBatches = await this.db
+      .select({
+        batch_id: schema.batchHeader.batch_id,
+        batch_no: schema.batchHeader.batch_no,
+        breed_id: schema.batchHeader.breed_id,
+        status: schema.batchHeader.status,
+      })
+      .from(schema.batchHeader)
+      .where(and(...batchConditions))
+      .orderBy(asc(schema.batchHeader.batch_no));
+
+    return { farm, farmBatches };
+  }
+
   /** The farms this caller may report on, with the company each belongs to (farmPickerConditions). */
   async listFarms(tenantId: string, userType: string | undefined) {
     const conditions = farmPickerConditions(
@@ -442,10 +520,10 @@ export class FarrowingReportService {
   ) {
     if (!batchIds.length) {
       return {
-        services: [] as ServiceRow[],
-        farrowings: [] as FarrowingRow[],
+        services: [] as DetailService[],
+        farrowings: [] as DetailFarrowing[],
         mortality: [] as MortalityRow[],
-        weaned: [] as WeanedRow[],
+        weaned: [] as DetailWeaned[],
         weights: [] as SowWeightRow[],
       };
     }
@@ -469,12 +547,16 @@ export class FarrowingReportService {
         .select({
           batch_id: schema.breedingRecord.batch_id,
           parity_number: schema.breedingRecord.parity_number,
+          sow_animal_id: schema.breedingRecord.sow_animal_id,
+          mating_date: schema.breedingRecord.mating_date,
         })
         .from(schema.breedingRecord)
         .where(and(...serviceConditions))
     ).map((s) => ({
       batch_id: s.batch_id as string,
       parity_number: s.parity_number ?? null,
+      sow_animal_id: s.sow_animal_id as string,
+      mating_date: String(s.mating_date).slice(0, 10),
     }));
 
     const farrowConditions: SQL[] = [
@@ -491,11 +573,14 @@ export class FarrowingReportService {
         eq(schema.farrowingRecord.sow_animal_id, query.sowId),
       );
     const f = schema.farrowingRecord;
-    const farrowings: FarrowingRow[] = (
+    const farrowings: DetailFarrowing[] = (
       await this.db
         .select({
           batch_id: f.batch_id,
           farrow_id: f.farrow_id,
+          sow_animal_id: f.sow_animal_id,
+          parity_number: f.parity_number,
+          farrowing_date: f.farrowing_date,
           piglet_batch_id: f.piglet_batch_id,
           piglets_born_total: f.piglets_born_total,
           piglets_born_live: f.piglets_born_live,
@@ -512,6 +597,9 @@ export class FarrowingReportService {
     ).map((r) => ({
       batch_id: r.batch_id as string,
       farrow_id: r.farrow_id,
+      sow_animal_id: r.sow_animal_id,
+      parity_number: Number(r.parity_number),
+      farrowing_date: String(r.farrowing_date).slice(0, 10),
       piglet_batch_id: r.piglet_batch_id ?? null,
       piglets_born_total: Number(r.piglets_born_total ?? 0),
       piglets_born_live: Number(r.piglets_born_live ?? 0),
@@ -565,7 +653,7 @@ export class FarrowingReportService {
     ];
     if (query.parity) weanConditions.push(eq(f.parity_number, query.parity));
     if (query.sowId) weanConditions.push(eq(f.sow_animal_id, query.sowId));
-    const weaned: WeanedRow[] = (
+    const weaned: DetailWeaned[] = (
       await this.db
         .select({
           batch_id: f.batch_id,
@@ -574,6 +662,7 @@ export class FarrowingReportService {
           farrowing_date: f.farrowing_date,
           weaning_date: f.weaning_date,
           piglets_weaned: f.piglets_weaned,
+          avg_weaning_weight_kg: f.avg_weaning_weight_kg,
         })
         .from(f)
         .where(and(...weanConditions))
@@ -584,6 +673,10 @@ export class FarrowingReportService {
       farrowing_date: String(r.farrowing_date).slice(0, 10),
       weaning_date: String(r.weaning_date).slice(0, 10),
       piglets_weaned: Number(r.piglets_weaned ?? 0),
+      avg_weaning_weight_kg:
+        r.avg_weaning_weight_kg != null
+          ? Number(r.avg_weaning_weight_kg)
+          : null,
     }));
 
     // The gilts' posted body weights from data entry, taken in gestation or lactation, up to the last weaning.
