@@ -204,6 +204,10 @@ export const translations = {
     deDataEntry: 'Data entry',
     deHistory: 'Earlier days',
     deNoBatches: 'No active batches',
+    deLinkedNotActive: "{{code}} is {{status}}, so data can't be entered on it.",
+    deLinkedNotFound: "The linked batch wasn't found, so it can't be opened here.",
+    deLinkedError: "The linked batch couldn't be checked: {{error}}",
+    deLinkedPickAnother: 'Choose a batch below to continue.',
     deNoBatchesBody:
       'Data entry needs an active batch. Create or activate one first.',
     rolDailyDataEntry: 'Daily Data Entry',
