@@ -51,8 +51,8 @@ Header: batch number; farm, batch status, and the filters the report was generat
 
 A chart with nothing to show says "No records" instead of empty axes.
 
-**Open data entry** button: opens `/batches/entry?batchId=…`, shown only to users with `PRODUCTION / BATCH_ENTRY` view, and (found in the
-live check) only for an active batch: from a link the Data Entry page opens active batches only.
+The dialog has no links or buttons that leave it: an **Open data entry** button was built and then removed (Rishi, 29 November:
+the dialog shows the batch's detail and nothing else).
 
 ## Data
 

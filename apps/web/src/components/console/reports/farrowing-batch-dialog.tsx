@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import Link from 'next/link';
-import { FileText, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -17,10 +16,8 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '@/services/api-client';
-import { getStoredUser, hasPermission } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
-import { buttonVariants } from '@/components/ui/button';
-import { Dialog, DialogHeaderActions } from '@/components/ui/dialog';
+import { Dialog } from '@/components/ui/dialog';
 import { formatDate } from '@/utils/date-short';
 import { NA } from '@/utils/na';
 import type {
@@ -173,13 +170,6 @@ export function FarrowingBatchDialog({
   const [detail, setDetail] = useState<BatchDetail | null>(null);
   const [error, setError] = useState('');
   const batchId = row.batch_id as string;
-  const [mayEnter] = useState(() => {
-    const user = getStoredUser();
-    return Boolean(
-      user && hasPermission(user, 'PRODUCTION', 'BATCH_ENTRY', 'can_view'),
-    );
-  });
-
   useEffect(() => {
     let live = true;
     setDetail(null);
@@ -254,18 +244,6 @@ export function FarrowingBatchDialog({
       title={`${t('rptBatch')} ${row.batch_no}`}
       description={description}
     >
-      {/* The Data Entry page opens only an active batch from a link; for any other it shows a different batch. */}
-      {mayEnter && batchStatus === 'ACTIVE' && (
-        <DialogHeaderActions>
-          <Link
-            href={`/batches/entry?batchId=${encodeURIComponent(batchId)}`}
-            className={buttonVariants({ variant: 'outline', size: 'sm' })}
-          >
-            <FileText className="h-4 w-4" />
-            {t('rptOpenDataEntry')}
-          </Link>
-        </DialogHeaderActions>
-      )}
       <div className="flex flex-col gap-6">
         <Section title={t('rptAllFigures')}>
           <Table

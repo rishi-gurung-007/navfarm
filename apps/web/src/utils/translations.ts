@@ -3087,7 +3087,6 @@ export const translations = {
     rptOutsideDates: 'outside dates',
     rptNoChartRecords: 'No records',
     rptDetailLoadFailed: 'The batch records could not be loaded.',
-    rptOpenDataEntry: 'Open data entry',
     rolFarrowingReport: 'Farrowing Report',
     rolMonthlyOps: 'Monthly Ops',
     expExpenseVoucher: 'Expense Voucher',

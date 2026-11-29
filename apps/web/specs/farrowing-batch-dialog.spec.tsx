@@ -15,13 +15,9 @@ jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(''),
 }));
 jest.mock('../src/services/api-client', () => ({ api: { get: jest.fn() } }));
-let mayEnter = true;
 jest.mock('../src/hooks/useAuth', () => ({
   getActiveCompanyId: () => 'co-1',
   getActiveFarmId: () => 'farm-1',
-  getStoredUser: () => ({}),
-  hasPermission: (_u: unknown, module: string, resource: string) =>
-    module === 'PRODUCTION' && resource === 'BATCH_ENTRY' && mayEnter,
 }));
 jest.mock('../src/hooks/useLanguage', () => {
   const t = (key: string, vars?: Record<string, unknown>) =>
@@ -96,7 +92,6 @@ const detail = {
 let detailFails = false;
 let status = 'CLOSED';
 beforeEach(() => {
-  mayEnter = true;
   detailFails = false;
   status = 'CLOSED';
   get.mockReset().mockImplementation(async (url: string) => {
@@ -244,24 +239,12 @@ describe('Farrowing Report — batch dialog', () => {
     );
   });
 
-  // The Data Entry page opens only an active batch from a link; for a closed one it shows another batch.
-  it.each([
-    ['ACTIVE', true, '/batches/entry?batchId=b1'],
-    ['ACTIVE', false, null],
-    ['CLOSED', true, null],
-  ])(
-    'offers data entry for an active batch with the permission (%s, %s)',
-    async (batchStatus, allowed, href) => {
-      status = batchStatus;
-      mayEnter = allowed;
-      const code = await generate();
-      fireEvent.click(code);
-      const dialog = await screen.findByRole('dialog');
-      await within(dialog).findByText('SOW-001');
-      const link = within(dialog).queryByRole('link', {
-        name: /rptOpenDataEntry/,
-      });
-      expect(link?.getAttribute('href') ?? null).toBe(href);
-    },
-  );
+  // Rishi, 29 Nov: the dialog shows the batch's detail and nothing else.
+  it('shows no link out of the dialog, even for an active batch', async () => {
+    status = 'ACTIVE';
+    fireEvent.click(await generate());
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('SOW-001');
+    expect(within(dialog).queryByRole('link')).toBeNull();
+  });
 });
