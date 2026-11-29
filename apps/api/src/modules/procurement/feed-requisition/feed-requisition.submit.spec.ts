@@ -1426,15 +1426,21 @@ describe('daily order limit per farm', () => {
     farmLockedFirst(s);
   });
 
-  it("sums the farm's other sent feed orders with a locking read", async () => {
+  // No lock on the sum: locking it takes requisition then line, the reverse of shipment and receipt posting
+  // (syncRequisitionFulfilment), and the two deadlock. The farm lock serialises submit and approve instead.
+  it("sums the farm's other sent feed orders without locking their rows", async () => {
     const s = submitting(others('6000.0000'));
     await send(s);
     const read = s.log.filter(
-      (e) => e.op === 'select' && e.table === schema.requisitionLine && e.lock,
+      (e) =>
+        e.op === 'select' &&
+        e.table === schema.requisitionLine &&
+        new MySqlDialect()
+          .sqlToQuery(e.where as any)
+          .params.includes('AUTO_DRAFT'),
     );
     expect(read).toHaveLength(1);
-    // A plain read in REPEATABLE READ can miss an order another submit has just committed.
-    expect(read[0].lock).toBe('share');
+    expect(read[0].lock).toBeUndefined();
     const q = new MySqlDialect().sqlToQuery(read[0].where as any);
     expect(q.params).toEqual(
       expect.arrayContaining([
@@ -1457,6 +1463,51 @@ describe('daily order limit per farm', () => {
     expect(s.writes()).toEqual([]);
     farmLockedFirst(s);
   });
+
+  // In REPEATABLE READ the first plain read fixes what every later one sees: taken before the farm lock, the sum
+  // could miss an order committed while this transaction waited for it.
+  it.each([
+    ['submit', () => submitting(others('6000.0000')), send],
+    [
+      'approval',
+      deciding,
+      (s: ReturnType<typeof setup>) =>
+        s
+          .as(COMPANY_ADMIN_SCOPE, () =>
+            s.approvals.approve('ar-1', 'tenant-1', ADMIN),
+          )
+          .catch(() => undefined),
+    ],
+    [
+      "approval's permission check",
+      () =>
+        setup(
+          new Map<unknown, unknown[][]>([
+            [schema.approvalRequest, [[REQUEST]]],
+            [schema.userRoleAssignment, [[]]],
+          ]),
+          LIMITED,
+        ),
+      (s: ReturnType<typeof setup>) =>
+        s
+          .as(OWN_FARM_SCOPE, () =>
+            s.approvals.approve('ar-1', 'tenant-1', FARM_USER),
+          )
+          .catch(() => undefined),
+    ],
+  ] as const)(
+    'reads nothing unlocked before the farm lock on %s',
+    async (_, build, run) => {
+      const s = build();
+      await run(s);
+      const inTx = s.log.filter((e) => e.op === 'select' && e.inTx);
+      const farm = inTx.findIndex(
+        (e) => e.table === schema.locationMaster && e.lock === 'update',
+      );
+      expect(farm).toBeGreaterThanOrEqual(0);
+      expect(inTx.slice(0, farm).filter((e) => !e.lock)).toEqual([]);
+    },
+  );
 
   it('lets an over-limit requisition be rejected', async () => {
     const s = deciding();

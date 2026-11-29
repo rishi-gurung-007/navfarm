@@ -33,8 +33,10 @@ allowed.
   sending. Pending orders count, so after lowering a limit, approval of any of
   them is refused until enough are rejected or withdrawn.
 - Creating, saving, auto-draft and drafts from a calculation are not blocked.
-- Both checks take the farm row lock (`lockFarm`) before adding up, so two
-  requisitions sent or approved at once cannot both pass.
+- Both checks take the farm row lock (`lockFarm`) before their transaction's
+  first plain read, so two requisitions sent or approved at once cannot both
+  pass. The sum itself locks no rows: a locking sum could deadlock with
+  shipment or receipt posting (final review, 29 November).
 
 A lowered limit applies at the next submit or approval. Requisitions already
 approved are not rechecked, but they still count toward their date.
@@ -74,6 +76,12 @@ branches).
 - **B. Also block every save.** Problems show earlier, but auto-drafts and
   drafts from a calculation would need extra handling when over the limit.
 - Warning only was dropped: this is a client rule, like the Sunday one.
+
+## Known gap
+
+An old `PENDING_APPROVAL` row with no approval request is still editable and
+still counts, so saving it is not checked. It cannot be approved without being
+sent again, and sending it is checked.
 
 ## Not part of this
 

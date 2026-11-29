@@ -3884,9 +3884,10 @@ export class FeedRequisitionService implements OnModuleInit {
 
   /**
    * Client rule (29 Nov): dailyLimitProblems over the saved lines and the farm's other sent feed orders for their
-   * delivery dates. Submit and approval call it holding the farm lock. The others are read with a share lock and
-   * added here: a plain read in REPEATABLE READ answers from the transaction's snapshot, which can predate an order
-   * another submit has just committed.
+   * delivery dates. Only submit and approval make an order count, and both take the farm lock before their first
+   * plain read, so the REPEATABLE READ snapshot these reads answer from already holds every order committed under
+   * that lock. Keep that order. The reads lock nothing: a locking sum takes requisition then line, the reverse of
+   * shipment and receipt posting (syncRequisitionFulfilment), and the two deadlock. The submit gate only reads.
    */
   private async dailyLimitCheck(
     requisitionId: string,
@@ -3938,8 +3939,7 @@ export class FeedRequisitionService implements OnModuleInit {
             notInArray(R.status, UNSENT_OR_DEAD_FEED_STATUSES),
             inArray(L.proposed_delivery_date, dates),
           ),
-        )
-        .for('share'),
+        ),
     );
     return dailyLimitProblems({ limitKg: dailyOrderLimitKg, lines, ordered });
   }
@@ -4160,10 +4160,11 @@ export class FeedRequisitionService implements OnModuleInit {
     tenantId: string,
     user: UserCtx,
   ) {
-    await this.assertMayDecide(user);
-    // Farm before requisition, the order submit takes them in.
+    // Farm before requisition, the order submit takes them in — and before this transaction's first plain read
+    // (assertMayDecide's), which dailyLimitCheck depends on. Everything the inbox read before this was a locking read.
     if (decision === 'APPROVED' && request.farm_id)
       await this.lockFarm(request.farm_id, tenantId);
+    await this.assertMayDecide(user);
     const row = await this.lockForApproval(request, tenantId);
     // D25 (Rishi, 1 Oct): a person may not approve a requisition they created;
     // a Farm Manager *may* approve a system-generated forecast draft for their
