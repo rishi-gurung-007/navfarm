@@ -8,7 +8,7 @@ import { Field } from '@/components/ui/field';
 import { Toast } from '@/components/ui/toast';
 import { useLanguage } from '@/hooks/useLanguage';
 
-type OverrideKey = 'truckTargetKg' | 'bulkMultipleKg';
+type OverrideKey = 'truckTargetKg' | 'bulkMultipleKg' | 'dailyOrderLimitKg';
 type Draft = Record<OverrideKey, string>;
 
 interface FarmSettingRow {
@@ -22,6 +22,7 @@ interface FarmSettingRow {
 const draftOf = (farm: FarmSettingRow): Draft => ({
   truckTargetKg: farm.settings?.truckTargetKg?.toString() ?? '',
   bulkMultipleKg: farm.settings?.bulkMultipleKg?.toString() ?? '',
+  dailyOrderLimitKg: farm.settings?.dailyOrderLimitKg?.toString() ?? '',
 });
 const numberOrNull = (raw: string) => (raw.trim() === '' ? null : Number(raw));
 const valid = (raw: string) =>
@@ -37,6 +38,7 @@ export function FeedFarmOverrides({ companyId }: { companyId: string }) {
   const [company, setCompany] = useState<Record<OverrideKey, number | null>>({
     truckTargetKg: null,
     bulkMultipleKg: null,
+    dailyOrderLimitKg: null,
   });
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [loading, setLoading] = useState(true);
@@ -68,6 +70,7 @@ export function FeedFarmOverrides({ companyId }: { companyId: string }) {
         setCompany({
           truckTargetKg: settings.truckTargetKg ?? null,
           bulkMultipleKg: settings.bulkMultipleKg ?? null,
+          dailyOrderLimitKg: settings.dailyOrderLimitKg ?? null,
         });
       })
       .catch((failure: any) => {
@@ -90,7 +93,8 @@ export function FeedFarmOverrides({ companyId }: { companyId: string }) {
   const isValid = (farmId: string) =>
     !!drafts[farmId] &&
     valid(drafts[farmId].truckTargetKg) &&
-    valid(drafts[farmId].bulkMultipleKg);
+    valid(drafts[farmId].bulkMultipleKg) &&
+    valid(drafts[farmId].dailyOrderLimitKg);
 
   const save = async (farm: FarmSettingRow) => {
     if (!isValid(farm.farmId)) return;
@@ -101,6 +105,7 @@ export function FeedFarmOverrides({ companyId }: { companyId: string }) {
     const values = {
       truckTargetKg: numberOrNull(draft.truckTargetKg),
       bulkMultipleKg: numberOrNull(draft.bulkMultipleKg),
+      dailyOrderLimitKg: numberOrNull(draft.dailyOrderLimitKg),
     };
     try {
       await api.put('/feed-settings/farm', {
@@ -157,11 +162,12 @@ export function FeedFarmOverrides({ companyId }: { companyId: string }) {
             <div className="mb-3 text-sm font-semibold text-[var(--text-primary)]">
               {farm.code} — {farm.name}
             </div>
-            <div className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+            <div className="grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
               {(
                 [
                   ['truckTargetKg', 'fsetTruckTarget'],
                   ['bulkMultipleKg', 'fsetBulkMultiple'],
+                  ['dailyOrderLimitKg', 'fsetDailyOrderLimit'],
                 ] as const
               ).map(([key, label]) => {
                 const override = farm.settings?.[key] ?? null;
@@ -191,9 +197,11 @@ export function FeedFarmOverrides({ companyId }: { companyId: string }) {
                       }
                     />
                     <span className="mt-1 block text-[11px] text-[var(--text-secondary)]">
-                      {override == null
-                        ? t('fsetInheritedValue', { value: format(effective) })
-                        : t('fsetFarmValue', { value: format(effective) })}
+                      {key === 'dailyOrderLimitKg' && effective == null
+                        ? t('fsetNoLimit')
+                        : override == null
+                          ? t('fsetInheritedValue', { value: format(effective) })
+                          : t('fsetFarmValue', { value: format(effective) })}
                       {/* Clears the override, so the farm inherits the company's value again (Rishi, 21 Oct). */}
                       {draft[key] !== '' && (
                         <button

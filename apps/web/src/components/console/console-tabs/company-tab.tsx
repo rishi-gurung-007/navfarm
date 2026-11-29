@@ -197,6 +197,7 @@ export default function CompanyTab({
     physicalCountTime: '',
     truckTargetKg: '' as number | '',
     bulkMultipleKg: '' as number | '',
+    dailyOrderLimitKg: '' as number | '',
     capacityWarningPct: 90 as number | '',
     bagTolerancePct: '' as number | '',
     financeVariancePct: 5 as number | '',
@@ -394,6 +395,7 @@ export default function CompanyTab({
           physicalCountTime: data.physicalCountTime ?? '',
           truckTargetKg: formValue(data.truckTargetKg),
           bulkMultipleKg: formValue(data.bulkMultipleKg),
+          dailyOrderLimitKg: formValue(data.dailyOrderLimitKg),
           capacityWarningPct: data.capacityWarningPct ?? 90,
           bagTolerancePct: formValue(data.bagTolerancePct),
           financeVariancePct: data.financeVariancePct ?? 5,
@@ -546,6 +548,7 @@ export default function CompanyTab({
           physicalCountTime: feedForm.physicalCountTime || null,
           truckTargetKg: numberOrNull(feedForm.truckTargetKg),
           bulkMultipleKg: numberOrNull(feedForm.bulkMultipleKg),
+          dailyOrderLimitKg: numberOrNull(feedForm.dailyOrderLimitKg),
           capacityWarningPct: Number(feedForm.capacityWarningPct),
           bagTolerancePct: numberOrNull(feedForm.bagTolerancePct),
           financeVariancePct: Number(feedForm.financeVariancePct),
@@ -2227,6 +2230,29 @@ export default function CompanyTab({
                             })
                           }
                           required
+                        />
+                      </Field>
+                      <Field
+                        className="sm:col-span-6"
+                        label={t('ctFeedDailyOrderLimitKg')}
+                        htmlFor="feed-daily-order-limit"
+                        hint={t('ctFeedBlankNoLimit')}
+                      >
+                        <Input
+                          id="feed-daily-order-limit"
+                          type="number"
+                          min={0.01}
+                          step="0.01"
+                          value={feedForm.dailyOrderLimitKg}
+                          onChange={(e) =>
+                            setFeedForm({
+                              ...feedForm,
+                              dailyOrderLimitKg:
+                                e.target.value === ''
+                                  ? ''
+                                  : Number(e.target.value),
+                            })
+                          }
                         />
                       </Field>
                       <Field

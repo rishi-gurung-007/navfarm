@@ -860,6 +860,9 @@ export const translations = {
     ctFeedTruckTargetKg: 'Truck target (kg)',
     ctFeedBlankUsesDefault: 'Leave blank to use the default, {{value}} kg.',
     ctFeedBulkMultipleKg: 'Bulk multiple (kg)',
+    ctFeedDailyOrderLimitKg: 'Daily order limit (kg)',
+    ctFeedBlankNoLimit:
+      'Leave blank for no limit. Counted per farm and proposed delivery date.',
     ctFeedProductionWeekday: 'Production weekday',
     ctFeedSubmissionWeekday: 'Submission weekday',
     ctFeedSubmissionTime: 'Submission cutoff time',
@@ -1687,6 +1690,8 @@ export const translations = {
     fsetFarmOverridesHint:
       'Leave a Farm value blank to use the company default.',
     fsetInheritedValue: 'Company default: {{value}}',
+    fsetDailyOrderLimit: 'Daily order limit in kilograms for {{name}}',
+    fsetNoLimit: 'No limit',
     fsetUseCompanyValue: 'Use company value',
     fsetFarmValue: 'Farm override: {{value}}',
     fsetPositiveOnly: 'Configured quantities must be greater than zero.',

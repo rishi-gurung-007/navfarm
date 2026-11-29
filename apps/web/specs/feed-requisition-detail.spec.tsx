@@ -619,6 +619,18 @@ describe('FeedRequisitionDetail sending check', () => {
     expect((submitButton() as HTMLButtonElement).disabled).toBe(false);
   });
 
+  // The daily order limit (29 Nov): a changed quantity or date can clear the reason, so the server decides.
+  it('enables Submit after an unsaved quantity change', async () => {
+    blocked();
+    renderDetail(view);
+    await screen.findByText(PROBLEM);
+    fireEvent.change(
+      await screen.findByLabelText('rqdRequestedFor:{"line":10000}'),
+      { target: { value: '3000' } },
+    );
+    expect((submitButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('checks again after Save, which hands back a new view', async () => {
     blocked();
     const element = (v: RequisitionView) => (

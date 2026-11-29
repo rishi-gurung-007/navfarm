@@ -213,11 +213,9 @@ export function FeedRequisitionDetail({
     };
   }, [view, editable]);
   const sendProblems = editable && gate?.view === view ? gate.problems : null;
-  // An unsaved silo or item is not what the check looked at: let the server answer for it.
-  const retargeted = Object.values(edits).some(
-    (e) => e.destinationId !== undefined || e.itemId !== undefined,
-  );
-  const sendBlocked = !!sendProblems && !retargeted;
+  // An unsaved silo, item, quantity or date is not what the check looked at: let the server answer for it.
+  const unsaved = Object.keys(edits).length > 0;
+  const sendBlocked = !!sendProblems && !unsaved;
 
   const save = () =>
     run(async () => {
