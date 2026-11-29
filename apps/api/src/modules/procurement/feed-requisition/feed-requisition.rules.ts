@@ -1131,3 +1131,41 @@ export function sendGateProblems(args: {
   }
   return problems;
 }
+
+export interface DatedQuantity {
+  deliveryDate: string | null;
+  quantityKg: number;
+}
+
+/**
+ * Client rule (29 Nov): a farm orders at most its daily limit for one proposed delivery date — this requisition's
+ * lines plus the farm's other sent orders for that date. Exactly the limit is allowed; no limit configured allows
+ * anything. Only the dates on this requisition are judged.
+ */
+export function dailyLimitProblems(args: {
+  limitKg: number | null | undefined;
+  lines: DatedQuantity[];
+  ordered: DatedQuantity[];
+}): string[] {
+  const { limitKg } = args;
+  if (limitKg == null) return [];
+  const byDate = (rows: DatedQuantity[]) => {
+    const sums = new Map<string, number>();
+    for (const r of rows)
+      if (r.deliveryDate)
+        sums.set(r.deliveryDate, (sums.get(r.deliveryDate) ?? 0) + r.quantityKg);
+    return sums;
+  };
+  const ordered = byDate(args.ordered);
+  return [...byDate(args.lines)]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([date, own]) => {
+      const already = ordered.get(date) ?? 0;
+      const excess = already + own - limitKg;
+      return excess > 1e-6
+        ? [
+            `Daily order limit: ${date} has ${kg(already)} KG already ordered and ${kg(own)} KG on this requisition. That is ${kg(excess)} KG over the farm limit of ${kg(limitKg)} KG.`,
+          ]
+        : [];
+    });
+}

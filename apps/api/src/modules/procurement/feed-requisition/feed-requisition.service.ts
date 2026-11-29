@@ -33,6 +33,7 @@ import {
   notInArray,
   or,
   sql,
+  ne,
 } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
@@ -105,6 +106,7 @@ import {
   lineKey,
   isSundayDay,
   sendGateProblems,
+  dailyLimitProblems,
   runLineEvidence,
   countedRequisitions,
   requisitionCover,
@@ -176,6 +178,12 @@ export function isEditableFeedRequisition(row: {
 }
 /** Statuses that take a requisition out of its cycle: its lines no longer cover a silo and item (row 9). */
 const DEAD_FEED_STATUSES = ['REJECTED', 'CANCELLED'];
+/** Statuses that do not count toward the daily order limit: not sent yet, or refused. */
+const UNSENT_OR_DEAD_FEED_STATUSES = [
+  'DRAFT',
+  'AUTO_DRAFT',
+  ...DEAD_FEED_STATUSES,
+];
 export const NUMBERING_CLASH =
   'Another requisition was numbered at the same moment — try again.';
 
@@ -3799,6 +3807,8 @@ export class FeedRequisitionService implements OnModuleInit {
     const { farmId, companyId } = await this.resolveOwnFarm(id, tenantId, user);
     await this.forecast.withFarmScope(farmId, companyId, () =>
       withTenantTransaction(this.cls, async () => {
+        // The farm first, as createManual locks: two requisitions of one farm cannot both pass the daily limit.
+        await this.lockFarm(farmId, tenantId);
         const row = await this.lockOpen(id, tenantId, farmId, companyId);
         await this.applyLineEdits(id, dto.lines, farmId, companyId, tenantId);
         const lines = await this.linesForCheck(id);
@@ -3872,6 +3882,68 @@ export class FeedRequisitionService implements OnModuleInit {
     );
   }
 
+  /**
+   * Client rule (29 Nov): dailyLimitProblems over the saved lines and the farm's other sent feed orders for their
+   * delivery dates. Submit and approval call it holding the farm lock. The others are read with a share lock and
+   * added here: a plain read in REPEATABLE READ answers from the transaction's snapshot, which can predate an order
+   * another submit has just committed.
+   */
+  private async dailyLimitCheck(
+    requisitionId: string,
+    farmId: string,
+    companyId: string,
+    tenantId: string,
+  ): Promise<string[]> {
+    const { dailyOrderLimitKg } =
+      await this.feedSettings.resolveForFeedPlanning(companyId, farmId);
+    if (dailyOrderLimitKg == null) return [];
+    const L = schema.requisitionLine;
+    const R = schema.requisition;
+    const fields = {
+      deliveryDate: L.proposed_delivery_date,
+      quantity: L.quantity,
+    };
+    const dated = (
+      rows: Array<{ deliveryDate: string | null; quantity: string }>,
+    ) =>
+      rows.map((r) => ({
+        deliveryDate: r.deliveryDate,
+        quantityKg: Number(r.quantity),
+      }));
+    const lines = dated(
+      await this.db
+        .select(fields)
+        .from(L)
+        .where(eq(L.requisition_id, requisitionId)),
+    );
+    const dates = [
+      ...new Set(
+        lines.flatMap((l) => (l.deliveryDate ? [l.deliveryDate] : [])),
+      ),
+    ];
+    if (!dates.length) return [];
+    const ordered = dated(
+      await this.db
+        .select(fields)
+        .from(L)
+        .innerJoin(R, eq(R.requisition_id, L.requisition_id))
+        .where(
+          and(
+            eq(R.tenant_id, tenantId),
+            eq(R.company_id, companyId),
+            eq(R.farm_id, farmId),
+            eq(R.doc_type, FEED_DOC_TYPE),
+            isNull(R.deleted_at),
+            ne(R.requisition_id, requisitionId),
+            notInArray(R.status, UNSENT_OR_DEAD_FEED_STATUSES),
+            inArray(L.proposed_delivery_date, dates),
+          ),
+        )
+        .for('share'),
+    );
+    return dailyLimitProblems({ limitKg: dailyOrderLimitKg, lines, ordered });
+  }
+
   /** The facts sendGateProblems reads: the saved lines, today's posted counts and the silos' ledger history. */
   private async sendGate(
     requisitionId: string,
@@ -3883,19 +3955,28 @@ export class FeedRequisitionService implements OnModuleInit {
       companyId,
       tenantId,
     );
+    const overLimit = await this.dailyLimitCheck(
+      requisitionId,
+      farmId,
+      companyId,
+      tenantId,
+    );
     const countedPairs = new Set<string>();
     const countedSilos = new Set<string>();
     const countablePairs = new Set<string>();
     const countableSilos = new Set<string>();
     const result = (lines: Parameters<typeof sendGateProblems>[0]['lines']) => {
-      const problems = sendGateProblems({
-        today,
-        lines,
-        countedPairs,
-        countedSilos,
-        countablePairs,
-        countableSilos,
-      });
+      const problems = [
+        ...sendGateProblems({
+          today,
+          lines,
+          countedPairs,
+          countedSilos,
+          countablePairs,
+          countableSilos,
+        }),
+        ...overLimit,
+      ];
       return { allowed: !problems.length, today, problems };
     };
     // Not Sunday: the rule answers without looking at a line.
@@ -4080,6 +4161,9 @@ export class FeedRequisitionService implements OnModuleInit {
     user: UserCtx,
   ) {
     await this.assertMayDecide(user);
+    // Farm before requisition, the order submit takes them in.
+    if (decision === 'APPROVED' && request.farm_id)
+      await this.lockFarm(request.farm_id, tenantId);
     const row = await this.lockForApproval(request, tenantId);
     // D25 (Rishi, 1 Oct): a person may not approve a requisition they created;
     // a Farm Manager *may* approve a system-generated forecast draft for their
@@ -4130,13 +4214,21 @@ export class FeedRequisitionService implements OnModuleInit {
       submissionDeadline: row.submission_deadline,
     });
     if (problems.length) throw new BadRequestException(problems.join(' '));
-    if (row.farm_id)
+    if (row.farm_id) {
       await this.assertQuantityRules(
         this.quantityLinesOf(checkLines),
         row.farm_id,
         row.company_id,
         tenantId,
       );
+      const overLimit = await this.dailyLimitCheck(
+        row.requisition_id,
+        row.farm_id,
+        row.company_id,
+        tenantId,
+      );
+      if (overLimit.length) throw new BadRequestException(overLimit.join(' '));
+    }
     // F6: append, as a rejection does. Replacing threw away the farm's own
     // justification — the very thing checkpoints 18 and 22 asked it for.
     const storedRemarks = remarks

@@ -31,6 +31,7 @@ import {
   projectedSiloStockKg,
   quantityProblems,
   approvalUrgency,
+  dailyLimitProblems,
 } from './feed-requisition.rules';
 
 const S = DEFAULT_FEED_SETTINGS;
@@ -1814,4 +1815,40 @@ describe('sendGateProblems', () => {
       ]);
     },
   );
+});
+
+describe('dailyLimitProblems — the client daily order limit (29 Nov)', () => {
+  const line = (quantityKg: number, deliveryDate: string | null = '2026-12-01') => ({ quantityKg, deliveryDate });
+  const check = (lines: ReturnType<typeof line>[], ordered: ReturnType<typeof line>[] = [], limitKg: number | null | undefined = 12000) =>
+    dailyLimitProblems({ limitKg, lines, ordered });
+
+  it('allows under and exactly the limit', () => {
+    expect(check([line(6000)], [line(5999)])).toEqual([]);
+    expect(check([line(6000)], [line(6000)])).toEqual([]);
+  });
+
+  it('names the date, both amounts, the excess and the limit', () => {
+    expect(check([line(6000)], [line(9000)])).toEqual([
+      'Daily order limit: 2026-12-01 has 9,000 KG already ordered and 6,000 KG on this requisition. That is 3,000 KG over the farm limit of 12,000 KG.',
+    ]);
+  });
+
+  it('adds the lines of one date together', () => {
+    expect(check([line(7000), line(7000)])).toHaveLength(1);
+  });
+
+  it('judges each date on its own and reports them in date order', () => {
+    const one = check([line(6000), line(13000, '2026-12-02')]);
+    expect(one).toHaveLength(1);
+    expect(one[0]).toContain('2026-12-02');
+    const both = check([line(13000, '2026-12-03'), line(13000, '2026-12-02')]);
+    expect(both.map((p) => p.slice(19, 29))).toEqual(['2026-12-02', '2026-12-03']);
+  });
+
+  it('is silent without a limit, for another date and for an undated line', () => {
+    expect(check([line(99000)], [], null)).toEqual([]);
+    expect(dailyLimitProblems({ limitKg: undefined, lines: [line(99000)], ordered: [] })).toEqual([]);
+    expect(check([line(6000)], [line(99000, '2026-12-09')])).toEqual([]);
+    expect(check([line(99000, null)])).toEqual([]);
+  });
 });

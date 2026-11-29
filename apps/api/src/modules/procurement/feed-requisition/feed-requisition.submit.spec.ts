@@ -41,6 +41,7 @@ interface Entry {
   set?: any;
   inTx?: boolean;
   where?: unknown;
+  lock?: unknown;
 }
 
 function recordingDb(queues: Map<unknown, unknown[][]>, cls: () => ClsService) {
@@ -64,10 +65,18 @@ function recordingDb(queues: Map<unknown, unknown[][]>, cls: () => ClsService) {
         orderBy: () => self,
         groupBy: () => self,
         limit: () => self,
-        for: () => self,
+        for: (mode: unknown) => {
+          entry.lock = mode;
+          return self;
+        },
         then: (ok: any, err: any) =>
           Promise.resolve()
-            .then(() => queues.get(entry.table)?.shift() ?? [])
+            .then(() =>
+              // The farm row lock (lockFarm) is not one of a test's reads: the farm is always there.
+              entry.table === schema.locationMaster && entry.lock === 'update'
+                ? [{ location_id: 'farm-grs' }]
+                : (queues.get(entry.table)?.shift() ?? []),
+            )
             .then(ok, err),
       };
       return self;
@@ -175,7 +184,10 @@ const ADMIN = {
 };
 const FARM_USER = { userId: 'u-farm', userType: 'STANDARD_USER' };
 
-function setup(queues: Map<unknown, unknown[][]>) {
+function setup(
+  queues: Map<unknown, unknown[][]>,
+  settings: any = FEED_SETTINGS_STUB,
+) {
   const ref = {} as { cls: ClsService };
   const { db, log } = recordingDb(queues, () => ref.cls);
   const cls = (ref.cls = transactionCls(db));
@@ -184,7 +196,7 @@ function setup(queues: Map<unknown, unknown[][]>) {
     {} as any,
     { log: jest.fn() } as any,
     { currentItems: jest.fn(async () => new Map()) } as any,
-    FEED_SETTINGS_STUB,
+    settings,
   );
   const approvals = new ApprovalService(
     cls,
@@ -207,7 +219,7 @@ function setup(queues: Map<unknown, unknown[][]>) {
     alerts,
     {} as any,
     {} as any,
-    FEED_SETTINGS_STUB,
+    settings,
   );
   service.onModuleInit();
   const as = <T>(scope: FarmScope, work: () => Promise<T>) =>
@@ -1337,5 +1349,170 @@ describe('feed requisition sending routes', () => {
   it('serves POST :id/submit and GET :id/submit-gate', () => {
     expect(route('submit')).toEqual([RequestMethod.POST, ':id/submit']);
     expect(route('submitGate')).toEqual([RequestMethod.GET, ':id/submit-gate']);
+  });
+});
+
+// Client rule (29 Nov), spec 2026-11-29-feed-daily-order-limit: checked at submit and approval only.
+describe('daily order limit per farm', () => {
+  const LIMITED = {
+    resolveForFeedPlanning: jest.fn(async () => ({
+      safetyStockKg: 0,
+      bulkMultipleKg: 3000,
+      bagSizeKg: 50,
+      dailyOrderLimitKg: 12000,
+    })),
+  } as any;
+  const own = { deliveryDate: '2026-12-01', quantity: '6000.0000' };
+  // MySQL decimals arrive as strings; two of them must add to a number.
+  const others = (...kg: string[]) =>
+    kg.map((quantity) => ({ deliveryDate: '2026-12-01', quantity }));
+
+  const submitting = (ordered: unknown[]) =>
+    setup(
+      new Map<unknown, unknown[][]>([
+        [
+          schema.requisition,
+          [[{ farm_id: 'farm-grs', company_id: 'co-1' }], [REQ_ROW], VIEW],
+        ],
+        [schema.locationMaster, [[{ location_id: 'farm-grs' }], [FARM]]],
+        // linesForCheck, the limit's own lines and others, the sending rule's lines, then the urgency lines.
+        [schema.requisitionLine, [[LINE_6000], [own], ordered, [], [], []]],
+        [schema.approvalRequest, [[]]],
+      ]),
+      LIMITED,
+    );
+  const send = (s: ReturnType<typeof setup>) =>
+    s.as(COMPANY_ADMIN_SCOPE, () =>
+      s.service.submit('req-1', {}, 'tenant-1', ADMIN),
+    );
+  const deciding = () =>
+    setup(
+      new Map<unknown, unknown[][]>([
+        [schema.approvalRequest, [[REQUEST], [REQUEST]]],
+        [schema.requisition, [[PENDING_ROW]]],
+        [schema.locationMaster, [[{ location_id: 'farm-grs' }]]],
+        [
+          schema.requisitionLine,
+          [[LINE_6000], [own], others('4000.0000', '5000.0000')],
+        ],
+      ]),
+      LIMITED,
+    );
+  const farmLockedFirst = (s: ReturnType<typeof setup>) => {
+    const locks = s.log.filter((e) => e.op === 'select' && e.inTx && e.lock);
+    expect(locks[0]?.table).not.toBe(schema.requisition);
+    const farm = locks.findIndex((e) => e.table === schema.locationMaster);
+    const requisition = locks.findIndex((e) => e.table === schema.requisition);
+    expect(farm).toBeGreaterThanOrEqual(0);
+    expect(requisition).toBeGreaterThan(farm);
+  };
+
+  it('refuses to send over the limit, writing neither document', async () => {
+    const s = submitting(others('4000.0000', '5000.0000'));
+    await expect(send(s)).rejects.toThrow(
+      'Daily order limit: 2026-12-01 has 9,000 KG already ordered and 6,000 KG on this requisition. That is 3,000 KG over the farm limit of 12,000 KG.',
+    );
+    expect(
+      s.writes().filter(
+        (e) => e.table === schema.approvalRequest || e.table === schema.requisition,
+      ),
+    ).toEqual([]);
+    expect(s.writes().every((e) => e.inTx)).toBe(true);
+  });
+
+  it('sends an order that lands exactly on the limit, locking the farm before the requisition', async () => {
+    const s = submitting(others('6000.0000'));
+    await expect(send(s)).resolves.toMatchObject({ status: 'PENDING_APPROVAL' });
+    farmLockedFirst(s);
+  });
+
+  it("sums the farm's other sent feed orders with a locking read", async () => {
+    const s = submitting(others('6000.0000'));
+    await send(s);
+    const read = s.log.filter(
+      (e) => e.op === 'select' && e.table === schema.requisitionLine && e.lock,
+    );
+    expect(read).toHaveLength(1);
+    // A plain read in REPEATABLE READ can miss an order another submit has just committed.
+    expect(read[0].lock).toBe('share');
+    const q = new MySqlDialect().sqlToQuery(read[0].where as any);
+    expect(q.params).toEqual(
+      expect.arrayContaining([
+        'tenant-1', 'co-1', 'farm-grs', 'FEED', 'req-1',
+        'DRAFT', 'AUTO_DRAFT', 'REJECTED', 'CANCELLED', '2026-12-01',
+      ]),
+    );
+    expect(q.sql).toContain('`requisition`.`deleted_at` is null');
+    expect(q.sql).toContain('`requisition`.`status` not in');
+    expect(q.sql).toContain('`requisition`.`requisition_id` <> ?');
+  });
+
+  it('refuses an approval once the order is over, leaving both documents pending', async () => {
+    const s = deciding();
+    await expect(
+      s.as(COMPANY_ADMIN_SCOPE, () =>
+        s.approvals.approve('ar-1', 'tenant-1', ADMIN),
+      ),
+    ).rejects.toThrow(/Daily order limit/);
+    expect(s.writes()).toEqual([]);
+    farmLockedFirst(s);
+  });
+
+  it('lets an over-limit requisition be rejected', async () => {
+    const s = deciding();
+    await s.as(COMPANY_ADMIN_SCOPE, () =>
+      s.approvals.reject('ar-1', { rejection_reason: 'Over the limit' }, 'tenant-1', ADMIN),
+    );
+    expect(
+      s.writes().find((e) => e.table === schema.requisition)!.set,
+    ).toMatchObject({ status: 'REJECTED' });
+  });
+
+  it('tells the open requisition both the weekday and the limit reason', async () => {
+    jest.setSystemTime(new Date('2026-11-30T12:00:00'));
+    try {
+      const s = setup(
+        new Map<unknown, unknown[][]>([
+          [schema.requisition, [[{ farm_id: 'farm-grs', company_id: 'co-1' }]]],
+          [schema.requisitionLine, [[own], others('9000.0000')]],
+          // resolveFarm, before the check.
+          [schema.locationMaster, [[{ location_id: 'farm-grs' }]]],
+          [schema.companyMaster, [[{ zone: null }]]],
+        ]),
+        LIMITED,
+      );
+      const gate = await s.as(COMPANY_ADMIN_SCOPE, () =>
+        s.service.submitGate('req-1', 'tenant-1', ADMIN),
+      );
+      expect(gate.allowed).toBe(false);
+      expect(gate.problems).toEqual([
+        expect.stringMatching(/only on Sunday/),
+        expect.stringMatching(/^Daily order limit: 2026-12-01/),
+      ]);
+    } finally {
+      jest.setSystemTime(new Date('2026-11-29T12:00:00'));
+    }
+  });
+
+  it('saves a draft raised over the limit', async () => {
+    const s = setup(
+      new Map<unknown, unknown[][]>([
+        [
+          schema.requisition,
+          [[{ farm_id: 'farm-grs', company_id: 'co-1' }], [REQ_ROW], VIEW],
+        ],
+        [schema.locationMaster, [[{ location_id: 'farm-grs' }], [FARM]]],
+        [schema.requisitionLine, [[], []]],
+      ]),
+      LIMITED,
+    );
+    await expect(
+      s.as(COMPANY_ADMIN_SCOPE, () =>
+        s.service.update('req-1', { remarks: 'Over, to be moved' }, 'tenant-1', ADMIN),
+      ),
+    ).resolves.toBeDefined();
+    expect(
+      s.log.filter((e) => e.table === schema.requisitionLine && e.lock),
+    ).toEqual([]);
   });
 });
