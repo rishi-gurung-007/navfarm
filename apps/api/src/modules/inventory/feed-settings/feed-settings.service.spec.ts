@@ -400,6 +400,47 @@ describe('FeedSettingsService company-row persistence', () => {
     );
   });
 
+  const companyLimit = async () => {
+    const store = databaseWithAtomicStore();
+    const service = new FeedSettingsService(transactionCls(store.db));
+    await service.saveCompany('co-1', { dailyOrderLimitKg: 12000 }, 'tenant-1', 'user-1');
+    return { ...store, service };
+  };
+
+  it('keeps the daily order limit when a company save omits it, and clears it on null', async () => {
+    const { service, rows } = await companyLimit();
+    expect(rows()[0]).toEqual(expect.objectContaining({ daily_order_limit_kg: '12000' }));
+    await service.saveCompany('co-1', { submissionTime: '12:00' }, 'tenant-1', 'user-1');
+    expect(rows()[0]).toEqual(expect.objectContaining({ daily_order_limit_kg: '12000' }));
+    await service.saveCompany('co-1', { dailyOrderLimitKg: null }, 'tenant-1', 'user-1');
+    expect(rows()[0]).toEqual(expect.objectContaining({ daily_order_limit_kg: null }));
+  });
+
+  it("stores a farm's daily order limit and null when it is left to the company", async () => {
+    const own = databaseWithAtomicStore();
+    await new FeedSettingsService(transactionCls(own.db)).saveFarm('co-1', 'farm-1', { dailyOrderLimitKg: 9000 }, 'tenant-1', 'user-1');
+    expect(own.rows()[0]).toEqual(expect.objectContaining({ daily_order_limit_kg: '9000' }));
+    const inherit = databaseWithAtomicStore();
+    await new FeedSettingsService(transactionCls(inherit.db)).saveFarm('co-1', 'farm-1', { dailyOrderLimitKg: null }, 'tenant-1', 'user-1');
+    expect(inherit.rows()[0]).toEqual(expect.objectContaining({ daily_order_limit_kg: null }));
+  });
+
+  it.each([
+    [null, 12000],
+    ['9000.00', 9000],
+  ])("resolves the farm's limit %s over the company's 12000 as %d", async (farmLimit, expected) => {
+    const db = databaseWithAnswers(
+      [{ company_id: 'co-1', default_timezone_id: 'UTC' }],
+      [
+        { farm_id: null, daily_order_limit_kg: '12000.00' },
+        { farm_id: 'farm-1', daily_order_limit_kg: farmLimit },
+      ],
+      [{ location_id: 'farm-1', company_id: 'co-1', lob_id: null }],
+    );
+    const result = await new FeedSettingsService(transactionCls(db)).resolve('co-1', 'farm-1');
+    expect(result.dailyOrderLimitKg).toBe(expected);
+  });
+
   it('does not let a farm-bound caller change a farm override', async () => {
     const cls = transactionCls(databaseWithAtomicStore().db);
     useFarmScope(cls, {

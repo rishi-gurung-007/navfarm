@@ -431,6 +431,12 @@ export const feedPlanningSetting = mysqlTable(
     physical_count_time: varchar('physical_count_time', { length: 5 }),
     truck_target_kg: decimal('truck_target_kg', { precision: 14, scale: 2 }),
     bulk_multiple_kg: decimal('bulk_multiple_kg', { precision: 14, scale: 2 }),
+    // Client rule (29 Nov): KG a farm may order per proposed delivery date. Null = no limit on a company row,
+    // "inherit the company's" on a farm row.
+    daily_order_limit_kg: decimal('daily_order_limit_kg', {
+      precision: 14,
+      scale: 2,
+    }),
     // TDD Engine Step 8 / Dashboard row 60: configured safety stock. Null on a company row means 0 (the Worked
     // Example's buffer); null on a farm row means "inherit the company's".
     safety_stock_kg: decimal('safety_stock_kg', { precision: 14, scale: 2 }),

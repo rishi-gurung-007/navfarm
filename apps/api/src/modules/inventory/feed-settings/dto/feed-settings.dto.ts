@@ -53,6 +53,9 @@ export class UpdateCompanyFeedSettingsDto {
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01)
   bulkMultipleKg?: number | null;
 
+  @ApiProperty({ required: false, nullable: true, description: 'KG a farm may order per proposed delivery date; null = no limit' }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01)
+  dailyOrderLimitKg?: number | null;
+
   @ApiProperty({ required: false, default: 0, description: 'TDD Engine Step 8: safety stock KG added to each silo-item shortfall' }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0)
   safetyStockKg?: number;
 
@@ -95,6 +98,9 @@ export class UpdateFarmFeedSettingsDto {
 
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01)
   truckTargetKg?: number | null;
+
+  @ApiProperty({ required: false, nullable: true }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01)
+  dailyOrderLimitKg?: number | null;
 
   @ApiProperty({ required: false, nullable: true }) @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(6)
   productionWeekday?: number | null;

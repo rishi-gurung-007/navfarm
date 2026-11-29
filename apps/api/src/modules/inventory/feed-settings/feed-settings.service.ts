@@ -152,6 +152,7 @@ export class FeedSettingsService {
       'bulk_multiple_kg',
       'truck_target_kg',
       'production_weekday',
+      'daily_order_limit_kg',
     ] as const;
     const farmLogistics = farmSetting
       ? Object.fromEntries(
@@ -171,6 +172,7 @@ export class FeedSettingsService {
       effective.bulkMultipleKg = merged.bulkMultipleKg;
       effective.truckTargetKg = merged.truckTargetKg;
       effective.productionWeekday = merged.productionWeekday;
+      effective.dailyOrderLimitKg = merged.dailyOrderLimitKg;
     }
 
     // Where one logistics value came from (Rishi, 21 Oct): the farm's own override, else the company's Feed Planning
@@ -267,6 +269,10 @@ export class FeedSettingsService {
         dto.bulkMultipleKg === undefined
           ? current.bulkMultipleKg
           : dto.bulkMultipleKg,
+      daily_order_limit_kg:
+        dto.dailyOrderLimitKg === undefined
+          ? current.dailyOrderLimitKg
+          : dto.dailyOrderLimitKg,
       safety_stock_kg: dto.safetyStockKg ?? current.safetyStockKg,
       bag_size_kg:
         dto.bagSizeKg === undefined ? current.bagSizeKg : dto.bagSizeKg,
@@ -299,6 +305,10 @@ export class FeedSettingsService {
         candidate.bulk_multiple_kg === null
           ? null
           : String(candidate.bulk_multiple_kg),
+      daily_order_limit_kg:
+        candidate.daily_order_limit_kg === null
+          ? null
+          : String(candidate.daily_order_limit_kg),
       safety_stock_kg: String(candidate.safety_stock_kg),
       bag_size_kg:
         candidate.bag_size_kg === null ? null : String(candidate.bag_size_kg),
@@ -373,6 +383,10 @@ export class FeedSettingsService {
       bag_size_kg: num(dto.bagSizeKg, existing?.bag_size_kg),
       bulk_multiple_kg: num(dto.bulkMultipleKg, existing?.bulk_multiple_kg),
       truck_target_kg: num(dto.truckTargetKg, existing?.truck_target_kg),
+      daily_order_limit_kg: num(
+        dto.dailyOrderLimitKg,
+        existing?.daily_order_limit_kg,
+      ),
       production_weekday: num(
         dto.productionWeekday,
         existing?.production_weekday,
@@ -394,6 +408,7 @@ export class FeedSettingsService {
       bag_size_kg: decimal(candidate.bag_size_kg),
       bulk_multiple_kg: decimal(candidate.bulk_multiple_kg),
       truck_target_kg: decimal(candidate.truck_target_kg),
+      daily_order_limit_kg: decimal(candidate.daily_order_limit_kg),
       updated_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
       updated_by: actorId ?? null,
     };

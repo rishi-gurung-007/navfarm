@@ -14,6 +14,7 @@ type PersistedPlanningSetting = Partial<{
   tentative_plan_time: string | null;
   truck_target_kg: string | number | null;
   bulk_multiple_kg: string | number | null;
+  daily_order_limit_kg: string | number | null;
   safety_stock_kg: string | number | null;
   bag_size_kg: string | number | null;
   capacity_warning_pct: string | number | null;
@@ -68,8 +69,15 @@ export function resolvePlanningRules(row: PersistedPlanningSetting | null) {
   const safetyStockKg = numberOrNull(row?.safety_stock_kg) ?? 0;
   if (safetyStockKg < 0) throw new BadRequestException('Safety stock cannot be negative.');
 
+  // Client rule (29 Nov): no limit unless one is configured.
+  const dailyOrderLimitKg = numberOrNull(row?.daily_order_limit_kg);
+  if (dailyOrderLimitKg !== null && !(dailyOrderLimitKg > 0)) {
+    throw new BadRequestException('Daily order limit must be greater than zero.');
+  }
+
   return {
     defaultForecastDays,
+    dailyOrderLimitKg,
     maxForecastDays,
     productionWeekday: weekday(row?.production_weekday ?? null, 'Production weekday'),
     submissionWeekday: weekday(row?.submission_weekday ?? null, 'Submission weekday'),
