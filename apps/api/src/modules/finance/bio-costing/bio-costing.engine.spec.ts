@@ -1,5 +1,5 @@
 import {
-  addDays, amortisationAmount, amortisationLine, daysBetween, fairValueLine, lifeCostingDays, lifeEndDate, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts,
+  addDays, amortisationAmount, amortisationLine, daysBetween, fairValueLine, fairValuePerHead, pricedWeightKg, lifeCostingDays, lifeEndDate, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts,
 } from './bio-costing.engine';
 import { costingStartDate } from './bio-costing.rules';
 import { bioCostingRun } from '../../../core/database/schema';
@@ -165,6 +165,18 @@ describe('fairValueLine', () => {
   it('waits for the start age, and reports a missing rate instead of inventing one', () => {
     expect(fairValueLine({ animal: local, period: periodFor('MONTHLY', '2026-04-10'), bookValueBefore: 300, rate })).toMatchObject({ skip_reason: 'NOT_STARTED' });
     expect(fairValueLine({ animal: local, period, bookValueBefore: 300, rate: null })).toMatchObject({ skip_reason: 'NO_RATE' });
+  });
+  it('prices CDM, not live weight, when a CDM-based rate gives a dressing %: the client\'s week 18, 76.9 kg live x 62% = 47.678 kg CDM x 2.09', () => {
+    const cdm = { expected_weight_kg: 76.9, price_per_kg: 2.09, costs_to_sell_pct: null, cdm_based: true, dressing_pct: 62 };
+    expect(pricedWeightKg(cdm)).toBeCloseTo(47.678, 6);
+    expect(fairValueLine({ animal: local, period, bookValueBefore: 50, rate: cdm })).toMatchObject({ status: 'CHARGED', book_value_after: 99.647, charge: 49.647 });
+    // costs to sell come off the CDM value, not the live one
+    expect(fairValuePerHead({ ...cdm, costs_to_sell_pct: 10 })).toBeCloseTo(47.678 * 2.09 * 0.9, 6);
+  });
+  it('values a rate without a dressing %, or one not CDM-based, exactly as before (the weight as typed)', () => {
+    expect(pricedWeightKg({ ...rate, cdm_based: true, dressing_pct: null })).toBe(150);
+    expect(pricedWeightKg({ ...rate, cdm_based: false, dressing_pct: 62 })).toBe(150); // a stray % on a live-weight rate is ignored
+    expect(fairValueLine({ animal: local, period, bookValueBefore: 300, rate: { ...rate, cdm_based: true } })).toMatchObject({ book_value_after: 307.5 });
   });
 });
 

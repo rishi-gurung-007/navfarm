@@ -201,10 +201,33 @@ export function amortisationLine(i: AmortisationInput): RunLine {
   };
 }
 
-export interface FairValueRate { expected_weight_kg: number; price_per_kg: number; costs_to_sell_pct: number | null }
+export interface FairValueRate {
+  expected_weight_kg: number;
+  price_per_kg: number;
+  costs_to_sell_pct: number | null;
+  /** The price is per kg of CDM (cold dressed mass), the client's basis. */
+  cdm_based?: boolean | null;
+  /** CDM = live weight x this %. Given on a CDM-based rate, expected_weight_kg is the live weight; left out, the weight is taken as typed. */
+  dressing_pct?: number | null;
+}
 export interface FairValueInput { animal: AnimalFacts; period: Period; bookValueBefore: number; rate: FairValueRate | null }
 
-/** A fair-value line: expected weight x price per kg (less costs to sell where given), against the book value before. */
+/**
+ * The weight a rate's price is applied to. A CDM-based rate with a dressing % turns the live weight into CDM (the client's sheet: 76.9 kg live x 62% =
+ * 47.678 kg CDM at week 18); every other rate prices the weight as typed, so a rate without a dressing % values exactly as it did before.
+ */
+export function pricedWeightKg(rate: FairValueRate): number {
+  const w = Number(rate.expected_weight_kg);
+  const d = rate.dressing_pct == null ? null : Number(rate.dressing_pct);
+  return rate.cdm_based && d != null && d > 0 ? (w * d) / 100 : w;
+}
+
+/** What one head is worth under a rate: priced weight x price per kg, less costs to sell where given. Unrounded. */
+export function fairValuePerHead(rate: FairValueRate): number {
+  return pricedWeightKg(rate) * Number(rate.price_per_kg) * (1 - (rate.costs_to_sell_pct ?? 0) / 100);
+}
+
+/** A fair-value line: priced (CDM) weight x price per kg (less costs to sell where given), against the book value before. */
 export function fairValueLine(i: FairValueInput): RunLine {
   const { animal: a, period } = i;
   const bv = i.bookValueBefore;
@@ -216,8 +239,7 @@ export function fairValueLine(i: FairValueInput): RunLine {
   const common = { costing_start_date: a.costing_start_date };
   if (period.end < a.costing_start_date) return skip('NOT_STARTED', bv, common);
   if (!i.rate) return skip('NO_RATE', bv, common);
-  const gross = i.rate.expected_weight_kg * i.rate.price_per_kg;
-  const fair = r4(gross * (1 - (i.rate.costs_to_sell_pct ?? 0) / 100));
+  const fair = r4(fairValuePerHead(i.rate));
   const adjustment = r4(fair - bv);
   if (Math.abs(adjustment) < TOL) return skip('NO_CHANGE', bv, common);
   return {

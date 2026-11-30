@@ -4,7 +4,7 @@
  */
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import FairValueRatesDialog, { fairValueOf } from "../src/modules/master-data/FairValueRatesDialog";
+import FairValueRatesDialog, { fairValueOf, pricedWeightOf } from "../src/modules/master-data/FairValueRatesDialog";
 import { api } from "../src/services/api-client";
 import * as auth from "../src/hooks/useAuth";
 
@@ -29,6 +29,45 @@ describe("FairValueRatesDialog", () => {
     expect(fairValueOf(150, 3.6, 5)).toBe(513);
   });
 
+  it("prices the CDM weight when a CDM-based rate gives a dressing %, as the engine does", () => {
+    expect(pricedWeightOf(76.9, true, 62)).toBeCloseTo(47.678, 6);
+    expect(fairValueOf(76.9, 2.09, null, true, 62)).toBe(99.647);
+    expect(fairValueOf(150, 2.05, null, true, null)).toBe(307.5); // no dressing %: weight as typed
+    expect(fairValueOf(150, 2.05, null, false, 62)).toBe(307.5); // not CDM-based: the % is ignored
+  });
+
+  it("turns live weight into CDM with the dressing % on the Live -> CDM basis, shows the working, and sends it", async () => {
+    render(<FairValueRatesDialog itemId="item-1" open onClose={() => {}} />);
+    await screen.findByText("2026-07-01");
+    expect(screen.queryByLabelText("fvrDressing")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /fvrBasis_DRESSING/ }));
+    fireEvent.change(screen.getByLabelText("fvrWeightLive"), { target: { value: "76.9" } });
+    fireEvent.change(screen.getByLabelText("fvrPriceCdm"), { target: { value: "2.09" } });
+    const add = screen.getByRole("button", { name: "fvrAdd" }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true); // this basis needs the dressing %
+    expect(screen.getByText("fvrNeedDressing")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("fvrDressing"), { target: { value: "62" } });
+    expect(screen.getByTestId("fvr-calc").textContent).toContain("76.9 kg × 62% = 47.678 kg CDM × 2.09");
+    expect(screen.getByTestId("fvr-calc").textContent).toContain("99.65");
+    fireEvent.click(add);
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect((api.post as jest.Mock).mock.calls[0][1]).toMatchObject({ expected_weight_kg: 76.9, price_per_kg: 2.09, cdm_based: true, dressing_pct: 62 });
+  });
+
+  it("takes the weight as CDM on the CDM basis, with no dressing %", async () => {
+    render(<FairValueRatesDialog itemId="item-1" open onClose={() => {}} />);
+    await screen.findByText("2026-07-01");
+    fireEvent.click(screen.getByRole("radio", { name: /fvrBasis_CDM/ }));
+    expect(screen.queryByLabelText("fvrDressing")).toBeNull();
+    fireEvent.change(screen.getByLabelText("fvrWeightCdm"), { target: { value: "47.678" } });
+    fireEvent.change(screen.getByLabelText("fvrPriceCdm"), { target: { value: "2.09" } });
+    fireEvent.click(screen.getByRole("button", { name: "fvrAdd" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const body = (api.post as jest.Mock).mock.calls[0][1];
+    expect(body).toMatchObject({ expected_weight_kg: 47.678, cdm_based: true });
+    expect(body.dressing_pct).toBeUndefined();
+  });
+
   it("lists the item's rates with their fair value", async () => {
     render(<FairValueRatesDialog itemId="item-1" itemCode="GP-Loc-F" open onClose={() => {}} />);
     expect(await screen.findByText("2026-07-01")).toBeTruthy();
@@ -42,10 +81,10 @@ describe("FairValueRatesDialog", () => {
     await screen.findByText("2026-07-01");
     const add = screen.getByRole("button", { name: "fvrAdd" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("fvrWeight"), { target: { value: "150" } });
-    fireEvent.change(screen.getByLabelText("fvrPrice"), { target: { value: "3.6" } });
+    fireEvent.change(screen.getByLabelText("fvrWeightLive"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("fvrPriceLive"), { target: { value: "3.6" } });
     fireEvent.change(screen.getByLabelText("fvrCosts"), { target: { value: "5" } });
-    expect(screen.getByText("fvrPreview:513.00")).toBeTruthy();
+    expect(screen.getByTestId("fvr-calc").textContent).toBe("fvrCalcTitle150 kg × 3.6 = 540.00 − 5% = 513.00");
     expect(add.disabled).toBe(false);
     fireEvent.click(add);
     await waitFor(() => expect(api.post).toHaveBeenCalled());

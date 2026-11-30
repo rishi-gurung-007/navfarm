@@ -5759,6 +5759,17 @@ const glPostingGroup: MasterDataConfig = {
       visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
     },
     {
+      key: 'fv_adjustment_gl_id',
+      label: 'Fair Value Adjustment Account',
+      type: 'select-entity',
+      searchable: true,
+      entityEndpoint: '/gl-account',
+      entityValueKey: 'gl_account_id',
+      entityLabelKeys: ['account_code', 'account_name'],
+      helpText: 'An asset account apart from acquisition cost: a breeding animal\'s fair value gains and losses are carried here, so cost and fair value stay separate. Leave empty to carry them in the acquisition cost account.',
+      visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
+    },
+    {
       key: 'writeoff_gl_id',
       label: 'Mortality / Impairment Loss Account',
       type: 'select-entity',

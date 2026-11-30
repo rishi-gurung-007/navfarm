@@ -15,7 +15,7 @@ import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-
 import {
   addDays, amortisationLine, birthDate, daysBetween, fairValueLine, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts, type Period, type RunLine,
 } from './bio-costing.engine';
-import { REQUIRED_GL, resolveResidual } from './bio-costing.rules';
+import { fairValueAssetAccount, REQUIRED_GL, resolveResidual } from './bio-costing.rules';
 import { BioCostingSubjectService } from './bio-costing-subject.service';
 import { itemHasCostingTerms, type CostingSubject } from './bio-costing-subject';
 import { runsOfItem, runsSharingAnimalsWith } from './bio-costing-history';
@@ -231,7 +231,10 @@ export class BioCostingRunService {
         const picked = pickRate(rates.map((r) => ({ ...r })), farm_id, ageWeeks, period.end);
         line = fairValueLine({
           animal: cand.facts, period, bookValueBefore: bv,
-          rate: picked ? { expected_weight_kg: Number(picked.expected_weight_kg), price_per_kg: Number(picked.price_per_kg), costs_to_sell_pct: picked.costs_to_sell_pct == null ? null : Number(picked.costs_to_sell_pct) } : null,
+          rate: picked ? {
+            expected_weight_kg: Number(picked.expected_weight_kg), price_per_kg: Number(picked.price_per_kg), costs_to_sell_pct: picked.costs_to_sell_pct == null ? null : Number(picked.costs_to_sell_pct),
+            cdm_based: !!picked.cdm_based, dressing_pct: picked.dressing_pct == null ? null : Number(picked.dressing_pct),
+          } : null,
         });
       }
       return { ...line, animal: cand };
@@ -432,6 +435,8 @@ export class BioCostingRunService {
       const rows = await this.db.select().from(schema.bioCostingRunLine).where(eq(schema.bioCostingRunLine.run_id, run.run_id));
       const byAnimal = new Map(lines.map((l) => [l.animal.facts.animal_id, l]));
       const isAmort = subject.costing_method === 'AMORTIZATION';
+      // A fair value run moves the item's adjustment account where it names one (cost stays in acquisition), else the acquisition account as before.
+      const fvAsset = isAmort ? null : fairValueAssetAccount(gl);
 
       // one ledger row per charged animal; no batch_id on it - the batch figure and the GL hold capitalised cost only (D8)
       const entryByLine = new Map<string, string>();
@@ -468,13 +473,13 @@ export class BioCostingRunService {
           );
         } else {
           if (gain > 0) journalLines.push(
-            { glAccountId: gl.acquisition_gl_id!, debitAmount: gain, creditAmount: 0, nobId: g.nob, lobId: g.lob, description: `Fair value gain ${run.period_key}` },
+            { glAccountId: fvAsset!, debitAmount: gain, creditAmount: 0, nobId: g.nob, lobId: g.lob, description: `Fair value gain ${run.period_key}` },
             { glAccountId: gl.fv_gain_loss_gl_id!, debitAmount: 0, creditAmount: gain, nobId: g.nob, lobId: g.lob, description: `Fair value gain ${run.period_key}` },
           );
           if (loss > 0) journalLines.push(
             // The item's loss account where it splits gain from loss (COA: FV Gain / FV Loss), else the one gain / loss account.
             { glAccountId: (gl.fv_loss_gl_id ?? gl.fv_gain_loss_gl_id)!, debitAmount: loss, creditAmount: 0, nobId: g.nob, lobId: g.lob, description: `Fair value loss ${run.period_key}` },
-            { glAccountId: gl.acquisition_gl_id!, debitAmount: 0, creditAmount: loss, nobId: g.nob, lobId: g.lob, description: `Fair value loss ${run.period_key}` },
+            { glAccountId: fvAsset!, debitAmount: 0, creditAmount: loss, nobId: g.nob, lobId: g.lob, description: `Fair value loss ${run.period_key}` },
           );
         }
       }
@@ -509,7 +514,7 @@ export class BioCostingRunService {
       }
       const t = this.totals(lines, subject.costing_method);
       await this.db.update(schema.bioCostingRun).set({
-        status: 'POSTED', journal_id: journalId, posted_by: userId ?? null, posted_at: sql`CURRENT_TIMESTAMP`, // the database's clock, as created_at is: a UTC string here read 5½ hours early
+        status: 'POSTED', journal_id: journalId, fv_asset_gl_id: isAmort ? null : fvAsset, posted_by: userId ?? null, posted_at: sql`CURRENT_TIMESTAMP`, // the database's clock, as created_at is: a UTC string here read 5½ hours early
         animal_count: t.animal_count, charged_count: t.charged_count, skipped_count: t.skipped_count, total_charge: t.total_charge.toString(),
       }).where(eq(schema.bioCostingRun.run_id, run.run_id));
       await this.animalBookValue.refreshCache(charged.map((l) => l.animal.facts.animal_id));

@@ -1,9 +1,10 @@
 /**
  * The arithmetic of a weaner or grower lot's fair value (BBP-2 S.NO.6: cost to week 17, fair value from week 18, monthly, per batch). Pure: no database, no clock.
  * The calendar is the lot's item's Fair Value Rates, a central setup the user edits (farm or every farm, from which week of age, expected weight, price per kg, effective
- * date, costs to sell). Fair value of the lot = head x expected weight x price per kg, less costs to sell where given; the adjustment is that against the carrying value.
+ * date, costs to sell, CDM basis and dressing %). Fair value of the lot = head x priced weight (the CDM weight where the rate converts live weight) x price per kg, less
+ * costs to sell where given; the adjustment is that against the carrying value.
  */
-import { addDays, daysBetween, pickRate, type FairValueRate, type Period } from '../../finance/bio-costing/bio-costing.engine';
+import { addDays, daysBetween, fairValuePerHead, pickRate, pricedWeightKg, type FairValueRate, type Period } from '../../finance/bio-costing/bio-costing.engine';
 import { costingStartDate } from '../../finance/bio-costing/bio-costing.rules';
 
 export type LotSkip = 'NOT_FAIR_VALUE_ITEM' | 'NO_HEAD' | 'NOT_STARTED' | 'NO_RATE' | 'NO_CHANGE' | 'ALREADY_RUN';
@@ -41,7 +42,12 @@ export interface LotFairValueLine {
   /** Fair value less the carrying value: positive is a gain. */
   adjustment: number;
   fair_value_per_head: number | null;
-  rate: { expected_weight_kg: number; price_per_kg: number; costs_to_sell_pct: number | null; effective_from: string } | null;
+  rate: {
+    expected_weight_kg: number; price_per_kg: number; costs_to_sell_pct: number | null; effective_from: string;
+    cdm_based: boolean; dressing_pct: number | null;
+    /** The weight the price was applied to: the CDM weight where the rate converts live weight, else the expected weight. */
+    priced_weight_kg: number;
+  } | null;
 }
 
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -60,10 +66,12 @@ export function lotFairValueLine(i: LotFairValueInput): LotFairValueLine {
   if (i.already_run) return skip('ALREADY_RUN', { starts_on: starts });
   const rate = pickRate(i.rates, i.farm_id, ageWeeks, i.period.end);
   if (!rate) return skip('NO_RATE', { starts_on: starts });
-  const gross = i.head * rate.expected_weight_kg * rate.price_per_kg;
-  const fair = r4(gross * (1 - (rate.costs_to_sell_pct ?? 0) / 100));
+  const fair = r4(i.head * fairValuePerHead(rate));
   const adjustment = r4(fair - i.carrying_value);
-  const rateOut = { expected_weight_kg: Number(rate.expected_weight_kg), price_per_kg: Number(rate.price_per_kg), costs_to_sell_pct: rate.costs_to_sell_pct == null ? null : Number(rate.costs_to_sell_pct), effective_from: rate.effective_from };
+  const rateOut = {
+    expected_weight_kg: Number(rate.expected_weight_kg), price_per_kg: Number(rate.price_per_kg), costs_to_sell_pct: rate.costs_to_sell_pct == null ? null : Number(rate.costs_to_sell_pct),
+    effective_from: rate.effective_from, cdm_based: !!rate.cdm_based, dressing_pct: rate.dressing_pct == null ? null : Number(rate.dressing_pct), priced_weight_kg: r4(pricedWeightKg(rate)),
+  };
   if (Math.abs(adjustment) < TOL) return skip('NO_CHANGE', { starts_on: starts, fair_value: fair, rate: rateOut, fair_value_per_head: r4(fair / i.head) });
   return { ...base, status: 'ADJUST', skip_reason: null, starts_on: starts, fair_value: fair, adjustment, fair_value_per_head: fair / i.head, rate: rateOut };
 }

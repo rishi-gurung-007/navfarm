@@ -11,6 +11,7 @@ class AccountsDto {
   @IsOptional() @Transform(blankToNull) @IsUUID() amort_expense_gl_id?: string | null;
   @IsOptional() @Transform(blankToNull) @IsUUID() fv_gain_gl_id?: string | null;
   @IsOptional() @Transform(blankToNull) @IsUUID() fv_loss_gl_id?: string | null;
+  @IsOptional() @Transform(blankToNull) @IsUUID() fv_adjustment_gl_id?: string | null;
   @IsOptional() @Transform(blankToNull) @IsUUID() writeoff_gl_id?: string | null;
   @IsOptional() @Transform(blankToNull) @IsUUID() inventory_gl_id?: string | null;
   @IsOptional() @Transform(blankToNull) @IsUUID() cogs_gl_id?: string | null;

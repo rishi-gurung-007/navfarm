@@ -1,10 +1,22 @@
 import {
-  accountsContradictingGroup, accountsOfKind, changedAccounts, groupFitsItem, itemColumnsFromGroup, missingForMethod, validateGroup,
+  accountsContradictingGroup, accountsOfKind, changedAccounts, groupFitsItem, itemColumnsFromGroup, lockedAccountChanges, missingForMethod, validateGroup,
 } from './gl-posting-group.rules';
 
 const bio = { kind: 'BIOLOGICAL', group_code: 'G1', asset_gl_id: 'A', accum_amort_gl_id: 'B', amort_expense_gl_id: 'C', writeoff_gl_id: 'W', fv_gain_gl_id: null, fv_loss_gl_id: null };
 
 describe('posting group rules', () => {
+  it('keeps the fair value adjustment account apart from the acquisition account, copies it to the item, and lets it be named once on a charged group (0268)', () => {
+    expect(validateGroup('BIOLOGICAL', 'G', 'n', { asset_gl_id: 'A', fv_adjustment_gl_id: 'A' })).toEqual([
+      'The fair value adjustment account must be a different account from the acquisition cost account, or be left empty.',
+    ]);
+    expect(validateGroup('BIOLOGICAL', 'G', 'n', { asset_gl_id: 'A', fv_adjustment_gl_id: 'F' })).toEqual([]);
+    expect(validateGroup('INVENTORY', 'G', 'n', { inventory_gl_id: 'I', fv_adjustment_gl_id: 'F' })).toEqual(['Fair value adjustment account does not belong on a INVENTORY group.']);
+    expect(itemColumnsFromGroup({ ...bio, fv_adjustment_gl_id: 'F' })).toMatchObject({ bio_fv_adjustment_gl_id: 'F', bio_acquisition_gl_id: 'A' });
+    expect(lockedAccountChanges({ fv_adjustment_gl_id: null }, ['fv_adjustment_gl_id'])).toEqual([]); // named for the first time
+    expect(lockedAccountChanges({ fv_adjustment_gl_id: 'F' }, ['fv_adjustment_gl_id'])).toEqual(['fv_adjustment_gl_id']); // changed once named
+    expect(lockedAccountChanges({ fv_adjustment_gl_id: null }, ['asset_gl_id', 'fv_adjustment_gl_id'])).toEqual(['asset_gl_id']);
+  });
+
   it('a biological group needs the asset account; an inventory group the inventory account', () => {
     expect(validateGroup('BIOLOGICAL', 'G', 'n', {})).toEqual(['A biological group needs the acquisition cost account.']);
     expect(validateGroup('INVENTORY', 'G', 'n', {})).toEqual(['An inventory group needs the inventory account.']);

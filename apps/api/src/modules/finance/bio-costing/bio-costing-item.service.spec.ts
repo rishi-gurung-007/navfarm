@@ -43,6 +43,22 @@ describe('BioCostingItemService — the fair-value rates of a biological item', 
     expect(inserts).toEqual([]);
   });
 
+  it('stores a dressing % on a CDM-based rate, and refuses one on a live-weight rate, writing nothing', async () => {
+    queue.push([fairValueItem], [fairValueItem], [{ rate_id: 'r1' }]);
+    await service.addRate('i1', { ...rate, expected_weight_kg: 76.9, cdm_based: true, dressing_pct: 62 }, 't', 'u1');
+    expect(inserts[0]).toMatchObject({ expected_weight_kg: '76.9', cdm_based: true, dressing_pct: '62' });
+    inserts.length = 0;
+    queue.push([fairValueItem]);
+    await expect(service.addRate('i1', { ...rate, dressing_pct: 62 }, 't')).rejects.toThrow(/needs a CDM-based rate/);
+    expect(inserts).toEqual([]);
+  });
+
+  it('stores no dressing % when none is given', async () => {
+    queue.push([fairValueItem], [fairValueItem], [{ rate_id: 'r1' }]);
+    await service.addRate('i1', rate, 't');
+    expect(inserts[0].dressing_pct).toBeNull();
+  });
+
   it('refuses a farm that is not a farm of the item\'s company', async () => {
     queue.push([fairValueItem], []);
     await expect(service.addRate('i1', { ...rate, farm_id: 'f-other' }, 't')).rejects.toThrow(/not a farm of this company/);

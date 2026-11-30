@@ -12,12 +12,12 @@ export const BIO_COSTING_COLUMNS = [
   'bio_costing_method', 'bio_gender', 'bio_start_age_weeks', 'bio_start_age_days', 'bio_useful_life_months',
   'bio_residual_rule', 'bio_residual_fixed_amount', 'bio_residual_weight_kg', 'bio_residual_price_per_kg',
   'bio_run_frequency', 'bio_day_basis', 'bio_effective_from', 'bio_auto_post',
-  'bio_acquisition_gl_id', 'bio_accum_amort_gl_id', 'bio_amort_expense_gl_id', 'bio_fv_gain_loss_gl_id', 'bio_fv_loss_gl_id', 'bio_writeoff_gl_id',
+  'bio_acquisition_gl_id', 'bio_accum_amort_gl_id', 'bio_amort_expense_gl_id', 'bio_fv_gain_loss_gl_id', 'bio_fv_loss_gl_id', 'bio_fv_adjustment_gl_id', 'bio_writeoff_gl_id',
 ] as const;
 export type BioCostingColumn = (typeof BIO_COSTING_COLUMNS)[number];
 
 export const BIO_GL_COLUMNS = [
-  'bio_acquisition_gl_id', 'bio_accum_amort_gl_id', 'bio_amort_expense_gl_id', 'bio_fv_gain_loss_gl_id', 'bio_fv_loss_gl_id', 'bio_writeoff_gl_id',
+  'bio_acquisition_gl_id', 'bio_accum_amort_gl_id', 'bio_amort_expense_gl_id', 'bio_fv_gain_loss_gl_id', 'bio_fv_loss_gl_id', 'bio_fv_adjustment_gl_id', 'bio_writeoff_gl_id',
 ] as const;
 
 /** Terms that must not change once an animal of the item has been costed (as the profile's did). Auto-post is a scheduling choice and stays editable. */
@@ -30,6 +30,7 @@ const PROFILE_COLUMN: Record<(typeof BIO_GL_COLUMNS)[number], string> = {
   bio_amort_expense_gl_id: 'amort_expense_gl_id',
   bio_fv_gain_loss_gl_id: 'fv_gain_loss_gl_id',
   bio_fv_loss_gl_id: 'fv_loss_gl_id',
+  bio_fv_adjustment_gl_id: 'fv_adjustment_gl_id',
   bio_writeoff_gl_id: 'writeoff_gl_id',
 };
 
@@ -125,5 +126,7 @@ const same = (a: unknown, b: unknown): boolean => {
 
 /** Which locked terms the change would alter. `stored` is the item row; `change` holds only what the caller sent. */
 export function changedLockedBioColumns(stored: BioCostingTerms, change: BioCostingTerms): BioCostingColumn[] {
-  return BIO_LOCKED_COLUMNS.filter((c) => c in change && !same(stored[c], change[c]));
+  return BIO_LOCKED_COLUMNS.filter((c) => c in change && !same(stored[c], change[c]) && !(c === 'bio_fv_adjustment_gl_id' && !present(stored[c])));
 }
+// The fair value adjustment account may be named for the first time on an item already charged (0268): each fair value run records the account it posted to,
+// so the runs before it stay in the acquisition account and an exit moves only what reached the new one. Changing or clearing it once named stays locked.

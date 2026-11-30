@@ -6,6 +6,7 @@ import * as schema from '../../../core/database/schema';
 import { animalOnFarm, animalScopeConditions, batchOnFarm, batchScopeConditions, farmScope, FarmScope } from '../../../common/farm-scope';
 import { rollForwardByProfile, tieOutRow, type LedgerFact, type TieOutRow } from '../bio-costing/bio-costing-report.rules';
 import { bioEventOf } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
+import { loadFairValueSplit } from './fair-value-split.loader';
 
 interface AccountBalanceRow {
   gl_account_id: string;
@@ -324,6 +325,13 @@ export class FinancialReportsService {
     }
 
     const closingCarryingValue = openingCarryingValue + periodMovements;
+    // Gap D: the period's fair value postings split into weight and head, price, and cost added less exits (IAS 41.51; the client's FV Split Analysis).
+    // Built from the same rows as fairValueAdjustments above, so its parts add up to that line.
+    const fairValueSplit = await loadFairValueSplit(
+      this.db,
+      periodTransactions.filter((e) => bioEventOf(e) === 'FAIR_VALUE_ADJMT').map((e) => e.entry_id as string),
+      dateTo,
+    );
 
     // journal_line carries LOB but neither it nor journal_header carries a
     // farm. A farm-filtered ledger therefore has no dimension-equivalent GL
@@ -395,6 +403,7 @@ export class FinancialReportsService {
       openingCarryingValue,
       byProfile,
       costingTieOut,
+      fairValueSplit,
       movements: {
         acquisitions,
         growthCapitalization,

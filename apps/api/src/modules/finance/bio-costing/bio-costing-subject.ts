@@ -15,6 +15,8 @@ export interface SubjectGl {
   fv_gain_loss_gl_id: string | null;
   /** A fair value loss, where the item splits gain from loss; null, a loss goes to fv_gain_loss_gl_id. */
   fv_loss_gl_id: string | null;
+  /** Where a fair value adjustment is carried, apart from cost (BBP-2 S.NO.1, S.NO.5); null, it goes to acquisition_gl_id as before. */
+  fv_adjustment_gl_id: string | null;
   writeoff_gl_id: string | null;
 }
 
@@ -83,6 +85,7 @@ export function subjectFromItem(item: ItemRow): CostingSubject {
       amort_expense_gl_id: item.bio_amort_expense_gl_id,
       fv_gain_loss_gl_id: item.bio_fv_gain_loss_gl_id,
       fv_loss_gl_id: item.bio_fv_loss_gl_id ?? null,
+      fv_adjustment_gl_id: item.bio_fv_adjustment_gl_id ?? null,
       writeoff_gl_id: item.bio_writeoff_gl_id,
     },
   };
