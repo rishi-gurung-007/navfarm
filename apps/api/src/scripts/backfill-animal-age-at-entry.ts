@@ -23,6 +23,7 @@
  * reports any row where the two would disagree by refusing to write a negative
  * age.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
 const MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -49,7 +50,7 @@ async function run() {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
 
-  const db = await mysql.createConnection({ host: '127.0.0.1', user: 'root', database: 'nf_devco' });
+  const db = await mysql.createConnection({ host: '127.0.0.1', user: 'root', database: tenantDatabaseName('devco') });
   try {
     const [[lock]] = await db.query<RowDataPacket[]>("SELECT GET_LOCK('navfarm-age-at-entry', 5) acquired");
     if (Number(lock.acquired) !== 1) throw new Error('Another age-at-entry backfill is active.');
@@ -107,7 +108,7 @@ async function run() {
     );
 
     console.log(JSON.stringify({
-      database: 'nf_devco',
+      database: tenantDatabaseName('devco'),
       mode: apply ? 'APPLY' : verify ? 'VERIFY' : 'READ-ONLY',
       rule: 'computed from dob and entry_date; never invented where dob is absent',
       computed,

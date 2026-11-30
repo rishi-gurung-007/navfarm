@@ -32,6 +32,7 @@
  * - --apply: applies inside a transaction and commits
  * Optional: --tenant=<db> (default nf_devco).
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { OPEN_TRANSFER_STATUSES, transferStatusFor } from '../modules/inventory/stock-transfer/transfer-execution.rules';
 import { assertLocalHost } from './lib/host-guard';
@@ -41,7 +42,7 @@ const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
 const tenantArg = process.argv.find((a) => a.startsWith('--tenant='))?.split('=')[1];
-const database = tenantArg || process.env.TENANT_DB || 'nf_devco';
+const database = tenantArg || process.env.TENANT_DB || tenantDatabaseName('devco');
 
 // M3 (fix round 1): the same UTC stamp stock-transfer.service.ts's
 // toMysqlTimestamp writes, not SQL NOW() — NOW() writes the session's local

@@ -44,13 +44,14 @@
  *   $env:SOW_WORKBOOKS = "FARM01=C:\path\Farm1 Sows.xlsx;FARM02=C:\path\Farm2 Sows.xlsx"
  *   pnpm nx run api:db-seed-new-client-data -- --verify
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import { resolve } from 'node:path';
 import * as mysql from 'mysql2/promise';
 import * as XLSX from 'xlsx';
 
-const MASTER_DB = process.env.DATABASE_NAME || 'nf_master';
+const MASTER_DB = masterDatabaseName();
 const TENANT_CODE = process.env.TARGET_TENANT_CODE || process.env.SHOWCASE_TENANT_CODE;
 
 const workbookPath = (value: string) => {

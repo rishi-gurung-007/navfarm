@@ -1,3 +1,4 @@
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import * as mysql from 'mysql2/promise';
@@ -27,7 +28,7 @@ const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
 const tenantCode = process.env.DEV_TENANT_CODE || 'devco';
-const dbName = `nf_${tenantCode}`;
+const dbName = tenantDatabaseName(tenantCode);
 
 const d4 = (n: number) => n.toFixed(4);
 const todayMinus = (days: number) => {

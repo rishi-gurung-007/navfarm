@@ -8,6 +8,7 @@
  *
  * Seed the postings first with:  pnpm nx run api:db-demo-chapters -- --apply --chapter=17-ledger-types
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { BIO_ENTRY_TYPES_BY_TRANSACTION_TYPE, bioCodes, bioEventOf } from '../modules/inventory/bio-asset-ledger/bio-asset-ledger.types';
 import { ENTRY_TYPES_BY_TRANSACTION_TYPE, INVENTORY_ENTRY_TYPES, INVENTORY_TRANSACTION_TYPES } from '../modules/inventory/inventory-ledger/inventory-ledger.types';
@@ -22,7 +23,7 @@ const BIO_KNOWN_GAPS: Record<string, string> = {
   'BIO_FAIR_VALUE_RUN': 'a costing run posts fair value only for an item costed by FAIR_VALUE, and none is set up',
 };
 
-const database = process.argv.find((a) => a.startsWith('--database='))?.slice('--database='.length) || process.env.DEMO_TENANT_DATABASE || 'nf_devco';
+const database = process.argv.find((a) => a.startsWith('--database='))?.slice('--database='.length) || process.env.DEMO_TENANT_DATABASE || tenantDatabaseName('devco');
 const cell = (value: string | number, width: number) => String(value).padEnd(width);
 
 async function main() {

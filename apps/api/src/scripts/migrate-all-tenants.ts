@@ -1,3 +1,4 @@
+import { masterDatabaseName } from '../core/database/database-names';
 import { resolve } from 'node:path';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { migrate } from 'drizzle-orm/mysql2/migrator';
@@ -22,7 +23,7 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+const masterDatabase = masterDatabaseName();
 
 async function run() {
   assertDatabaseAllowed(masterDatabase, 'migrate-all-tenants master');

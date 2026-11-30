@@ -24,9 +24,10 @@
  *   NAVFARM_API_URL=https://test-ap.navfarm.com/api/v1 ... -- --apply
  */
 
+import { assertDatabaseAllowed } from '../core/database/database-allowlist';
 import { randomUUID } from 'node:crypto';
 import * as mysql from 'mysql2/promise';
-import { tenantDatabaseName } from '../core/database/database-names';
+import { tenantDatabaseName, masterDatabaseName } from '../core/database/database-names';
 import {
   SYSTEM_UOM_SEED,
   SYSTEM_LOCATION_TYPE_SEED,
@@ -3493,7 +3494,7 @@ async function dropTenant(): Promise<void> {
     port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root',
     password: process.env.DATABASE_PASSWORD || '',
-    database: process.env.DATABASE_NAME || 'nf_master',
+    database: masterDatabaseName(),
     ssl:
       process.env.DATABASE_SSL === 'true'
         ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
@@ -3505,6 +3506,7 @@ async function dropTenant(): Promise<void> {
       [TENANT_CODE],
     );
     const dbName = rows[0]?.db_name || tenantDatabaseName(TENANT_CODE);
+    assertDatabaseAllowed(dbName, 'seed-triplec --recreate');
     await master.query(`DROP DATABASE IF EXISTS \`${dbName}\``);
     if (rows[0]) {
       const id = rows[0].tenant_id;

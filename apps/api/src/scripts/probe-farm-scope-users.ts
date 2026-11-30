@@ -3,10 +3,11 @@
  * live farm-scope gate. Read-only by default; --verify writes and rolls back;
  * --apply commits. Phase 3's demo rebuild removes this verification fixture.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'crypto';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
-const TENANT_DB = 'nf_devco';
+const TENANT_DB = tenantDatabaseName('devco');
 const AREA_CODE = 'PIGGERY-01';
 const SOURCE_EMAIL = 'user@triplec.local';
 const POR_EMAIL = 'verification.por100@triplec.local';

@@ -30,6 +30,7 @@
  *   pnpm nx run api:db-seed-four-farm-feed-demo -- --verify # apply inside a rolled-back tx
  *   pnpm nx run api:db-seed-four-farm-feed-demo -- --apply  # commit
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql from 'mysql2/promise';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { sql } from 'drizzle-orm';
@@ -90,7 +91,7 @@ async function run() {
   const ssl = process.env.DATABASE_SSL === 'true'
     ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
     : undefined;
-  const database = process.env.DEV_TENANT_DATABASE || process.env.TENANT_DB_NAME || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 
   const pool = mysql.createPool({ host, port, user, password, database, ssl });
   try {

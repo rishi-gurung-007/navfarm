@@ -9,9 +9,10 @@
  * Read-only. Each check is one query that returns the rows that BREAK the rule, so a pass is an empty result
  * and a failure prints the offending rows.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 
 interface Check {
   name: string;

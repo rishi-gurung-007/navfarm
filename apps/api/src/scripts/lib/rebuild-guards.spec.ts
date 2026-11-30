@@ -7,6 +7,12 @@ describe('rebuild guards', () => {
     expect(() => assertSafeRebuildTarget(local, ['nf_master', 'nf_system', 'nf_devco'])).not.toThrow();
   });
 
+  it('under nf2_, drops only nf2_ databases', () => {
+    const env = { ...local, NAVFARM_DB_PREFIX: 'nf2_' };
+    expect(() => assertSafeRebuildTarget(env, ['nf2_master', 'nf2_devco'])).not.toThrow();
+    expect(() => assertSafeRebuildTarget(env, ['nf_devco'])).toThrow('Refusing to drop nf_devco');
+  });
+
   it('refuses a remote host', () => {
     expect(() => assertSafeRebuildTarget({ DATABASE_HOST: 'gateway01.tidbcloud.com' }, ['nf_devco']))
       .toThrow('Demo rebuild only runs against a local MySQL');

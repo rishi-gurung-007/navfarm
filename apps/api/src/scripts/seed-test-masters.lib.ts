@@ -6,6 +6,7 @@
  * target tenant, and decides what happens to references that point outside the
  * copied set (keep / map by code / null / skip the row).
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { getTableColumns, getTableName } from 'drizzle-orm';
 import { AnyMySqlTable, getTableConfig } from 'drizzle-orm/mysql-core';
 
@@ -186,7 +187,7 @@ export function resolveTenantDb(input: string, tenants: { tenant_code: string; d
   const hits = tenants.filter((t) => t.tenant_code === input || t.db_name === input);
   const dbs = [...new Set(hits.map((t) => t.db_name))];
   if (dbs.length === 1) return dbs[0];
-  throw new Error(dbs.length ? `Tenant '${input}' is ambiguous (${dbs.join(', ')}).` : `Tenant '${input}' not found by tenant_code or db_name in nf_master.tenant_master.`);
+  throw new Error(dbs.length ? `Tenant '${input}' is ambiguous (${dbs.join(', ')}).` : `Tenant '${input}' not found by tenant_code or db_name in ${masterDatabaseName()}.tenant_master.`);
 }
 
 /** company_id or company_code -> company_id; exactly one match. */

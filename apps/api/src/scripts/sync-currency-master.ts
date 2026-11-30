@@ -1,3 +1,4 @@
+import { masterDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { CURRENCY_SEED_ROWS, DEFAULT_CURRENCY_BY_COUNTRY, CURRENCY_ID_BY_ISO } from './lib/currency-seed-data';
@@ -30,7 +31,7 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+const masterDatabase = masterDatabaseName();
 
 interface Plan {
   database: string;

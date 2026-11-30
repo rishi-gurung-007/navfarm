@@ -10,6 +10,7 @@
  * to run twice. 70 Day Gain (GAIN_70_DAY, weaner stage) and Kgs sold / sow / year (KG_SOLD_PER_SOW_YEAR, farrowing stage) have no KPI
  * entry of their own, so each is added beside the stage's other KPIs.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
 type Triple = [number, number, number] | null; // red, yellow, green
@@ -125,7 +126,7 @@ const host = process.env.DATABASE_HOST || '127.0.0.1';
 const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
-const database = process.env.DEV_TENANT_DATABASE || 'nf_ccc';
+const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('ccc');
 
 const consistent = (t: [number, number, number], lower: boolean) =>
   lower ? t[0] >= t[1] && t[1] >= t[2] : t[0] <= t[1] && t[1] <= t[2];

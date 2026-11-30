@@ -19,6 +19,7 @@
  *   pnpm nx run api:db-move-profiles-to-items -- --apply               # commit
  *   --pick=GP-Imp-F=IMP-F (repeat)   --date-animals   --database=nf_x
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { costingStartDate } from '../modules/finance/bio-costing/bio-costing.rules';
@@ -34,7 +35,7 @@ async function run() {
   const flags = process.argv.slice(2);
   const mode = flags.find((f) => f === '--verify' || f === '--apply');
   const dateAnimals = flags.includes('--date-animals');
-  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || 'nf_devco';
+  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || tenantDatabaseName('devco');
   const picks: Pick[] = flags.filter((f) => f.startsWith('--pick=')).map((f) => {
     const [item_code, profile_code] = f.slice('--pick='.length).split('=');
     if (!item_code || !profile_code) throw new Error(`--pick needs ITEM_CODE=PROFILE_CODE, got '${f}'.`);

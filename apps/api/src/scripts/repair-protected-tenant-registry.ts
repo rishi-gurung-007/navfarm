@@ -7,6 +7,7 @@
  *   pnpm nx run api:db-repair-protected-tenant -- --verify  # rolls back
  *   pnpm nx run api:db-repair-protected-tenant -- --apply   # commits
  */
+import { assertDatabaseAllowed } from '../core/database/database-allowlist';
 import * as mysql from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 
@@ -27,6 +28,8 @@ function requireLocalHost() {
 
 async function main() {
   requireLocalHost();
+  // The protected tenant belongs to the nf_ instance; another instance must not register it.
+  assertDatabaseAllowed(protectedDatabase, 'repair-protected-tenant-registry');
   const conn = await mysql.createConnection({ host, port, user, password });
   try {
     const [tenantRows] = await conn.query<mysql.RowDataPacket[]>(

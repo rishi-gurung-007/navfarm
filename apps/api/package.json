@@ -33,7 +33,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/seed-documented-reasons.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-documented-reasons.ts"
         }
       },
       "db-seed-accounting-periods-posting-groups": {
@@ -41,7 +41,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/seed-accounting-periods-posting-groups.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-accounting-periods-posting-groups.ts"
         }
       },
       "db-seed-triplec": {
@@ -129,7 +129,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/align-demo-bbp-masters.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/align-demo-bbp-masters.ts"
         }
       },
       "db-backfill-animal-age-at-entry": {
@@ -137,7 +137,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/backfill-animal-age-at-entry.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/backfill-animal-age-at-entry.ts"
         }
       },
       "db-reseed-number-series": {
@@ -145,7 +145,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/reseed-number-series.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/reseed-number-series.ts"
         }
       },
       "db-repair-company-template-snapshots": {
@@ -182,7 +182,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/seed-piggery-two-batches.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-piggery-two-batches.ts"
         }
       },
       "db-seed-feed-mill-location-types": {
@@ -190,7 +190,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/seed-feed-mill-location-types.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-feed-mill-location-types.ts"
         }
       },
       "db-seed-farm-locations": {
@@ -198,7 +198,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/seed-farm-locations.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-farm-locations.ts"
         }
       },
       "db-seed-farm-masters": {
@@ -206,13 +206,13 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/seed-farm-masters.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-farm-masters.ts"
         }
       },
       "db-seed-porta-breed-lifecycles": {
         "executor": "nx:run-commands",
         "options": {
-          "command": "node --import tsx src/scripts/seed-porta-breed-lifecycles.ts",
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/seed-porta-breed-lifecycles.ts",
           "cwd": "apps/api"
         }
       },
@@ -355,7 +355,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/apply-sheet-accounts.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/apply-sheet-accounts.ts",
           "cwd": "apps/api"
         }
       },
@@ -436,7 +436,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/resync-animal-wise-scheduler-counts.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/resync-animal-wise-scheduler-counts.ts"
         }
       },
       "db-repair-animal-wise-head-counts": {
@@ -444,7 +444,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/repair-animal-wise-head-counts.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/repair-animal-wise-head-counts.ts"
         }
       },
       "db-repair-bio-asset-residual-value": {
@@ -452,7 +452,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/repair-bio-asset-residual-value.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/repair-bio-asset-residual-value.ts"
         }
       },
       "db-align-stages-to-tdd": {
@@ -460,7 +460,7 @@
         "cache": false,
         "options": {
           "cwd": "apps/api",
-          "command": "node --import tsx src/scripts/align-stages-to-tdd.ts"
+          "command": "node --env-file-if-exists=.env --import tsx src/scripts/align-stages-to-tdd.ts"
         }
       },
       "db-recompute-transfer-status": {
@@ -744,7 +744,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/repair-demo-schedulers.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/repair-demo-schedulers.ts",
           "cwd": "apps/api"
         }
       },
@@ -752,7 +752,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=14-costing-walkthrough --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=14-costing-walkthrough --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -760,7 +760,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=18-costing-two-animals --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=18-costing-two-animals --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -768,7 +768,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-two.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-two.ts",
           "cwd": "apps/api"
         }
       },
@@ -784,7 +784,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=19-costing-fair-value --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=19-costing-fair-value --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -792,7 +792,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-fv.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-fv.ts",
           "cwd": "apps/api"
         }
       },
@@ -808,7 +808,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=20-costing-frequencies --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=20-costing-frequencies --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -816,7 +816,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-freq.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-freq.ts",
           "cwd": "apps/api"
         }
       },
@@ -832,7 +832,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=21-costing-conversion --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=21-costing-conversion --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -840,7 +840,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-conv.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-conv.ts",
           "cwd": "apps/api"
         }
       },
@@ -856,7 +856,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --project-full --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --project-full --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -864,7 +864,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-project-full.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-project-full.ts",
           "cwd": "apps/api"
         }
       },
@@ -880,7 +880,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/check-costing-all.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/check-costing-all.ts",
           "cwd": "apps/api"
         }
       },
@@ -888,7 +888,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=16-costing-test --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=16-costing-test --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -896,7 +896,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-test.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-test.ts",
           "cwd": "apps/api"
         }
       },
@@ -912,7 +912,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=15-full-flow --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=15-full-flow --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -920,7 +920,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=MUL100,POR100 ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=23-bbp-alignment-demo --lean --volume=costing",
+          "command": "DEMO_FARMS=MUL100,POR100 node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts --apply --chapter=23-bbp-alignment-demo --lean --volume=costing",
           "cwd": "apps/api"
         }
       },
@@ -936,7 +936,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/demo-chapters.ts",
           "cwd": "apps/api"
         }
       },
@@ -944,7 +944,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-scenarios.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-costing-scenarios.ts",
           "cwd": "apps/api"
         }
       },
@@ -952,7 +952,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-sow-feed-to-litter.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-sow-feed-to-litter.ts",
           "cwd": "apps/api"
         }
       },
@@ -960,7 +960,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-lot-fair-value.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-lot-fair-value.ts",
           "cwd": "apps/api"
         }
       },
@@ -968,7 +968,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-lot-wip.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-lot-wip.ts",
           "cwd": "apps/api"
         }
       },
@@ -976,7 +976,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-slaughter-transfer.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-slaughter-transfer.ts",
           "cwd": "apps/api"
         }
       },
@@ -984,7 +984,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-system-schedulers.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-system-schedulers.ts",
           "cwd": "apps/api"
         }
       },
@@ -992,7 +992,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-animals.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-animals.ts",
           "cwd": "apps/api"
         }
       },
@@ -1096,7 +1096,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/align-demo-stage-sex.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/align-demo-stage-sex.ts",
           "cwd": "apps/api"
         }
       },
@@ -1104,7 +1104,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/resync-scheduler-counts.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/resync-scheduler-counts.ts",
           "cwd": "apps/api"
         }
       },
@@ -1112,7 +1112,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-output-linkage-test.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-output-linkage-test.ts",
           "cwd": "apps/api"
         }
       },
@@ -1120,7 +1120,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-boars-sows-batches.ts",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-boars-sows-batches.ts",
           "cwd": "apps/api"
         }
       },

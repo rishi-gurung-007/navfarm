@@ -27,6 +27,7 @@
  * come back: it matches on location_code, so a second run updates rather than
  * duplicates.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { FARM_LOCATION_SEED, FarmLocationSeedRow, storageFieldsFor } from './lib/farm-location-seed-data';
@@ -75,7 +76,7 @@ async function run() {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
   const write = apply || verify;
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({ host, port, user, password, database, ssl });
 
   try {

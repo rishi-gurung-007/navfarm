@@ -11,12 +11,13 @@
  *
  *   TRIPLEC_TENANT_CODE=ccc node --env-file-if-exists=.env --import tsx src/scripts/seed-triplec-export.ts [--out <file>]
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import * as fs from 'node:fs';
 import * as zlib from 'node:zlib';
 import * as mysql from 'mysql2/promise';
 
 const TENANT_CODE = process.env.TRIPLEC_TENANT_CODE || 'triplec';
-const MASTER_DB = process.env.DATABASE_NAME || 'nf_master';
+const MASTER_DB = masterDatabaseName();
 /** Separates statements in the file; the importer splits on it, never on semicolons inside data. */
 export const STATEMENT_END = '\n-- @@end\n';
 const ROWS_PER_INSERT = 500;

@@ -1,3 +1,4 @@
+import { masterDatabaseName, tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as mysql from 'mysql2/promise';
 import { drizzle } from 'drizzle-orm/mysql2';
@@ -20,10 +21,10 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+const masterDatabase = masterDatabaseName();
 const isPiggeryIsolated = masterDatabase.startsWith('piggery_');
 const tenantCode = process.env.DEV_TENANT_CODE || 'devco';
-const dbName = isPiggeryIsolated ? `piggery_tenant_${tenantCode}` : `nf_${tenantCode}`;
+const dbName = isPiggeryIsolated ? `piggery_tenant_${tenantCode}` : tenantDatabaseName(tenantCode);
 
 export async function seedItemCategoryTree(
   db: any,

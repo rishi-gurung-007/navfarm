@@ -17,6 +17,7 @@
  *   pnpm nx run api:db-seed-boars-sows-batches -- --apply              # commits to database
  *   pnpm nx run api:db-seed-boars-sows-batches -- --apply --date=YYYY-MM-DD
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { and, eq, inArray, isNull, like } from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
@@ -610,7 +611,7 @@ async function main() {
       }
 
       for (const line of summary) log(line);
-      log(`APPLIED SUCCESSFULLY: Test data committed to nf_devco.`);
+      log(`APPLIED SUCCESSFULLY: Test data committed to ${tenantDatabaseName('devco')}.`);
     });
   } finally {
     await app.close();

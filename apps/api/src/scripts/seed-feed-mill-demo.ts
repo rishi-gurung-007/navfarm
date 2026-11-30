@@ -10,6 +10,7 @@
  * seed-test-masters.ts). Default is read-only (prints the plan); --verify writes
  * and rolls back; --apply commits. Local databases only.
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { resolveCompanyId, resolveTenantDb } from './seed-test-masters.lib';
@@ -54,7 +55,7 @@ async function run() {
     host, port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '', database,
   });
-  const master = await connect(process.env.DATABASE_NAME || 'nf_master');
+  const master = await connect(masterDatabaseName());
   let tenants: { tenant_code: string; db_name: string }[];
   try { [tenants] = await master.query<RowDataPacket[]>('SELECT tenant_code, db_name FROM tenant_master') as any; } finally { await master.end(); }
   const db = resolveTenantDb(args.tenant, tenants);

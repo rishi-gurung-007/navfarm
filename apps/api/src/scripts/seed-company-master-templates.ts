@@ -24,6 +24,7 @@
  * records and requires a verified --backup= file. This script only fills the
  * gap seed-dev-tenant.ts leaves for a freshly created company.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { drizzle } from 'drizzle-orm/mysql2';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import * as schema from '../core/database/schema';
@@ -36,7 +37,7 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const database = process.env.DEV_TENANT_DATABASE || `nf_${(process.env.DEV_TENANT_CODE || 'devco').toLowerCase()}`;
+const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName((process.env.DEV_TENANT_CODE || 'devco').toLowerCase());
 
 // Thrown from inside db.transaction() to force a rollback in --verify mode
 // without treating the run itself as a failure.

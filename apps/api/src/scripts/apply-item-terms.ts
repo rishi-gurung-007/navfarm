@@ -11,6 +11,7 @@
  *
  * GL accounts are matched by the names the sheet gives; an account the chart does not hold under that name is reported and left unset.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { BIO_COSTING_COLUMNS } from '../modules/master-data/item/item-bio-costing.rules';
@@ -19,7 +20,7 @@ import { FINANCE_STILL_OWES, planSheetTerms, type FoundAccount, type FoundItem }
 async function run() {
   const flags = process.argv.slice(2);
   const mode = flags.find((f) => f === '--verify' || f === '--apply');
-  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || 'nf_devco';
+  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || tenantDatabaseName('devco');
   const costingFrom = flags.find((f) => f.startsWith('--costing-from='))?.slice('--costing-from='.length) || null;
   const unknown = flags.filter((f) => f !== mode && !f.startsWith('--database=') && !f.startsWith('--costing-from='));
   if (unknown.length) throw new Error('Use --verify, --apply, --costing-from=YYYY-MM-DD, --database=<name>, or no flags.');

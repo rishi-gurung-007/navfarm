@@ -8,13 +8,14 @@
  *   pnpm nx run api:db-seed-fixed-asset-items -- --apply
  *   env: API_URL (http://127.0.0.1:2877/api/v1), SEED_EMAIL, SEED_PASSWORD, DATABASE_* (reads the number series and the breeding-asset category)
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { FIXED_ASSET_ITEMS } from './fixed-asset-items.lib';
 
 const API = (process.env.API_URL || 'http://127.0.0.1:2877/api/v1').replace(/\/$/, '');
 const EMAIL = process.env.SEED_EMAIL || 'tenant.admin@triplec.local';
 const PASSWORD = process.env.SEED_PASSWORD || '12345678';
-const DATABASE = process.env.DATABASE_NAME_TENANT || 'nf_devco';
+const DATABASE = process.env.DATABASE_NAME_TENANT || tenantDatabaseName('devco');
 const APPLY = process.argv.slice(2).includes('--apply');
 
 type AccountKind = 'acquisition' | 'amortisation' | 'fair_value';

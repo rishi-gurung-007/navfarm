@@ -21,6 +21,7 @@
  *   node --env-file-if-exists=.env --import tsx src/scripts/seed-inventory-ledger-comprehensive.ts --verify
  *   node --env-file-if-exists=.env --import tsx src/scripts/seed-inventory-ledger-comprehensive.ts --apply
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as mysql from 'mysql2/promise';
 
@@ -32,7 +33,7 @@ const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 
 interface SeedLedgerRow {
   ledger_id: string;

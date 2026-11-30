@@ -7,6 +7,7 @@
  * nothing. Only rows with farm_id NULL are written, and each UPDATE repeats
  * that condition. The database is DEV_TENANT_DATABASE (default nf_devco).
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { drizzle } from 'drizzle-orm/mysql2';
 import * as schema from '../core/database/schema';
@@ -23,7 +24,7 @@ async function run() {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
     throw new Error(`Refusing non-local host '${host}' — this script may only touch local databases.`);
   }
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({
     host, port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '', database,

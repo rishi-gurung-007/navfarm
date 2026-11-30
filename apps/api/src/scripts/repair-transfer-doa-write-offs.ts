@@ -25,6 +25,7 @@
  *
  * TENANT_DB_NAME picks the tenant database (default nf_devco).
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
@@ -36,7 +37,7 @@ const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 const EPS = 0.0001;
 const roundMoney = (n: number) => Number(n.toFixed(4));
 

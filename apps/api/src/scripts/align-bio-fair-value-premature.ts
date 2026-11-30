@@ -8,6 +8,7 @@
  *   pnpm nx run api:db-align-bio-fair-value-premature -- --apply       # commit
  *   add --database=nf_other to point at another tenant database (default nf_devco)
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { MappingRow, planPrematureFairValue } from './align-bio-fair-value-premature.lib';
@@ -15,7 +16,7 @@ import { MappingRow, planPrematureFairValue } from './align-bio-fair-value-prema
 async function run() {
   const flags = process.argv.slice(2);
   const mode = flags.find((f) => f === '--verify' || f === '--apply');
-  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || 'nf_devco';
+  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || tenantDatabaseName('devco');
   const unknown = flags.filter((f) => f !== mode && !f.startsWith('--database='));
   if (unknown.length) throw new Error('Use --verify, --apply, --database=<name>, or no flags.');
   const db = await mysql.createConnection({

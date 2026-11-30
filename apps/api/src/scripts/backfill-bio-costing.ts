@@ -19,6 +19,7 @@
  *   pnpm nx run api:db-backfill-bio-costing -- --apply            # commit
  *   --database=nf_x to name another tenant database
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { costingStartDate } from '../modules/finance/bio-costing/bio-costing.rules';
 import { BOOK_VALUE_EVENTS, summariseAnimalValue } from '../modules/inventory/bio-asset-ledger/animal-book-value.service';
@@ -30,7 +31,7 @@ const money = (n: unknown) => Math.round(Number(n ?? 0) * 100) / 100;
 async function run() {
   const flags = process.argv.slice(2);
   const mode = flags.find((f) => f === '--verify' || f === '--apply');
-  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || 'nf_devco';
+  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || tenantDatabaseName('devco');
   const unknown = flags.filter((f) => f !== mode && !f.startsWith('--database='));
   if (unknown.length) throw new Error('Use --verify, --apply, --database=<name>, or no flags.');
   const today = new Date().toISOString().slice(0, 10);

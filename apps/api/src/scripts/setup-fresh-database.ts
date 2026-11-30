@@ -1,6 +1,6 @@
 import * as mysql from 'mysql2/promise';
 import { execSync } from 'node:child_process';
-import { DEFAULT_MASTER_DATABASE, DEFAULT_SYSTEM_DATABASE, NAVFARM_DB_PREFIX, NEVER_DROP_DATABASES } from '../core/database/database-names';
+import { masterDatabaseName, systemDatabaseName, tenantDatabaseName, NEVER_DROP_DATABASES } from '../core/database/database-names';
 
 const host = process.env.DATABASE_HOST || 'localhost';
 const port = Number(process.env.DATABASE_PORT || 3306);
@@ -9,10 +9,12 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || DEFAULT_MASTER_DATABASE;
+const masterDatabase = masterDatabaseName();
 const isPiggeryIsolated = masterDatabase.startsWith('piggery_');
-const systemDatabase = process.env.SYSTEM_TENANT_DATABASE || (isPiggeryIsolated ? 'piggery_tenant_system' : DEFAULT_SYSTEM_DATABASE);
-const demoTenantDatabase = process.env.DEMO_TENANT_DATABASE || `${NAVFARM_DB_PREFIX}devco`;
+const systemDatabase = isPiggeryIsolated
+  ? process.env.SYSTEM_TENANT_DATABASE || 'piggery_tenant_system'
+  : systemDatabaseName();
+const demoTenantDatabase = process.env.DEMO_TENANT_DATABASE || tenantDatabaseName('devco');
 const PROTECTED_TENANT_DATABASE = NEVER_DROP_DATABASES[0];
 
 type PreservedTenantState = {
@@ -63,7 +65,7 @@ async function captureProtectedTenantState(server: Awaited<ReturnType<typeof mys
     );
     if (databaseRows.length > 0) {
       throw new Error(
-        `Protected tenant database \`${PROTECTED_TENANT_DATABASE}\` exists, but nf_master.tenant_master has no registry row for it. ` +
+        `Protected tenant database \`${PROTECTED_TENANT_DATABASE}\` exists, but ${masterDatabase}.tenant_master has no registry row for it. ` +
         'Refusing to reset until that tenant is re-registered; otherwise login would remain broken.',
       );
     }

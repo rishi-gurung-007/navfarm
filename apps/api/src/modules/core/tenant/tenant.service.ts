@@ -1,3 +1,4 @@
+import { assertDatabaseAllowed } from '../../../core/database/database-allowlist';
 import { Injectable, ConflictException, NotFoundException, Inject, BadRequestException } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { eq, sql, and, ne, inArray } from 'drizzle-orm';
@@ -689,6 +690,7 @@ export class TenantService {
     // they can differ (e.g. under an isolated DATABASE_NAME), and dropping the
     // wrong physical database here is unrecoverable.
     const dbName = tenant.db_name;
+    assertDatabaseAllowed(dbName, `delete tenant ${id}`);
 
     // 1. Drop dynamic MySQL database
     try {

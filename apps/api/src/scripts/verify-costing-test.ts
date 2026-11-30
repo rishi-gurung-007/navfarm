@@ -6,6 +6,7 @@
  *   pnpm nx run api:db-verify-costing-test
  *   env: DATABASE_HOST, DATABASE_PORT, DATABASE_USERNAME, DATABASE_PASSWORD, DEMO_TENANT_DATABASE (default nf_devco)
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 import { BOOK_VALUE_EVENTS } from '../modules/inventory/bio-asset-ledger/animal-book-value.service';
 import { bioEventOf, bioEventSql } from '../modules/inventory/bio-asset-ledger/bio-asset-ledger.types';
@@ -28,7 +29,7 @@ const near = (a: number, b: number, tol = TOL) => Math.abs(a - b) <= tol;
 async function main() {
   const c = await mysql.createConnection({
     host: process.env.DATABASE_HOST || '127.0.0.1', port: Number(process.env.DATABASE_PORT || 3306), user: process.env.DATABASE_USERNAME || 'root',
-    password: process.env.DATABASE_PASSWORD || '', database: process.env.DEMO_TENANT_DATABASE || 'nf_devco', dateStrings: true,
+    password: process.env.DATABASE_PASSWORD || '', database: process.env.DEMO_TENANT_DATABASE || tenantDatabaseName('devco'), dateStrings: true,
   });
   const q = async <T = any>(sql: string, params: unknown[] = []) => (await c.query(sql, params))[0] as T[];
 

@@ -14,7 +14,7 @@ import { seedCode } from './lib/seed-series-code';
 import { seedDefaultCompanyRoles } from '../modules/core/role/default-role-seed';
 import { STARTER_GL_ACCOUNTS, STARTER_GL_MAPPINGS, STARTER_WAREHOUSE } from '../modules/system/setup-wizard/seed/starter-master-data.seed-data';
 import { seedActivitiesForTenant } from './seed-activity-master';
-import { DEFAULT_MASTER_DATABASE, tenantDatabaseName } from '../core/database/database-names';
+import { masterDatabaseName, tenantDatabaseName } from '../core/database/database-names';
 
 /**
  * One-command dev/demo environment: creates a working tenant + company +
@@ -38,7 +38,7 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || DEFAULT_MASTER_DATABASE;
+const masterDatabase = masterDatabaseName();
 
 const tenantCode = (process.env.DEV_TENANT_CODE || 'devco').toLowerCase();
 const tenantName = process.env.DEV_TENANT_NAME || 'Triple C';
