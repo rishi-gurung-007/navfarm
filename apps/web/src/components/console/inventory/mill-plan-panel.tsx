@@ -48,6 +48,8 @@ interface DietCapacity {
   availableKg: number | null;
 }
 
+export type SiloCard = MillPlan['siloCards'][number];
+
 interface MillPlan {
   dates: string[];
   mill: {
@@ -1589,150 +1591,158 @@ export default function MillPlanPanel() {
           </section>
 
           {plan.siloCards.length > 0 && (
-            <section aria-label={t('mplSiloLevels')}>
-              <SectionTitle
-                title={t('mplSiloLevels')}
-                info={t('mplSiloLevelsInfo')}
-              />
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {plan.siloCards.map((card) => {
-                  const pct =
-                    card.fillPct === null
-                      ? null
-                      : Math.max(0, Math.min(100, card.fillPct));
-                  const tone =
-                    pct === null
-                      ? ''
-                      : pct <= 15
-                        ? 'bg-(--danger)'
-                        : pct <= 35
-                          ? 'bg-(--warning)'
-                          : 'bg-(--success)';
-                  const stockLine =
-                    card.capacityKg !== null
-                      ? t('mplSiloStock', {
-                          stock: tonnes(card.stockKg),
-                          capacity: tonnes(card.capacityKg),
-                        })
-                      : `${t('mplSiloStockOnly', { stock: tonnes(card.stockKg) })} · ${t('mplCapacityNotSet')}`;
-                  // The card's hover: every field in full, one row each (Rishi, 5 Nov).
-                  const rows: Array<[string, string | string[]]> = [
-                    [t('mplSiloCode'), card.sourceCode],
-                    [t('mplSiloName'), card.sourceName ?? card.sourceCode],
-                    [t('mplSiloFarm'), card.farmName],
-                    [
-                      t('mplSiloFeeds'),
-                      card.items.length > 1
-                        ? card.items
-                        : (card.items[0] ?? '—'),
-                    ],
-                    [t('mplSiloStockLabel'), exactKg(card.stockKg) ?? '—'],
-                    [
-                      t('mplDayCapacity'),
-                      exactKg(card.capacityKg) ?? t('mplCapacityNotSet'),
-                    ],
-                    ...(card.capacityKg !== null
-                      ? ([
-                          [
-                            t('mplSiloSpace'),
-                            exactKg(
-                              Math.max(0, card.capacityKg - card.stockKg),
-                            ) ?? '—',
-                          ],
-                          [t('mplSiloFillLabel'), `${card.fillPct}%`],
-                        ] as Array<[string, string]>)
-                      : []),
-                    [
-                      t('mplSiloRunOut'),
-                      card.runOutDate
-                        ? `${weekday(card.runOutDate)} ${formatDateShort(card.runOutDate)}`
-                        : t('mplSiloNoRunOut'),
-                    ],
-                  ];
-                  return (
-                    <HoverHint
-                      key={`${card.farmId}|${card.sourceCode}`}
-                      plain
-                      followCursor
-                      heading={card.sourceCode}
-                      hint={detailText(rows, '')}
-                      content={<CardDetail rows={rows} empty="" />}
-                      className="block h-full"
-                    >
-                      <div
-                        data-silo-card={`${card.farmId}|${card.sourceCode}`}
-                        className="h-full rounded-md border border-(--border) bg-(--surface) p-4"
-                      >
-                        {/* One line each: code (with fill %), name, farm, feed types (Rishi, 5 Nov). */}
-                        <div className="flex items-baseline justify-between gap-2">
-                          <p
-                            data-silo-code
-                            className="min-w-0 truncate text-sm font-semibold text-(--text-primary)"
-                          >
-                            {card.sourceCode}
-                          </p>
-                          {card.inUse && (
-                            <span
-                              data-silo-in-use
-                              className="shrink-0 rounded-full bg-(--surface-secondary) px-2 py-0.5 text-[10px] font-medium text-(--text-secondary)"
-                            >
-                              {t('mplSiloInUse')}
-                            </span>
-                          )}
-                          {pct !== null && (
-                            <span className="shrink-0 text-sm font-semibold tabular-nums text-(--text-primary)">
-                              {card.fillPct}%
-                            </span>
-                          )}
-                        </div>
-                        <p
-                          data-silo-name
-                          className="truncate text-xs text-(--text-secondary)"
-                        >
-                          {card.sourceName ?? card.sourceCode}
-                        </p>
-                        <p className="truncate text-[11px] text-(--text-muted)">
-                          {card.farmName}
-                        </p>
-                        <p className="mt-1 truncate text-[11px] uppercase tracking-wider text-(--text-muted)">
-                          {card.items.join(' · ')}
-                        </p>
-                        {pct !== null ? (
-                          <div
-                            role="progressbar"
-                            aria-label={t('mplSiloFill', {
-                              silo: card.sourceCode,
-                            })}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={card.fillPct ?? 0}
-                            className="mt-3 h-2 w-full overflow-hidden rounded-full bg-(--surface-secondary)"
-                          >
-                            <div
-                              className={`h-full rounded-full ${tone}`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        ) : null}
-                        <p className="mt-2 text-xs tabular-nums text-(--text-secondary)">
-                          {stockLine}
-                        </p>
-                        {card.runOutDate && (
-                          <p className="mt-1 text-xs font-medium text-(--danger)">
-                            {t('mplSiloRunsOut', {
-                              date: `${weekday(card.runOutDate)} ${formatDateShort(card.runOutDate)}`,
-                            })}
-                          </p>
-                        )}
-                      </div>
-                    </HoverHint>
-                  );
-                })}
-              </div>
-            </section>
+            <SiloLevelCards cards={plan.siloCards} />
           )}
         </div>
       )}
     </div>
+  );
+}
+
+/** The Silo Levels cards: each silo's stock against its capacity. Shared with Physical Stock Count. */
+export function SiloLevelCards({ cards }: { cards: SiloCard[] }) {
+  const { t } = useLanguage();
+  return (
+    <section aria-label={t('mplSiloLevels')}>
+      <SectionTitle
+        title={t('mplSiloLevels')}
+        info={t('mplSiloLevelsInfo')}
+      />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {cards.map((card) => {
+          const pct =
+            card.fillPct === null
+              ? null
+              : Math.max(0, Math.min(100, card.fillPct));
+          const tone =
+            pct === null
+              ? ''
+              : pct <= 15
+                ? 'bg-(--danger)'
+                : pct <= 35
+                  ? 'bg-(--warning)'
+                  : 'bg-(--success)';
+          const stockLine =
+            card.capacityKg !== null
+              ? t('mplSiloStock', {
+                  stock: tonnes(card.stockKg),
+                  capacity: tonnes(card.capacityKg),
+                })
+              : `${t('mplSiloStockOnly', { stock: tonnes(card.stockKg) })} · ${t('mplCapacityNotSet')}`;
+          // The card's hover: every field in full, one row each (Rishi, 5 Nov).
+          const rows: Array<[string, string | string[]]> = [
+            [t('mplSiloCode'), card.sourceCode],
+            [t('mplSiloName'), card.sourceName ?? card.sourceCode],
+            [t('mplSiloFarm'), card.farmName],
+            [
+              t('mplSiloFeeds'),
+              card.items.length > 1
+                ? card.items
+                : (card.items[0] ?? '—'),
+            ],
+            [t('mplSiloStockLabel'), exactKg(card.stockKg) ?? '—'],
+            [
+              t('mplDayCapacity'),
+              exactKg(card.capacityKg) ?? t('mplCapacityNotSet'),
+            ],
+            ...(card.capacityKg !== null
+              ? ([
+                  [
+                    t('mplSiloSpace'),
+                    exactKg(
+                      Math.max(0, card.capacityKg - card.stockKg),
+                    ) ?? '—',
+                  ],
+                  [t('mplSiloFillLabel'), `${card.fillPct}%`],
+                ] as Array<[string, string]>)
+              : []),
+            [
+              t('mplSiloRunOut'),
+              card.runOutDate
+                ? `${weekday(card.runOutDate)} ${formatDateShort(card.runOutDate)}`
+                : t('mplSiloNoRunOut'),
+            ],
+          ];
+          return (
+            <HoverHint
+              key={`${card.farmId}|${card.sourceCode}`}
+              plain
+              followCursor
+              heading={card.sourceCode}
+              hint={detailText(rows, '')}
+              content={<CardDetail rows={rows} empty="" />}
+              className="block h-full"
+            >
+              <div
+                data-silo-card={`${card.farmId}|${card.sourceCode}`}
+                className="h-full rounded-md border border-(--border) bg-(--surface) p-4"
+              >
+                {/* One line each: code (with fill %), name, farm, feed types (Rishi, 5 Nov). */}
+                <div className="flex items-baseline justify-between gap-2">
+                  <p
+                    data-silo-code
+                    className="min-w-0 truncate text-sm font-semibold text-(--text-primary)"
+                  >
+                    {card.sourceCode}
+                  </p>
+                  {card.inUse && (
+                    <span
+                      data-silo-in-use
+                      className="shrink-0 rounded-full bg-(--surface-secondary) px-2 py-0.5 text-[10px] font-medium text-(--text-secondary)"
+                    >
+                      {t('mplSiloInUse')}
+                    </span>
+                  )}
+                  {pct !== null && (
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-(--text-primary)">
+                      {card.fillPct}%
+                    </span>
+                  )}
+                </div>
+                <p
+                  data-silo-name
+                  className="truncate text-xs text-(--text-secondary)"
+                >
+                  {card.sourceName ?? card.sourceCode}
+                </p>
+                <p className="truncate text-[11px] text-(--text-muted)">
+                  {card.farmName}
+                </p>
+                <p className="mt-1 truncate text-[11px] uppercase tracking-wider text-(--text-muted)">
+                  {card.items.join(' · ')}
+                </p>
+                {pct !== null ? (
+                  <div
+                    role="progressbar"
+                    aria-label={t('mplSiloFill', {
+                      silo: card.sourceCode,
+                    })}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={card.fillPct ?? 0}
+                    className="mt-3 h-2 w-full overflow-hidden rounded-full bg-(--surface-secondary)"
+                  >
+                    <div
+                      className={`h-full rounded-full ${tone}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                ) : null}
+                <p className="mt-2 text-xs tabular-nums text-(--text-secondary)">
+                  {stockLine}
+                </p>
+                {card.runOutDate && (
+                  <p className="mt-1 text-xs font-medium text-(--danger)">
+                    {t('mplSiloRunsOut', {
+                      date: `${weekday(card.runOutDate)} ${formatDateShort(card.runOutDate)}`,
+                    })}
+                  </p>
+                )}
+              </div>
+            </HoverHint>
+          );
+        })}
+      </div>
+    </section>
   );
 }

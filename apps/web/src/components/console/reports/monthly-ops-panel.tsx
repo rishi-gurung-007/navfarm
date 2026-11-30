@@ -11,20 +11,28 @@ import { Field } from '@/components/ui/field';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { ScrollTable } from '@/components/ui/scroll-table';
 import { EmptyState } from '@/components/ui/states';
+import { Tabs } from '@/components/ui/tabs';
 import { Toast } from '@/components/ui/toast';
 import { NA } from '@/utils/na';
 import { downloadExcel } from '@/utils/excel-export';
 import type { TranslationKeys } from '@/utils/translations';
+import MonthlyOpsCharts from './monthly-ops-charts';
 
 type Row = Record<string, any>;
 
-interface OpsMetrics {
+/** Which line a set of figures covers: all of them, the Z-line, or the one breed filtered to. */
+export type OpsView = 'ALL' | 'Z_LINE' | 'BREED';
+
+export interface OpsMetrics {
   empty_days: number;
   empty_sows: number;
   sows_culled: number;
   total_born: number;
   born_alive: number;
   litters_farrowed: number;
+  total_born_per_sow: number | null;
+  born_alive_per_sow: number | null;
+  born_alive_pct: number | null;
   sows_served_one_gestation_earlier: number;
   services_farrowed: number;
   farrowing_rate_pct: number | null;
@@ -56,13 +64,14 @@ export interface MonthlyOpsReport {
   farm: { farm_id: string; farm_code: string; farm_name: string };
   year: string;
   generated_at: string;
+  breed: { breed_id: string; breed_name: string } | null;
   rows: Array<{
     month: string;
     start_date: string;
     end_date: string;
-    breed_id: string;
-    breed_name: string;
-    metrics: OpsMetrics;
+    view: OpsView;
+    /** null for a month that has not started. */
+    metrics: OpsMetrics | null;
   }>;
 }
 
@@ -97,6 +106,25 @@ const COLUMNS: Array<{
     hint: (m) => `${m.litters_farrowed} litters`,
   },
   { key: 'mopBornAlive', num: true, cell: (m) => fmt(m.born_alive, 0) },
+  // Rishi, 30 Nov: total born and born alive per sow, and born alive as a share of total born.
+  {
+    key: 'mopTotalBornPerSow',
+    num: true,
+    cell: (m) => fmt(m.total_born_per_sow),
+    hint: (m) => `${m.total_born} / ${m.litters_farrowed} sows`,
+  },
+  {
+    key: 'mopBornAlivePerSow',
+    num: true,
+    cell: (m) => fmt(m.born_alive_per_sow),
+    hint: (m) => `${m.born_alive} / ${m.litters_farrowed} sows`,
+  },
+  {
+    key: 'mopBornAlivePct',
+    num: true,
+    cell: (m) => (m.born_alive_pct == null ? NA : `${fmt(m.born_alive_pct)}%`),
+    hint: (m) => `${m.born_alive} / ${m.total_born} born`,
+  },
   {
     key: 'mopFarrowingRate',
     num: true,
@@ -156,10 +184,12 @@ const COLUMNS: Array<{
   },
 ];
 
-/** CSV of the generated report, one line per month and breed, with the hints as their own columns. */
 /** The report as the Excel sheet (Rishi, 2 Nov: reports export to Excel only): the same columns as the screen. */
 function exportMonthlyOpsExcel(
   report: MonthlyOpsReport,
+  /** The rows on screen, and the line they cover. */
+  rows: MonthlyOpsReport['rows'],
+  line: string,
   t: (k: TranslationKeys, vars?: Record<string, string | number>) => string,
 ) {
   return downloadExcel(
@@ -168,7 +198,7 @@ function exportMonthlyOpsExcel(
       name: t('rptMonthlyOps'),
       title: t('rptMonthlyOps'),
       info: [
-        `${t('rptFarm')}: ${report.farm.farm_code} - ${report.farm.farm_name}   ${t('mopYear')}: ${report.year}`,
+        `${t('rptFarm')}: ${report.farm.farm_code} - ${report.farm.farm_name}   ${t('mopYear')}: ${report.year}   ${t('mopLine')}: ${line}`,
         t('rptGeneratedAt', {
           at: formatDateTime(report.generated_at),
         }),
@@ -177,15 +207,15 @@ function exportMonthlyOpsExcel(
         t('mopMonth'),
         t('mopFrom'),
         t('mopTo'),
-        t('mopBreed'),
+        t('mopLine'),
         ...COLUMNS.map((c) => t(c.key)),
       ],
-      rows: report.rows.map((r) => [
+      rows: rows.map((r) => [
         r.month,
         r.start_date,
         r.end_date,
-        r.breed_name,
-        ...COLUMNS.map((c) => c.cell(r.metrics)),
+        line,
+        ...COLUMNS.map((c) => (r.metrics ? c.cell(r.metrics) : NA)),
       ]),
     },
   );
@@ -197,8 +227,18 @@ export default function MonthlyOpsPanel() {
   const [farmId, setFarmId] = useState<string>(() => getActiveFarmId() || '');
   const [years, setYears] = useState<string[]>([]);
   const [year, setYear] = useState('');
+  const [calendar, setCalendar] = useState<
+    Array<{ fiscalYear: string; name: string; startDate: string }>
+  >([]);
+  /** The month range and line filters; empty means the whole year and all lines. */
+  const [fromMonth, setFromMonth] = useState('');
+  const [toMonth, setToMonth] = useState('');
+  const [breedId, setBreedId] = useState('');
+  const [breeds, setBreeds] = useState<Row[]>([]);
+  const [view, setView] = useState<OpsView>('ALL');
+  const [tab, setTab] = useState('table');
   const [report, setReport] = useState<MonthlyOpsReport | null>(null);
-  /** The Year and Farm the shown report was generated for: the button reads Generated while they still match. */
+  /** The filters the shown report was generated for: the button reads Generated while they still match. */
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -218,16 +258,54 @@ export default function MonthlyOpsPanel() {
     api
       .get(`/reports/monthly-ops/years${qs}`)
       .then((res: any) => {
-        const data = unwrap<{ years: string[]; current: string | null }>(res);
+        const data = unwrap<{
+          years: string[];
+          current: string | null;
+          months?: typeof calendar;
+        }>(res);
         setYears(data?.years ?? []);
+        setCalendar(data?.months ?? []);
         setYear((y) => y || data?.current || data?.years?.[0] || '');
       })
-      .catch(() => setYears([]));
+      .catch(() => {
+        setYears([]);
+        setCalendar([]);
+      });
   }, [companyId]);
 
-  // Rishi, 2 Nov: a changed Year or Farm keeps the report on screen and offers Regenerate, as the Farrowing Report does.
+  // The sow breeds of the chosen farm, for the Line filter.
+  useEffect(() => {
+    setBreedId('');
+    setBreeds([]);
+    if (!farmId) return;
+    let current = true;
+    const qs = new URLSearchParams({ farmId });
+    if (companyId) qs.set('companyId', companyId);
+    api
+      .get(`/reports/monthly-ops/lines?${qs.toString()}`)
+      .then((res: any) => current && setBreeds(unwrap<Row[]>(res) || []))
+      .catch(() => current && setBreeds([]));
+    return () => {
+      current = false;
+    };
+  }, [farmId, companyId]);
+
+  const months = calendar.filter((m) => m.fiscalYear === year);
+  const chooseYear = (y: string) => {
+    setYear(y);
+    setFromMonth('');
+    setToMonth('');
+  };
+
+  // Rishi, 2 Nov: a changed filter keeps the report on screen and offers Regenerate, as the Farrowing Report does.
   const ready = Boolean(farmId && year);
-  const filtersKey = JSON.stringify([year, farmId]);
+  const filtersKey = JSON.stringify([
+    year,
+    farmId,
+    fromMonth,
+    toMonth,
+    breedId,
+  ]);
   const upToDate = !!report && generatedKey === filtersKey;
   const generate = async () => {
     if (!ready) return;
@@ -236,6 +314,9 @@ export default function MonthlyOpsPanel() {
     try {
       const qs = new URLSearchParams({ farmId, year });
       if (companyId) qs.set('companyId', companyId);
+      if (fromMonth) qs.set('fromMonth', fromMonth);
+      if (toMonth) qs.set('toMonth', toMonth);
+      if (breedId) qs.set('breedId', breedId);
       setReport(
         unwrap<MonthlyOpsReport>(
           await api.get(`/reports/monthly-ops?${qs.toString()}`),
@@ -251,10 +332,33 @@ export default function MonthlyOpsPanel() {
     }
   };
 
+  // A report narrowed to one breed has that view alone; otherwise all lines, or the Z-line on its own.
+  const shownView: OpsView = report?.breed ? 'BREED' : view;
+  const lineLabel = (v: OpsView) =>
+    v === 'Z_LINE'
+      ? t('mopZLine')
+      : v === 'BREED'
+        ? (report?.breed?.breed_name ?? '')
+        : t('mopAllLines');
+  const rows = report?.rows.filter((r) => r.view === shownView) ?? [];
+  const views: OpsView[] = report?.breed ? ['BREED'] : ['Z_LINE', 'ALL'];
+  const series = views
+    .filter((v) => report?.rows.some((r) => r.view === v))
+    .map((v) => ({ view: v, label: lineLabel(v) }));
+  const points = [...new Set(report?.rows.map((r) => r.start_date) ?? [])].map(
+    (start) => {
+      const ofMonth = report!.rows.filter((r) => r.start_date === start);
+      return {
+        month: ofMonth[0].month,
+        metrics: Object.fromEntries(ofMonth.map((r) => [r.view, r.metrics])),
+      };
+    },
+  );
+
   const exportExcel = async () => {
     if (!report) return;
     try {
-      await exportMonthlyOpsExcel(report, t);
+      await exportMonthlyOpsExcel(report, rows, lineLabel(shownView), t);
     } catch (err: any) {
       setError(err?.message || t('rptLoadFailed'));
     }
@@ -266,7 +370,7 @@ export default function MonthlyOpsPanel() {
   return (
     <div className="flex flex-col gap-4">
       <div
-        className="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]"
+        className="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border p-4 sm:grid-cols-2 lg:grid-cols-5"
         style={{
           backgroundColor: 'var(--surface)',
           borderColor: 'var(--border)',
@@ -277,7 +381,7 @@ export default function MonthlyOpsPanel() {
             ariaLabel={t('mopYear')}
             ariaRequired
             value={year}
-            onChange={setYear}
+            onChange={chooseYear}
             options={years.map((y) => ({ value: y, label: y }))}
             columnHeaders={false}
             placeholder={years.length ? t('mopSelectYear') : t('mopNoYears')}
@@ -296,8 +400,55 @@ export default function MonthlyOpsPanel() {
             placeholder={t('rptSelectFarm')}
           />
         </Field>
-        <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-1">
-          {/* Rishi, 2 Nov: Generate; Generated while Year and Farm match the report shown; Regenerate once one changes. */}
+        {/* Rishi, 30 Nov: the month range and the line, beside Year and Farm. */}
+        <Field label={t('mopMonthFrom')}>
+          <SearchableSelect
+            ariaLabel={t('mopMonthFrom')}
+            value={fromMonth}
+            onChange={(v) => {
+              setFromMonth(v);
+              if (v && toMonth && toMonth < v) setToMonth('');
+            }}
+            options={months.map((m) => ({
+              value: m.startDate,
+              label: m.name,
+            }))}
+            columnHeaders={false}
+            onClear={() => setFromMonth('')}
+            placeholder={t('mopFirstMonth')}
+            disabled={!months.length}
+          />
+        </Field>
+        <Field label={t('mopMonthTo')}>
+          <SearchableSelect
+            ariaLabel={t('mopMonthTo')}
+            value={toMonth}
+            onChange={setToMonth}
+            options={months
+              .filter((m) => !fromMonth || m.startDate >= fromMonth)
+              .map((m) => ({ value: m.startDate, label: m.name }))}
+            columnHeaders={false}
+            onClear={() => setToMonth('')}
+            placeholder={t('mopLatestMonth')}
+            disabled={!months.length}
+          />
+        </Field>
+        <Field label={t('mopLine')}>
+          <SearchableSelect
+            ariaLabel={t('mopLine')}
+            value={breedId}
+            onChange={setBreedId}
+            options={breeds}
+            valueKey="breed_id"
+            getLabel={(r) => String(r.breed_name ?? '')}
+            columnHeaders={false}
+            onClear={() => setBreedId('')}
+            placeholder={t('mopAllLines')}
+            disabled={!breeds.length}
+          />
+        </Field>
+        <div className="flex flex-wrap items-end justify-end gap-2 sm:col-span-2 lg:col-span-5">
+          {/* Rishi, 2 Nov: Generate; Generated while the filters match the report shown; Regenerate once one changes. */}
           <Button onClick={generate} disabled={!ready || loading || upToDate}>
             {loading ? (
               <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
@@ -318,9 +469,8 @@ export default function MonthlyOpsPanel() {
           </Button>
           <Button
             variant="outline"
-
             onClick={exportExcel}
-            disabled={!report || report.rows.length === 0}
+            disabled={!rows.length}
           >
             <FileSpreadsheet className="mr-1.5 h-4 w-4" />
             {t('rptExportExcel')}
@@ -330,10 +480,47 @@ export default function MonthlyOpsPanel() {
 
       <Toast variant="danger" message={error} onClose={() => setError('')} />
 
+      {report && report.rows.length > 0 && (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <Tabs
+            items={[
+              { value: 'table', label: t('mopViewTable') },
+              { value: 'charts', label: t('mopViewCharts') },
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
+          {/* Rishi, 30 Nov: the Z-line on its own, or together with the other lines. */}
+          {!report.breed && (
+            <div
+              role="group"
+              aria-label={t('mopLineViewLabel')}
+              className="flex gap-2"
+            >
+              {(['ALL', 'Z_LINE'] as const).map((v) => (
+                <Button
+                  key={v}
+                  size="sm"
+                  variant={view === v ? 'default' : 'outline'}
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                >
+                  {lineLabel(v)}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {!report ? (
         <EmptyState title={t('mopPrompt')} />
       ) : report.rows.length === 0 ? (
         <EmptyState title={t('mopNoRows')} />
+      ) : tab === 'charts' ? (
+        <MonthlyOpsCharts points={points} series={series} view={shownView} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t('mopNoZLine')} />
       ) : (
         <ScrollTable label={t('rptMonthlyOps')}>
           <thead>
@@ -352,7 +539,7 @@ export default function MonthlyOpsPanel() {
                 style={{ ['--sticky-left' as string]: '8rem' }}
                 className={`${TH} w-[9rem] min-w-[9rem]`}
               >
-                {t('mopBreed')}
+                {t('mopLine')}
               </th>
               {COLUMNS.map((c) => (
                 <th
@@ -366,20 +553,10 @@ export default function MonthlyOpsPanel() {
             </tr>
           </thead>
           <tbody>
-            {report.rows.map((r, i) => (
+            {rows.map((r, i) => (
               <tr
-                key={`${r.start_date}-${r.breed_id}`}
-                data-group-alt={
-                  Math.floor(
-                    i /
-                      Math.max(
-                        1,
-                        new Set(report.rows.map((x) => x.breed_id)).size,
-                      ),
-                  ) % 2
-                    ? 'true'
-                    : undefined
-                }
+                key={r.start_date}
+                data-group-alt={i % 2 ? 'true' : undefined}
               >
                 <td
                   data-sticky-col="true"
@@ -404,7 +581,7 @@ export default function MonthlyOpsPanel() {
                   style={{ ['--sticky-left' as string]: '8rem' }}
                   className={`${TD} w-[9rem]`}
                 >
-                  {r.breed_name}
+                  {lineLabel(r.view)}
                 </td>
                 {COLUMNS.map((c) => (
                   <td
@@ -415,9 +592,9 @@ export default function MonthlyOpsPanel() {
                       className="whitespace-pre-line"
                       style={{ color: 'var(--text-primary)' }}
                     >
-                      {c.cell(r.metrics)}
+                      {r.metrics ? c.cell(r.metrics) : NA}
                     </div>
-                    {c.hint && (
+                    {c.hint && r.metrics && (
                       <div
                         className="text-[10px]"
                         style={{ color: 'var(--text-muted)' }}

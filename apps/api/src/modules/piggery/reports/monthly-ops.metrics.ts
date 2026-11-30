@@ -2,8 +2,9 @@ import { addDays } from '../../inventory/feed-forecast/feed-forecast.engine';
 
 /**
  * The arithmetic of the R12 Monthly Ops report, kept apart from the queries so it can be tested on plain
- * rows. One row is one farm, one accounting month, one breed; Rishi settled the columns on 30 Oct–1 Nov:
- *   - Total Born / Born Alive: piglets of the litters farrowed in the month.
+ * rows. One row is one farm, one accounting month, and one breed or a group of breeds (the Z-line, all lines); Rishi settled the columns on 30 Oct–1 Nov:
+ *   - Total Born / Born Alive: piglets of the litters farrowed in the month; per sow, those over the litters
+ *     farrowed (as R07 reads "per sow"); Born Alive %: born alive over total born (Rishi, 30 Nov).
  *   - Farrowing Rate: of the services made one gestation before the month (its dates shifted back by the breed's
  *     gestation days, 115 when the breed has none), the share that farrowed — matched through the litter's own
  *     service, so it counts the same sows and never passes 100 %.
@@ -21,6 +22,14 @@ import { addDays } from '../../inventory/feed-forecast/feed-forecast.engine';
 export const DEFAULT_GESTATION_DAYS = 115;
 export const PARITY_BANDS = ['0', '1', '2', '3', '4', '5', '6+'] as const;
 export const NO_CATEGORY = 'NOT RECORDED';
+
+/** The Z-line is the breeds named Z-Line (Z-LINE, Z-Line-Sow…), matched on the name (Rishi, 30 Nov). */
+export const isZLine = (breed: string | null | undefined) =>
+  /^z[\s_-]*line/i.test(breed?.trim() ?? '');
+
+/** "January 2027": the period's name with the year most of it falls in (a period may start late in December). */
+export const monthLabel = (name: string, startDate: string) =>
+  /\d{4}/.test(name) ? name : `${name} ${addDays(startDate, 14).slice(0, 4)}`;
 
 export interface OpsFarrowing {
   sow_animal_id: string;
@@ -43,6 +52,8 @@ export interface OpsService {
   conception_result: string | null;
   /** The pregnancy check: for a failed (REPEAT) service, the day she is known to be empty again. */
   preg_check_date?: string | null;
+  /** The sow's breed gestation, where one set of figures pools several breeds. */
+  gestation_days?: number;
 }
 
 export interface OpsSow {
@@ -80,6 +91,9 @@ export interface OpsMetrics {
   total_born: number;
   born_alive: number;
   litters_farrowed: number;
+  total_born_per_sow: number | null;
+  born_alive_per_sow: number | null;
+  born_alive_pct: number | null;
   sows_served_one_gestation_earlier: number;
   /** Of those services, the ones that farrowed. */
   services_farrowed: number;
@@ -170,11 +184,13 @@ export function computeMonthlyOps(args: {
   const born_alive = farrowed.reduce((a, f) => a + f.piglets_born_live, 0);
 
   // Farrowing Rate: the services one gestation earlier, and how many of those very services farrowed.
-  const served = {
-    startDate: addDays(month.startDate, -gestationDays),
-    endDate: addDays(month.endDate, -gestationDays),
-  };
-  const cohort = services.filter((s) => within(s.mating_date, served));
+  const cohort = services.filter((s) => {
+    const days = s.gestation_days ?? gestationDays;
+    return within(s.mating_date, {
+      startDate: addDays(month.startDate, -days),
+      endDate: addDays(month.endDate, -days),
+    });
+  });
   const littersOf = new Set(
     farrowings.map((f) => f.breeding_id).filter(Boolean),
   );
@@ -288,6 +304,9 @@ export function computeMonthlyOps(args: {
     total_born,
     born_alive,
     litters_farrowed: farrowed.length,
+    total_born_per_sow: ratio(total_born, farrowed.length),
+    born_alive_per_sow: ratio(born_alive, farrowed.length),
+    born_alive_pct: ratio(born_alive, total_born, 100),
     sows_served_one_gestation_earlier: cohort.length,
     services_farrowed: cohortFarrowed,
     farrowing_rate_pct: ratio(cohortFarrowed, cohort.length, 100),

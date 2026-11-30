@@ -17,6 +17,29 @@ export class MonthlyOpsQueryDto {
   @IsString()
   @Matches(/^\d{4}-\d{2}$/)
   year: string;
+  @ApiPropertyOptional({
+    description: 'First month to show: its starting date',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  fromMonth?: string;
+  @ApiPropertyOptional({ description: 'Last month to show: its starting date' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  toMonth?: string;
+  @ApiPropertyOptional({
+    description: 'One breed only; without it, all lines and the Z-line',
+  })
+  @IsOptional()
+  @IsUUID()
+  breedId?: string;
+}
+
+export class MonthlyOpsLinesQueryDto {
+  @ApiPropertyOptional() @IsOptional() @IsUUID() companyId?: string;
+  @ApiProperty({ description: 'The farm whose sow breeds to list' })
+  @IsUUID()
+  farmId: string;
 }
 
 export class MonthlyOpsYearsQueryDto {

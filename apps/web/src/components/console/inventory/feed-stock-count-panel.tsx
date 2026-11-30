@@ -35,7 +35,8 @@ import { EmptyState, LoadingState } from "@/components/ui/states";
 import { useLanguage } from "@/hooks/useLanguage";
 import { cn } from "@/lib/utils";
 import { formatDateShort } from "@/utils/date-short";
-import { unwrap } from "./feed-format";
+import { todayIso, unwrap } from "./feed-format";
+import { SiloLevelCards, type SiloCard } from "./mill-plan-panel";
 import { FeedFarmSelect, feedFarmLabel } from "./feed-farm-select";
 import { labelOf, REQ_STATUS_LABEL, variantOf } from "./requisition-labels";
 import { useFeedFarm } from "./use-feed-farm";
@@ -261,6 +262,34 @@ export default function FeedStockCountPanel() {
   const [reasonIds, setReasonIds] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The page shows either the count list or the farm's silo levels (the Mill Planning cards).
+  const [view, setView] = useState<"counts" | "silos">("counts");
+  const [silos, setSilos] = useState<SiloCard[]>([]);
+  const [silosLoading, setSilosLoading] = useState(false);
+
+  useEffect(() => {
+    if (view !== "silos" || !farmId) return;
+    let alive = true;
+    setSilosLoading(true);
+    const params = new URLSearchParams({ weekOf: todayIso(), farmIds: farmId });
+    api.get(`/feed-forecast/mill-plan?${params.toString()}`)
+      .then((res) => {
+        if (!alive) return;
+        const plan = unwrap<{ siloCards?: SiloCard[] }>(res);
+        setSilos((plan?.siloCards ?? []).filter((card) => card.farmId === farmId));
+      })
+      .catch((err: any) => {
+        if (!alive) return;
+        setSilos([]);
+        showToast.error(err?.message || t("fscSilosLoadFailed"));
+      })
+      .finally(() => {
+        if (alive) setSilosLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [view, farmId, t]);
 
   const loadList = useCallback(async () => {
     if (!placeId || !companyId) {
@@ -500,7 +529,36 @@ export default function FeedStockCountPanel() {
             </div>
           </Field>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label={t("fscViewLabel")}
+            className="relative grid h-9 grid-cols-2 rounded-md border border-(--border) bg-(--surface-secondary) p-0.5"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-[5px] bg-(--surface) shadow-sm transition-transform duration-200 ease-out motion-reduce:transition-none",
+                view === "silos" && "translate-x-full",
+              )}
+            />
+            {(["counts", "silos"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                role="tab"
+                aria-selected={view === option}
+                data-view={option}
+                onClick={() => setView(option)}
+                className={cn(
+                  "relative z-10 min-w-[5.5rem] rounded-[5px] px-3 text-sm font-medium transition-colors duration-200",
+                  view === option ? "text-(--text-primary)" : "text-(--text-secondary) hover:text-(--text-primary)",
+                )}
+              >
+                {t(option === "counts" ? "fscViewCounts" : "fscViewSilos")}
+              </button>
+            ))}
+          </div>
           <Button size="sm" onClick={() => void loadEvidence()} disabled={!placeId || busy}>
             {t("fscNew")}
           </Button>
@@ -519,6 +577,16 @@ export default function FeedStockCountPanel() {
         <LoadingState label={t("fscLoading")} />
       ) : noFarms || !placeId || !companyId ? (
         <EmptyState icon={Inbox} title={t("ffNoFarms")} />
+      ) : view === "silos" ? (
+        silosLoading ? (
+          <LoadingState label={t("fscLoading")} />
+        ) : silos.length === 0 ? (
+          <EmptyState icon={Inbox} title={t("fscNoSilos")} />
+        ) : (
+          <div className="mt-4">
+            <SiloLevelCards cards={silos} />
+          </div>
+        )
       ) : loading ? (
         <LoadingState label={t("fscLoading")} />
       ) : rows.length === 0 ? (

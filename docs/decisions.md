@@ -5282,3 +5282,22 @@ plan-specific spec files — 89/89 passed. `nx test api` on the 5 plan-specific 
 the full suite were not rerun.
 
 Nothing changed in the app or the database; test servers stopped afterward.
+
+## 30 Nov 2026 — Monthly Ops: per sow, Z-line, charts, filters (Rishi)
+
+Rishi's list: "include total born & alive per sow percentage and numbers", "show as graphs & charts", "Z-line: separate;
+Z-line + other lines: together", "filters for the report". He accepted these readings of it:
+
+- **Per sow** = piglets of the litters farrowed in the month ÷ those litters (as R07 reads "per sow"), for total born
+  and born alive; the piglet counts stay. **Born Alive %** = born alive ÷ total born.
+- **Two views:** the Z-line alone, and All lines pooled. Pooled figures are computed from the pooled records, never
+  averaged from the breeds'; each service is dated back by its own breed's gestation. No view per other breed except
+  through the Line filter. **The Z-line is the breeds whose code or name starts "Z-Line"**; there is no master field.
+- **All lines covers every pig sold and every death on the farm**, including breeds with no sows there, so it can be
+  more than the sum of the breeds.
+- **Charts** (a Table / Charts switch): lines for total born/sow, born alive/sow, born alive %, farrowing rate, avg wean
+  weight, litter mass, kg sold/sow/year and CDM; bars for empty days, culls and standovers %; stacked bars for
+  mortality by category and parity. Z-line and All lines are two series; the stacked two follow the chosen view.
+- **Filters:** Year, Farm, Month From, Month To, Line (a breed). The Excel export is the view on screen.
+- **Every accounting month of the year is listed**, each with its calendar year ("January 2027"); a month not yet
+  started shows no figures. This replaces "up to today".
