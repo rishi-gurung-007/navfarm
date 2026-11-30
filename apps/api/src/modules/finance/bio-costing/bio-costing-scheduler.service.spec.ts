@@ -8,13 +8,14 @@ import { MASTER_CONNECTION } from '../../../core/database/database.tokens';
 describe('BioCostingSchedulerService', () => {
   const queue: unknown[][] = [];
   const chain = (result: unknown[]) => {
-    const self: any = { from: () => self, where: () => self, orderBy: () => self, limit: () => self, then: (ok: any, err: any) => Promise.resolve(result).then(ok, err) };
+    const self: any = { from: () => self, where: () => self, orderBy: () => self, limit: () => self, innerJoin: () => self, then: (ok: any, err: any) => Promise.resolve(result).then(ok, err) };
     return self;
   };
   const db = { select: jest.fn(() => chain(queue.shift() ?? [])), selectDistinct: jest.fn(() => chain(queue.shift() ?? [])) };
-  const runs = { calculate: jest.fn(), post: jest.fn(), recordFailure: jest.fn() };
+  const runs = { calculate: jest.fn(), post: jest.fn(), recordFailure: jest.fn(), dataEntryPending: jest.fn().mockResolvedValue([]) };
   const masterSelect = jest.fn();
   let service: BioCostingSchedulerService;
+  let catchUpSpy: jest.SpyInstance;
   const realEnv = process.env.BIO_COSTING_SCHEDULER_ENABLED;
 
   // The queries, in the order the scheduler asks them: the items with animals; then, for each item, the first animal's costing start and the item's runs.
@@ -40,6 +41,8 @@ describe('BioCostingSchedulerService', () => {
       ],
     }).compile();
     service = moduleRef.get(BioCostingSchedulerService);
+    // The per-animal catch-up has its own tests below; elsewhere no animal is behind her item.
+    catchUpSpy = jest.spyOn(service, 'catchUp').mockResolvedValue([]);
   });
   afterEach(() => { jest.useRealTimers(); if (realEnv === undefined) delete process.env.BIO_COSTING_SCHEDULER_ENABLED; else process.env.BIO_COSTING_SCHEDULER_ENABLED = realEnv; });
 
@@ -110,7 +113,9 @@ describe('BioCostingSchedulerService', () => {
     queue.push([item({ bio_effective_from: '2026-08-01' })], first('2026-01-12'), [{ ...byBatch('b1', '2026-08'), period_end: '2026-08-31' }], [
       { batch_id: 'b1', entry_date: '2026-01-12', start: '2026-01-12' }, { batch_id: 'b2', entry_date: '2026-02-01', start: '2026-03-01' },
     ]);
-    expect(await service.dueReport('t', 'c')).toEqual([expect.objectContaining({ due_periods: ['2026-08', '2026-09'] })]);
+    // Her batch is owed August, so the period is not covered, and nothing is posted for the item: it starts at its first animal (12 January),
+    // three periods at a time.
+    expect(await service.dueReport('t', 'c')).toEqual([expect.objectContaining({ due_periods: ['2026-01', '2026-02', '2026-03'] })]);
   });
 
   it('an animal with no costing start date at all does not make her batch owed a run: the run could not charge her', async () => {
@@ -152,6 +157,125 @@ describe('BioCostingSchedulerService', () => {
     expect(runs.calculate).not.toHaveBeenCalled();
   });
 
+  const pending = [{ batch_id: 'b4', batch_no: 'BATCH-000004', start_date: '2026-01-01', next_pending: '2026-08-07', needed_through: '2026-08-31' }];
+
+  it('waits for daily data entry: a month whose batches are not locked through its end is not run, posted or counted as a failure', async () => {
+    queue.push([item({ bio_auto_post: true })], first(), [postedFact('2026-07', '2026-07-31')]);
+    runs.dataEntryPending.mockResolvedValueOnce(pending);
+    const r = await service.runDueForTenant('t', {});
+    expect(runs.dataEntryPending).toHaveBeenCalledWith(expect.objectContaining({ id: 'i1' }), expect.objectContaining({ key: '2026-08' }));
+    expect(runs.calculate).not.toHaveBeenCalled();
+    expect(runs.post).not.toHaveBeenCalled();
+    expect(runs.recordFailure).not.toHaveBeenCalled();
+    expect(r).toEqual([{ item_code: 'GP-Imp-F', outcome: 'BLOCKED', blocked: {
+      reason: 'DATA_ENTRY_PENDING', period_key: '2026-08', detail: 'BATCH-000004 is entered and locked only up to 2026-08-06 (needed through 2026-08-31)' } }]);
+  });
+
+  it('posts the months whose data is complete and stops at the first that is not', async () => {
+    queue.push([item({ bio_auto_post: true })], first(), [postedFact('2026-06', '2026-06-30')]);
+    runs.dataEntryPending.mockResolvedValueOnce([]).mockResolvedValueOnce(pending);
+    runs.calculate.mockResolvedValueOnce(run('2026-07'));
+    runs.post.mockResolvedValueOnce(run('2026-07', 'POSTED'));
+    const r = await service.runDueForTenant('t', {});
+    expect(runs.calculate.mock.calls.map((c) => c[0].period_key)).toEqual(['2026-07']);
+    expect(r).toEqual([expect.objectContaining({ outcome: 'POSTED', runs: [expect.objectContaining({ period_key: '2026-07', status: 'POSTED' })] })]);
+  });
+
+  it('reports a due month that waits for data entry, so the notice can say so', async () => {
+    queue.push([item()], first(), [postedFact('2026-07', '2026-07-31')]);
+    runs.dataEntryPending.mockResolvedValueOnce(pending);
+    const lines = await service.dueReport('t', 'c');
+    expect(lines).toEqual([expect.objectContaining({ due_periods: ['2026-08', '2026-09'], blocked: expect.objectContaining({ reason: 'DATA_ENTRY_PENDING', period_key: '2026-08' }) })]);
+  });
+
+  describe('an animal behind her item catches up (catchUp)', () => {
+    beforeEach(() => catchUpSpy.mockRestore());
+    const subject = () => ({ id: 'i1', code: 'GGP-IMP-M', company_id: 'c', run_frequency: 'MONTHLY', auto_post: true } as any);
+    const newcomer = { id: 'a9', batch_id: 'b5', start: '2026-07-02' };
+
+    it('costs and posts, for her batch alone, the months the item has already costed for others, oldest first, and waits at missing data', async () => {
+      // the item is costed to October; she stands in batch 5 from July; nothing posted for her; no preview waiting
+      queue.push([{ end: '2026-10-31' }], [newcomer], [], []);
+      runs.calculate.mockResolvedValueOnce(run('2026-07'));
+      runs.post.mockResolvedValueOnce(run('2026-07', 'POSTED'));
+      runs.dataEntryPending.mockResolvedValueOnce([]).mockResolvedValueOnce([{ batch_id: 'b5', batch_no: 'BATCH-000005', start_date: '2026-02-01', next_pending: '2026-08-03', needed_through: '2026-08-31' }]);
+      const r = await service.catchUp(subject(), 't', 'SCHEDULED', 'u1');
+      expect(runs.calculate).toHaveBeenCalledWith({ item_id: 'i1', period_key: '2026-07', batch_id: 'b5' }, 't', 'u1', 'SCHEDULED');
+      expect(runs.post).toHaveBeenCalledWith('r-2026-07', 't', 'u1');
+      expect(runs.dataEntryPending).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'i1' }), expect.objectContaining({ key: '2026-08' }), 'b5');
+      expect(r).toEqual([expect.objectContaining({ outcome: 'POSTED', runs: [expect.objectContaining({ period_key: '2026-07' })] })]);
+    });
+
+    it('starts after the months already posted for her', async () => {
+      queue.push([{ end: '2026-10-31' }], [newcomer], [{ animal_id: 'a9', key: '2026-07' }, { animal_id: 'a9', key: '2026-08' }], []);
+      runs.dataEntryPending.mockResolvedValueOnce([{ batch_id: 'b5', batch_no: 'BATCH-000005', start_date: '2026-02-01', next_pending: '2026-09-10', needed_through: '2026-09-30' }]);
+      const r = await service.catchUp(subject(), 't', 'SCHEDULED');
+      expect(runs.calculate).not.toHaveBeenCalled();
+      expect(r).toEqual([expect.objectContaining({ outcome: 'BLOCKED', blocked: expect.objectContaining({ reason: 'DATA_ENTRY_PENDING', period_key: '2026-09' }) })]);
+    });
+
+    it('leaves an animal that is not behind to the item\'s own schedule', async () => {
+      queue.push([{ end: '2026-07-31' }], [newcomer], [{ animal_id: 'a9', key: '2026-07' }], []);
+      expect(await service.catchUp(subject(), 't', 'SCHEDULED')).toEqual([]);
+      expect(runs.dataEntryPending).not.toHaveBeenCalled();
+    });
+
+    it('makes one preview and stops for an item that does not auto-post', async () => {
+      queue.push([{ end: '2026-10-31' }], [newcomer], [], []);
+      runs.calculate.mockResolvedValueOnce(run('2026-07'));
+      const r = await service.catchUp({ ...subject(), auto_post: false }, 't', 'SCHEDULED');
+      expect(runs.post).not.toHaveBeenCalled();
+      expect(runs.calculate).toHaveBeenCalledTimes(1);
+      expect(r).toEqual([expect.objectContaining({ outcome: 'CALCULATED' })]);
+    });
+
+    it('does nothing for an item never costed', async () => {
+      queue.push([{ end: null }]);
+      expect(await service.catchUp(subject(), 't', 'SCHEDULED')).toEqual([]);
+    });
+  });
+
+  describe('costing the moment a batch\'s month-end day is posted (runAfterDataEntry)', () => {
+    const args = { companyId: 'c', batchId: 'b4', userId: 'u1' };
+
+    it('costs and posts an auto-posting item\'s finished month when the day locked is its last day', async () => {
+      // the batch's items; the batch (still open); the items; then the item's first costing start and its runs
+      queue.push([{ item_id: 'i1' }], [{ end: null }], [item({ bio_auto_post: true })], first(), [postedFact('2026-07', '2026-07-31')]);
+      runs.calculate.mockResolvedValueOnce(run('2026-08'));
+      runs.post.mockResolvedValueOnce(run('2026-08', 'POSTED'));
+      // the next month (September) waits for its own data
+      runs.dataEntryPending.mockResolvedValueOnce([]).mockResolvedValueOnce([{ batch_id: 'b4', batch_no: 'BATCH-000004', start_date: '2026-01-01', next_pending: '2026-09-01', needed_through: '2026-09-30' }]);
+      const r = await service.runAfterDataEntry('t', { ...args, date: '2026-08-31' });
+      expect(runs.calculate).toHaveBeenCalledWith({ item_id: 'i1', period_key: '2026-08' }, 't', 'u1', 'SCHEDULED');
+      expect(runs.post).toHaveBeenCalledWith('r-2026-08', 't', 'u1');
+      expect(r).toEqual([expect.objectContaining({ item_code: 'GP-Imp-F', outcome: 'POSTED' })]);
+    });
+
+    it('does nothing on a day that ends no period', async () => {
+      queue.push([{ item_id: 'i1' }], [{ end: null }], [item({ bio_auto_post: true })]);
+      expect(await service.runAfterDataEntry('t', { ...args, date: '2026-08-30' })).toEqual([]);
+      expect(runs.calculate).not.toHaveBeenCalled();
+    });
+
+    it('runs on the day the batch closed, even mid-month', async () => {
+      queue.push([{ item_id: 'i1' }], [{ end: '2026-08-12' }], [item({ bio_auto_post: true })], first(), [postedFact('2026-07', '2026-07-31')]);
+      const r = await service.runAfterDataEntry('t', { ...args, date: '2026-08-12' });
+      expect(runs.dataEntryPending).toHaveBeenCalled();
+      expect(r).toEqual([expect.objectContaining({ item_code: 'GP-Imp-F' })]);
+    });
+
+    it('leaves an item that does not auto-post to a person: no preview is made', async () => {
+      queue.push([{ item_id: 'i1' }], [{ end: null }], [item({ bio_auto_post: false })]);
+      expect(await service.runAfterDataEntry('t', { ...args, date: '2026-08-31' })).toEqual([]);
+      expect(runs.calculate).not.toHaveBeenCalled();
+    });
+
+    it('never fails the day post: an error is logged and nothing is returned', async () => {
+      db.selectDistinct.mockImplementationOnce(() => { throw new Error('connection lost'); });
+      await expect(service.runAfterDataEntry('t', { ...args, date: '2026-08-31' })).resolves.toEqual([]);
+    });
+  });
+
   it('a manual pass passes the user and the MANUAL trigger through', async () => {
     queue.push([item()], first(), []);
     runs.calculate.mockResolvedValueOnce(run('2026-07'));
@@ -166,13 +290,13 @@ describe('BioCostingSchedulerService', () => {
     expect((await service.runDueForTenant('t', {}))[0]).toMatchObject({ outcome: 'POSTED' });
   });
 
-  it('is not scheduled without a Costing From date, and says why; a manual run is still possible from the screen', async () => {
-    queue.push([item({ bio_effective_from: null })]);
-    const r = await service.runDueForTenant('t', {});
-    expect(runs.calculate).not.toHaveBeenCalled();
-    expect(r).toEqual([{ item_code: 'GP-Imp-F', outcome: 'NOT_SCHEDULED', reason: expect.stringMatching(/Costing From/) }]);
-    queue.push([item({ bio_effective_from: null })]);
-    expect(await service.dueReport('t', 'c')).toEqual([expect.objectContaining({ item_id: 'i1', due_periods: [], note: expect.stringMatching(/Costing From/) })]);
+  it('needs no Costing From date: an item without one starts at its first animal\'s costing start, and an old date on the item is ignored', async () => {
+    queue.push([item({ bio_effective_from: null })], first('2026-08-12'), []);
+    expect(await service.dueReport('t', 'c')).toEqual([expect.objectContaining({ item_id: 'i1', due_periods: ['2026-08', '2026-09'], note: null })]);
+    queue.push([item({ bio_effective_from: '2026-01-01' })], first('2026-08-12'), []);
+    expect(await service.dueReport('t', 'c')).toEqual([expect.objectContaining({ due_periods: ['2026-08', '2026-09'] })]);
+    queue.push([item({ bio_effective_from: '2026-10-01' })], first('2026-08-12'), []);
+    expect(await service.dueReport('t', 'c')).toEqual([expect.objectContaining({ due_periods: ['2026-08', '2026-09'] })]);
   });
 
   it('starts no earlier than the first of its animals begins to be costed: gilts that start in 2027 leave nothing due in 2026', async () => {

@@ -1,4 +1,6 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Query, Req, UseGuards } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { RequisitionService } from '../../procurement/requisition/requisition.service';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { StockTransferService } from './stock-transfer.service';
 import {
@@ -17,7 +19,18 @@ import { FarmScoped } from '../../../common/farm-scope';
 @FarmScoped()
 @Controller('stock-transfer')
 export class StockTransferController {
-  constructor(private readonly stockTransferService: StockTransferService) { }
+  constructor(
+    private readonly stockTransferService: StockTransferService,
+    private readonly moduleRef: ModuleRef,
+  ) { }
+
+  /**
+   * The requisition service, looked up when needed: the requisition module imports this one, so it cannot be injected here. A requisition's
+   * transfer shipped or received on this screen goes through it, so the requisition shows the shipment and receipt too.
+   */
+  private requisitions(): RequisitionService {
+    return this.moduleRef.get(RequisitionService, { strict: false });
+  }
 
   @Post()
   @RequirePermission('INVENTORY', 'STOCK_TRANSFER', 'create')
@@ -97,6 +110,10 @@ export class StockTransferController {
     @Req() req: any,
   ) {
     const tenantId = req.user?.tenantId || req['tenantId'];
+    // A requisition's transfer ships as the requisition's shipment, whichever screen it is shipped from.
+    if (await this.requisitions().shipFromTransfer(id, dto, tenantId, req.user)) {
+      return { success: true, message: 'Transfer Order shipped successfully. Stock is now in transit.', data: await this.stockTransferService.findOne(id) };
+    }
     const result = await this.stockTransferService.ship(id, dto, tenantId, req.user);
     return { success: true, message: 'Transfer Order shipped successfully. Stock is now in transit.', data: result };
   }
@@ -107,6 +124,10 @@ export class StockTransferController {
   @ApiParam({ name: 'id', description: 'Transfer Order UUID' })
   async receive(@Param('id') id: string, @Body() dto: ReceiveStockTransferDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
+    // A requisition's transfer is received as the requisition's receipt, whichever screen it is received on.
+    if (await this.requisitions().receiveFromTransfer(id, dto, tenantId, req.user)) {
+      return { success: true, message: 'Transfer Order received successfully into destination location.', data: await this.stockTransferService.findOne(id) };
+    }
     const result = await this.stockTransferService.receive(id, dto, tenantId, req.user);
     return { success: true, message: 'Transfer Order received successfully into destination location.', data: result };
   }

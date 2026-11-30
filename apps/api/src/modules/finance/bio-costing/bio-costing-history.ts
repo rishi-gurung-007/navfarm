@@ -4,7 +4,7 @@ import * as schema from '../../../core/database/schema';
 /**
  * The runs that are an item's history: those made for the item, and those a costing profile made that charged (or skipped) one of the item's animals.
  * When an item takes over from the profile that costed its animals, the periods that profile already ran are the item's too: without them the scheduler
- * would find nothing posted and ask for every period since its Costing From date, and a period could be run behind a later one already posted.
+ * would find nothing posted and ask for every period since its first animal began to be costed, and a period could be run behind a later one already posted.
  * Nothing is rewritten: the run keeps its profile, and is read as the item's through its lines.
  */
 export function runsOfItem(itemId: string) {

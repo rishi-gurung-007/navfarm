@@ -1097,6 +1097,77 @@ html[data-scroll-locked] body {
   color: var(--text-muted);
 }
 
+/* A collapsible category inside a long menu (Farm Master): a header row that
+   opens and closes its entries, set off from the next category by a hairline. */
+[data-menu-group] + [data-menu-group] {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+[data-menu-group-toggle] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary, var(--text-muted));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+[data-menu-group-toggle]:hover,
+[data-menu-group-toggle]:focus-visible {
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+}
+[data-menu-group-toggle]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+[data-menu-group-label] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-menu-group-count] {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+[data-menu-group-chevron] {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transform: rotate(-90deg);
+  transition: transform 150ms ease;
+}
+[data-menu-group][data-open] [data-menu-group-chevron] {
+  transform: rotate(0deg);
+}
+/* Entries sit indented under their header so the hierarchy reads at a glance. */
+[data-menu-group-items] {
+  padding: 0 0 4px 8px;
+}
+@media (pointer: coarse) {
+  [data-menu-group-toggle] {
+    min-height: 44px;
+  }
+}
+
 [data-menu-separator] {
   height: 1px;
   margin: 4px -4px;

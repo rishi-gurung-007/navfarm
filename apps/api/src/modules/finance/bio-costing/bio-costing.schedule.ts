@@ -3,8 +3,7 @@
  *
  * The rules, and what is ours:
  *  - A period is due once it has finished (its last day is on or before today). Only finished periods are ever run (V4).
- *  - The first period is the one that holds the item's Costing From date. Charging for periods before the item was set up is a
- *    backfill decision for the client (Phase 6), not something a timer does on its own [ours].
+ *  - The first period is the one that holds the costing start date of the item's first animal (the scheduler passes it as effectiveFrom).
  *  - After that, the period after the latest POSTED run. Book values carry forward, so a period is never run behind a posted later one.
  *  - A run that is CALCULATED but not posted blocks the profile: the next period's book values would be wrong without it. The
  *    profile waits, and says so, until someone posts or reverses it [ours].
@@ -26,7 +25,9 @@ export interface RunFact {
 
 export type Blocked =
   | { reason: 'WAITING_TO_POST'; run_no: string | null; period_key: string }
-  | { reason: 'TOO_MANY_FAILURES'; period_key: string; attempts: number; error: string | null };
+  | { reason: 'TOO_MANY_FAILURES'; period_key: string; attempts: number; error: string | null }
+  /** Set by the scheduler, not by duePeriods: the next period waits until its batches' daily data is entered and locked. */
+  | { reason: 'DATA_ENTRY_PENDING'; period_key: string; detail: string };
 
 export interface DueResult {
   /** Finished periods owed a run, oldest first. Empty when blocked or when nothing is due. */

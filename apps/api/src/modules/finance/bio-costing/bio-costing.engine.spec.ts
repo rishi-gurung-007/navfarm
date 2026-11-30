@@ -1,5 +1,5 @@
 import {
-  amortisationAmount, amortisationLine, daysBetween, fairValueLine, lifeEndDate, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts,
+  addDays, amortisationAmount, amortisationLine, daysBetween, fairValueLine, lifeCostingDays, lifeEndDate, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts,
 } from './bio-costing.engine';
 import { costingStartDate } from './bio-costing.rules';
 import { bioCostingRun } from '../../../core/database/schema';
@@ -21,12 +21,14 @@ describe('the client\'s worked example (formula sheet rows 43-66): book value 30
     expect(lifeEndDate('2025-10-05', 36)).toBe('2028-10-04'); // +1095 days (2028 has a leap day): 36 months x 365 / 12
     expect(daysBetween('2026-05-24', '2028-10-04')).toBe(864);
   });
-  it('charges (3000 - 307.50) x 30 / 864 = 93.4896 for a 30-day run starting on her start date, under the BBP\'s wording (D11)', () => {
+  it('the sheet\'s formula, (3000 - 307.50) x 30 / 864 = 93.4896, counts the days left in calendar days; a run counts them in its own 30-day months', () => {
     expect(amortisationAmount(3000, 307.5, 30, 864)).toBeCloseTo(93.4896, 4);
     const thirtyDays = { key: 'x', start: '2026-05-24', end: '2026-06-22' };
     const line = amortisationLine({ terms: imported, animal: animal(), period: thirtyDays, bookValueBefore: 3000 });
-    expect(line).toMatchObject({ status: 'CHARGED', residual: 307.5, remaining_days: 864, days: 30 });
-    expect(line.charge).toBeCloseTo(93.4896, 4);
+    const left = lifeCostingDays('2026-05-24', '2028-10-04', 'MONTHLY', 'FREQUENCY_DAYS');
+    expect(left).toBeLessThan(864); // 30 a month, against 30.4 calendar days a month
+    expect(line).toMatchObject({ status: 'CHARGED', residual: 307.5, remaining_days: Math.round(left), days: 30 });
+    expect(line.charge).toBeCloseTo((2692.5 * 30) / left, 4);
   });
   it('is NOT what the workbook\'s cell returns, 10.68 (residual x days / total): that is decision D11, kept visible here', () => {
     expect((307.5 * 30) / 864).toBeCloseTo(10.6771, 4);
@@ -56,24 +58,39 @@ describe('periods', () => {
 
 describe('amortisationLine', () => {
   const period = periodFor('MONTHLY', '2026-07-10'); // 2026-07-01..31, wholly inside her window
-  it('charges the frequency days (30) over the days that remain, on the current book value', () => {
+  it('charges the frequency days (30) over the costing days left in her life, counted the same way', () => {
     const l = amortisationLine({ terms: imported, animal: animal(), period, bookValueBefore: 3000 });
-    // remaining = life end 2028-10-04 less window start 2026-07-01 = 826 days
-    expect(l.remaining_days).toBe(826);
-    expect(l.charge).toBeCloseTo(((3000 - 307.5) * 30) / 826, 4);
+    const left = lifeCostingDays('2026-07-01', '2028-10-04', 'MONTHLY', 'FREQUENCY_DAYS');
+    expect(left).toBeCloseTo(27 * 30 + (30 * 3) / 31, 6); // Jul 2026..Sep 2028 in full, and 3 days of October
+    expect(l.remaining_days).toBe(Math.round(left));
+    expect(l.charge).toBeCloseTo(((3000 - 307.5) * 30) / left, 4);
     expect(l.book_value_after).toBeCloseTo(3000 - l.charge, 4);
     expect(l.days).toBe(30);
   });
-  it('on the 30-day basis the second month charges a little more than the first, because 30 counted days use up 31 real ones; ACTUAL stays constant', () => {
+  it('charges the same fixed amount every full month, a part month pro rata, and ends exactly on the residual (no catch-up at the end)', () => {
+    const a = animal({ dob: '2025-08-01', entry_date: '2025-08-01', costing_start_date: '2026-03-20' });
+    const terms = { ...imported, residual_rule: 'FIXED', residual_fixed_amount: 307.5, residual_applies_gender: null };
+    let bv = 3150;
+    const charges: number[] = [];
+    for (let d = '2026-03-01'; ; d = addDays(periodFor('MONTHLY', d).end, 1)) {
+      const l = amortisationLine({ terms, animal: a, period: periodFor('MONTHLY', d), bookValueBefore: bv });
+      if (l.status !== 'CHARGED') break;
+      charges.push(l.charge);
+      bv = l.book_value_after;
+    }
+    const full = charges.slice(1, -1);
+    expect(charges[0]).toBeCloseTo((full[0] * 12) / 31, 3); // 20-31 March: 12 of 31 days of a 30-day month
+    for (const c of full) expect(c).toBeCloseTo(full[0], 3); // 100.25 every full month
+    expect(full[0]).toBeCloseTo(100.2474, 4);
+    expect(bv).toBeCloseTo(307.5, 4);
+    expect(charges[charges.length - 1]).toBeLessThanOrEqual(full[0]);
+  });
+  it('ACTUAL counts calendar days both ways: the same charge per day', () => {
     const run = (profile: any, date: string, bv: number) => amortisationLine({ terms: profile, animal: animal(), period: periodFor('MONTHLY', date), bookValueBefore: bv });
-    const first = run(imported, '2026-07-10', 3000);
-    const second = run(imported, '2026-08-10', first.book_value_after);
-    expect(second.charge).toBeCloseTo(((3000 - first.charge - 307.5) * 30) / 795, 4);
-    expect(second.charge).toBeGreaterThan(first.charge);
-    expect(second.charge / first.charge).toBeLessThan(1.01); // the sheet\'s own mixed 30 / 365-day basis; the last period takes the rest
     const a1 = run({ ...imported, day_basis: 'ACTUAL' }, '2026-07-10', 3000);
     const a2 = run({ ...imported, day_basis: 'ACTUAL' }, '2026-08-10', a1.book_value_after);
-    expect(a2.charge / 31).toBeCloseTo(a1.charge / 31, 3); // the same charge per day
+    expect(a1.remaining_days).toBe(daysBetween('2026-07-01', '2028-10-04'));
+    expect(a2.charge / 31).toBeCloseTo(a1.charge / 31, 3);
   });
   it('charges nothing before the start age, and says why', () => {
     const l = amortisationLine({ terms: imported, animal: animal(), period: periodFor('MONTHLY', '2026-04-10'), bookValueBefore: 3000 });

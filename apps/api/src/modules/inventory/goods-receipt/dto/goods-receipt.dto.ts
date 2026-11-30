@@ -33,10 +33,11 @@ export class GoodsReceiptLineInput {
   @IsNotEmpty()
   uom: string;
 
-  @ApiProperty({ description: 'Rate per unit', required: false })
+  @ApiProperty({ description: 'Unit cost per unit (required, > 0)', example: 25 })
   @IsNumber()
   @IsPositive()
-  @IsOptional()
+  // Required on every HTTP request (no @IsOptional). The TS type stays optional
+  // only for the demo seed scripts that call the service directly.
   rate?: number;
 
   @ApiProperty({ description: 'Lot number (manual entry on receipt)', required: false })

@@ -33,7 +33,25 @@ export interface AppShellNavChild {
    * the menu could not say which master you were inside.
    */
   alsoActiveOn?: string[];
+  /**
+   * Category heading for a long flyout (Farm Master). Consecutive children with the same group are listed
+   * under one heading; a flyout whose children carry no group renders as a plain list, as before.
+   */
+  group?: string;
 }
+
+/** Runs of consecutive children that share a group, in order. */
+export function groupNavChildren(children: AppShellNavChild[]): { group?: string; children: AppShellNavChild[] }[] {
+  const runs: { group?: string; children: AppShellNavChild[] }[] = [];
+  for (const child of children) {
+    const last = runs[runs.length - 1];
+    if (last && last.group === child.group) last.children.push(child);
+    else runs.push({ group: child.group, children: [child] });
+  }
+  return runs;
+}
+
+const NAV_GROUP_STORAGE_KEY = "nf-nav-group-open";
 
 export interface AppShellNavItem {
   label: string;
@@ -191,6 +209,30 @@ function PrimaryNavContent({
   // Popover) — not on hover. One open at a time, like `expandedItems` above.
   const [flyoutOpen, setFlyoutOpen] = useState<string | null>(null);
 
+  // Which flyout categories (Farm Master's "General Setup", "Logistics", …) the user has opened or closed,
+  // keyed `${item.href}|${group}`. A category with no choice yet starts open only if it holds the current page.
+  // Remembered across reloads, so the menu stays the way the user left it.
+  const [navGroupOpen, setNavGroupOpen] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(NAV_GROUP_STORAGE_KEY);
+      if (saved) setNavGroupOpen(JSON.parse(saved));
+    } catch {
+      // Unreadable or blocked storage: every category falls back to its default.
+    }
+  }, []);
+  const toggleNavGroup = (key: string, currentlyOpen: boolean) => {
+    setNavGroupOpen((prev) => {
+      const next = { ...prev, [key]: !currentlyOpen };
+      try {
+        window.localStorage.setItem(NAV_GROUP_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Not remembered, but the toggle itself still works.
+      }
+      return next;
+    });
+  };
+
   const allNavHrefs = useMemo(() => {
     const hrefs: string[] = [];
     for (const item of navItems) {
@@ -327,12 +369,44 @@ function PrimaryNavContent({
                 >
                   <PopoverHeading title={item.label} variant="caption" />
                   <PopoverMenu label={item.label}>
-                    {item.children!.map((child) => {
-                      const childActive = isHrefActive(child.href, pathname, searchParams, allNavHrefs, child.alsoActiveOn);
+                    {groupNavChildren(item.children!).map((run, runIndex) => {
+                      const entries = run.children.map((child) => {
+                        const childActive = isHrefActive(child.href, pathname, searchParams, allNavHrefs, child.alsoActiveOn);
+                        return (
+                          <MenuItem key={child.href} href={child.href} checked={childActive} onSelect={onItemClick}>
+                            {child.label}
+                          </MenuItem>
+                        );
+                      });
+                      if (!run.group) return entries;
+                      const groupKey = `${item.href}|${run.group}`;
+                      const holdsActive = run.children.some((child) =>
+                        isHrefActive(child.href, pathname, searchParams, allNavHrefs, child.alsoActiveOn)
+                      );
+                      const isOpen = navGroupOpen[groupKey] ?? holdsActive;
+                      const listId = `nav-group-${item.href.replace(/\W+/g, "-")}-${runIndex}`;
                       return (
-                        <MenuItem key={child.label} href={child.href} checked={childActive} onSelect={onItemClick}>
-                          {child.label}
-                        </MenuItem>
+                        <div key={groupKey} data-menu-group data-open={isOpen || undefined}>
+                          {/* A menuitem of its own so arrow keys reach it; it toggles, it does not close the menu. */}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            tabIndex={-1}
+                            aria-expanded={isOpen}
+                            aria-controls={listId}
+                            data-menu-group-toggle
+                            onClick={() => toggleNavGroup(groupKey, isOpen)}
+                          >
+                            <span data-menu-group-label>{run.group}</span>
+                            <span data-menu-group-count>{run.children.length}</span>
+                            <ChevronDown size={14} aria-hidden data-menu-group-chevron />
+                          </button>
+                          {isOpen && (
+                            <div id={listId} role="group" aria-label={run.group} data-menu-group-items>
+                              {entries}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </PopoverMenu>

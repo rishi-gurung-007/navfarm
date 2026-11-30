@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { and, desc, eq, gt, inArray, isNull, like, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNull, like, lte, or, sql } from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
 import * as schema from '../../../core/database/schema';
@@ -13,12 +13,13 @@ import { JournalService } from '../journal/journal.service';
 import { GlPostingService } from '../journal/gl-posting.service';
 import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-book-value.service';
 import {
-  amortisationLine, birthDate, daysBetween, fairValueLine, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts, type Period, type RunLine,
+  addDays, amortisationLine, birthDate, daysBetween, fairValueLine, periodFor, periodOfKey, pickRate, runActiveKey, type AnimalFacts, type Period, type RunLine,
 } from './bio-costing.engine';
 import { REQUIRED_GL, resolveResidual } from './bio-costing.rules';
 import { BioCostingSubjectService } from './bio-costing-subject.service';
 import { itemHasCostingTerms, type CostingSubject } from './bio-costing-subject';
 import { runsOfItem, runsSharingAnimalsWith } from './bio-costing-history';
+import { dataEntryPendingMessage, pendingDataEntry, type PendingBatch } from './bio-costing-data-entry';
 import type { CalculateBatchBioCostingRunDto, CalculateBioCostingRunDto, QueryBioCostingRunDto } from './bio-costing-run.dto';
 import { bioCodes, bioEventCondition, reverseBioCodes } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
 
@@ -114,12 +115,65 @@ export class BioCostingRunService {
   private async assertRunnable(subject: CostingSubject, period: Period, tenantId: string, ignoreRunId?: string, batchId: string | null = null) {
     if (subject.not_runnable) throw new BadRequestException(subject.not_runnable);
     await assertPostingPeriodOpen(this.db, { tenantId, companyId: subject.company_id, postingDate: period.end });
-    // Book values are carried period to period, so a period cannot be run behind a later one that is already posted.
-    const [later] = await this.db.select({ no: schema.bioCostingRun.run_no, key: schema.bioCostingRun.period_key }).from(schema.bioCostingRun).where(and(
-      this.ownRuns(subject), eq(schema.bioCostingRun.status, 'POSTED'), gt(schema.bioCostingRun.period_end, period.end),
-      this.sameHerd(batchId),
-      ...(ignoreRunId ? [sql`${schema.bioCostingRun.run_id} <> ${ignoreRunId}`] : []))).limit(1);
-    if (later) throw new BadRequestException(`Run ${later.no} for ${later.key} is already posted after ${period.key}. Reverse it first; a period cannot be run behind a later one.`);
+    await this.assertNoAnimalAhead(subject, period, ignoreRunId, batchId);
+  }
+
+  /**
+   * Book values are carried period to period for each animal, so each animal is costed month after month in order. Asked of the animals, not the item:
+   * an animal registered after her item's other animals were costed for later months is held neither by their runs nor to their pace, and catches
+   * up from her own costing start. Two refusals, each naming the animal:
+   *  - behind: a later period is already posted for her (reverse it first);
+   *  - ahead: her costing began before this period and the period before it is not yet posted for her (cost that one first).
+   * An animal this period has already dealt with is left out of the run anyway, so she stops nothing.
+   */
+  private async assertNoAnimalAhead(subject: CostingSubject, period: Period, ignoreRunId: string | undefined, batchId: string | null) {
+    const A = schema.animalRegister;
+    const L = schema.bioCostingRunLine;
+    const R = schema.bioCostingRun;
+    const candidates = await this.db.select({ id: A.animal_id, code: A.animal_code, start: A.costing_start_date }).from(A).where(and(
+      eq(A.item_id, subject.id), eq(A.company_id, subject.company_id), ...(batchId ? [eq(A.current_batch_id, batchId)] : []),
+      or(eq(A.is_active, true), gt(A.disposal_date, period.start))));
+    if (!candidates.length) return;
+    const ids = candidates.map((c) => c.id);
+    const prev = periodFor(subject.run_frequency, addDays(period.start, -1));
+    // Every posted line of these animals for this period, the one before it, or later (DISTINCT needs what it orders by in its list).
+    const posted = await this.db.selectDistinct({ animal_id: L.animal_id, no: R.run_no, key: R.period_key, end: R.period_end }).from(L)
+      .innerJoin(R, eq(R.run_id, L.run_id))
+      .where(and(this.ownRuns(subject), eq(R.status, 'POSTED'), inArray(L.animal_id, ids), gte(R.period_end, prev.end),
+        ...(ignoreRunId ? [sql`${R.run_id} <> ${ignoreRunId}`] : [])))
+      .orderBy(R.period_end);
+    const dealt = new Set(posted.filter((p) => p.key === period.key).map((p) => p.animal_id));
+    const owed = candidates.filter((c) => !dealt.has(c.id));
+    const ahead = posted.find((p) => String(p.end).slice(0, 10) > period.end && owed.some((c) => c.id === p.animal_id));
+    if (ahead) {
+      const code = candidates.find((c) => c.id === ahead.animal_id)?.code;
+      throw new BadRequestException(`Run ${ahead.no} for ${ahead.key} is already posted after ${period.key} for ${code}. Reverse it first; a period cannot be run behind a later one.`);
+    }
+    const hadPrev = new Set(posted.filter((p) => p.key === prev.key).map((p) => p.animal_id));
+    const skipped = owed.find((c) => c.start && String(c.start).slice(0, 10) < period.start && !hadPrev.has(c.id));
+    if (skipped) {
+      // Name the earliest month she still owes, from her own costing start.
+      const hers = await this.db.selectDistinct({ key: R.period_key }).from(L).innerJoin(R, eq(R.run_id, L.run_id))
+        .where(and(this.ownRuns(subject), eq(R.status, 'POSTED'), eq(L.animal_id, skipped.id)));
+      const done = new Set(hers.map((h) => h.key));
+      let first = periodFor(subject.run_frequency, String(skipped.start).slice(0, 10));
+      while (first.end < period.start && done.has(first.key)) first = periodFor(subject.run_frequency, addDays(first.end, 1));
+      throw new BadRequestException(
+        `${skipped.code} has not been costed for ${first.key} yet (her costing starts ${String(skipped.start).slice(0, 10)}). Months are costed in order for each animal: ` +
+        `cost ${first.key}${batchId ? ' for this batch' : ''} first.`,
+      );
+    }
+  }
+
+  /** The batches whose daily data is not yet entered and locked through the end of the period, for the animals this run would cost. */
+  async dataEntryPending(subject: Pick<CostingSubject, 'id' | 'company_id'>, period: Period, batchId: string | null = null): Promise<PendingBatch[]> {
+    return pendingDataEntry(this.db, { itemId: subject.id, companyId: subject.company_id, period, batchId, today: today() });
+  }
+
+  /** A month is costed only on complete data: see bio-costing-data-entry.ts. */
+  private async assertDataEntryComplete(subject: CostingSubject, period: Period, batchId: string | null) {
+    const pending = await this.dataEntryPending(subject, period, batchId);
+    if (pending.length) throw new BadRequestException(dataEntryPendingMessage(subject.code, period.key, pending));
   }
 
   /** The lines of a run: every animal the item costs, her book value from her own ledger, and what the engine makes of it. */
@@ -204,17 +258,56 @@ export class BioCostingRunService {
     };
   }
 
+  /**
+   * Calculate, and when the item is set to auto-post, post at once: the Finance screen's Calculate for such an item leaves no preview to post by hand.
+   * A post that fails (a missing GL account, a closed period) leaves the run Calculated, and says why in `auto_post_error`.
+   * The scheduler does not use this: it posts on its own, one period after another.
+   */
+  async calculateAndAutoPost(dto: CalculateBioCostingRunDto, tenantId: string, userId?: string) {
+    const run = await this.calculate(dto, tenantId, userId);
+    if (run.status !== 'CALCULATED' || !(await this.subjects.ofRun(run, tenantId)).auto_post) return { ...run, auto_post_error: null as string | null };
+    // Posting this period while the one before it is still open would lock that one out (a period cannot be run behind a posted later one),
+    // so a period calculated out of order stays a preview.
+    const behind = await this.earlierPeriodOpen(run);
+    if (behind) return { ...run, auto_post_error: behind };
+    try {
+      return { ...(await this.post(run.run_id, tenantId, userId)), auto_post_error: null as string | null };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ...(await this.findOne(run.run_id, tenantId)), auto_post_error: message };
+    }
+  }
+
+  /** Why the period before a run's is still open, or null: it has an unposted run, or animals of the item to cost and no posted run. */
+  private async earlierPeriodOpen(run: { item_id: string | null; frequency: string; period_start: string | Date; batch_id: string | null }): Promise<string | null> {
+    if (!run.item_id) return null;
+    const R = schema.bioCostingRun;
+    const A = schema.animalRegister;
+    const start = String(run.period_start instanceof Date ? run.period_start.toISOString() : run.period_start).slice(0, 10);
+    const prev = periodFor(run.frequency, addDays(start, -1));
+    const [waiting] = await this.db.select({ no: R.run_no, key: R.period_key }).from(R).where(and(
+      eq(R.item_id, run.item_id), eq(R.status, 'CALCULATED'), lte(R.period_end, prev.end), this.sameHerd(run.batch_id))).orderBy(R.period_end).limit(1);
+    if (waiting) return `Not posted automatically: ${waiting.key} (${waiting.no}) is still waiting to be posted. Post the earlier months first, in order.`;
+    const [posted] = await this.db.select({ no: R.run_no }).from(R).where(and(
+      eq(R.item_id, run.item_id), eq(R.status, 'POSTED'), eq(R.period_key, prev.key), this.sameHerd(run.batch_id))).limit(1);
+    if (posted) return null;
+    const [owed] = await this.db.select({ id: A.animal_id }).from(A).where(and(
+      eq(A.item_id, run.item_id), lte(A.costing_start_date, prev.end), ...(run.batch_id ? [eq(A.current_batch_id, run.batch_id)] : []))).limit(1);
+    return owed ? `Not posted automatically: ${prev.key} has not been posted yet. Run and post the earlier months first, in order.` : null;
+  }
+
   async calculate(dto: CalculateBioCostingRunDto, tenantId: string, userId?: string, trigger: 'MANUAL' | 'SCHEDULED' = 'MANUAL') {
     const subject = await this.loadSubject(dto, tenantId);
     const batchId = dto.batch_id ?? null;
     if (batchId) await this.assertBatch(batchId, subject.company_id, tenantId);
     const period = this.resolvePeriod(subject, dto);
     await this.assertRunnable(subject, period, tenantId, undefined, batchId);
+    await this.assertDataEntryComplete(subject, period, batchId);
     const activeKey = runActiveKey(subject.id, period.key, batchId);
 
     const runId = await withTenantTransaction(this.cls, async () => {
       const [existing] = await this.db.select().from(schema.bioCostingRun).where(eq(schema.bioCostingRun.active_key, activeKey)).limit(1);
-      if (existing?.status === 'POSTED') throw new BadRequestException(`Period ${period.key} has already been run for ${subject.code}${batchId ? ' in this batch' : ''} (${existing.run_no}). Reverse that run first to run it again.`);
+      if (existing?.status === 'POSTED') throw new BadRequestException(`Period ${period.key} has already been run for ${subject.code}${batchId ? ' in this batch' : ''} (${existing.run_no}). Reverse that run first to run it again${batchId ? '' : ', or, for an animal registered since, calculate the period for her batch'}.`);
       const lines = await this.buildLines(subject, period, dto.days_enforced ?? null, batchId);
       // Nothing left to cost: a preview with no lines would only block the item's next period until someone posts it, so none is made.
       if (!lines.length && !existing) {
@@ -280,9 +373,11 @@ export class BioCostingRunService {
     const failed: Array<{ item_code: string; error: string }> = [];
     for (const t of targets) {
       try {
-        runs.push(await this.calculate({
+        const run = await this.calculateAndAutoPost({
           item_id: t.item_id, batch_id: dto.batch_id, period_date: dto.period_date, period_key: dto.period_key, days_enforced: dto.days_enforced, description: dto.description,
-        }, tenantId, userId));
+        }, tenantId, userId);
+        runs.push(run);
+        if (run.auto_post_error) failed.push({ item_code: t.item_code, error: `Calculated, but could not be posted automatically: ${run.auto_post_error}` });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         failed.push({ item_code: t.item_code, error: message });
@@ -325,6 +420,8 @@ export class BioCostingRunService {
     const period = periodOfKey(run.frequency, run.period_key)!;
     if (period.end > today()) throw new BadRequestException(`Period ${period.key} has not ended yet.`);
     await this.assertRunnable(subject, period, tenantId, run.run_id, run.batch_id);
+    // Data could have been reopened since the preview was calculated.
+    await this.assertDataEntryComplete(subject, period, run.batch_id);
     const missing = (REQUIRED_GL[subject.costing_method] ?? []).filter((g) => !(gl as unknown as Record<string, unknown>)[g.column]);
     if (missing.length) throw new BadRequestException(`Item ${subject.code} is missing GL accounts: ${missing.map((m) => m.label).join(', ')}.`);
 
@@ -412,7 +509,7 @@ export class BioCostingRunService {
       }
       const t = this.totals(lines, subject.costing_method);
       await this.db.update(schema.bioCostingRun).set({
-        status: 'POSTED', journal_id: journalId, posted_by: userId ?? null, posted_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+        status: 'POSTED', journal_id: journalId, posted_by: userId ?? null, posted_at: sql`CURRENT_TIMESTAMP`, // the database's clock, as created_at is: a UTC string here read 5½ hours early
         animal_count: t.animal_count, charged_count: t.charged_count, skipped_count: t.skipped_count, total_charge: t.total_charge.toString(),
       }).where(eq(schema.bioCostingRun.run_id, run.run_id));
       await this.animalBookValue.refreshCache(charged.map((l) => l.animal.facts.animal_id));
@@ -424,10 +521,11 @@ export class BioCostingRunService {
   async reverse(runId: string, reason: string, tenantId: string, userId?: string) {
     const run = await this.loadRun(runId, tenantId);
     if (run.status !== 'POSTED') throw new BadRequestException(`Run ${run.run_no} is ${run.status}; only a posted run can be reversed.`);
+    // Per animal: a later posted run that costed any of this run's animals must be reversed first. Runs that share no animal with it
+    // (another batch's, or an animal registered later catching up) do not hold it.
     const [later] = await this.db.select({ no: schema.bioCostingRun.run_no }).from(schema.bioCostingRun).where(and(
-      run.item_id ? runsOfItem(run.item_id) : runsSharingAnimalsWith(run.run_id),
-      eq(schema.bioCostingRun.status, 'POSTED'), gt(schema.bioCostingRun.period_end, run.period_end),
-      this.sameHerd(run.batch_id))).limit(1);
+      runsSharingAnimalsWith(run.run_id), sql`${schema.bioCostingRun.run_id} <> ${run.run_id}`,
+      eq(schema.bioCostingRun.status, 'POSTED'), gt(schema.bioCostingRun.period_end, run.period_end))).limit(1);
     if (later) throw new BadRequestException(`Run ${later.no} was posted after this one; reverse the latest run first.`);
     // An animal that has left the herd since this period had her exit written off at a value that includes this run's charge: taking
     // the charge back (and running the month again) would leave her below nil. Her exit has to be settled first.
@@ -456,7 +554,7 @@ export class BioCostingRunService {
       if (run.journal_id) await this.gl.reverseJournal(run.journal_id, run.period_end, `Reversal of run ${run.run_no}`, userId);
       await this.db.update(schema.bioCostingRunLine).set({ active_key: null }).where(eq(schema.bioCostingRunLine.run_id, run.run_id));
       await this.db.update(schema.bioCostingRun).set({
-        status: 'REVERSED', active_key: null, reversed_by: userId ?? null, reversed_at: new Date().toISOString().slice(0, 19).replace('T', ' '), reverse_reason: reason,
+        status: 'REVERSED', active_key: null, reversed_by: userId ?? null, reversed_at: sql`CURRENT_TIMESTAMP`, reverse_reason: reason,
       }).where(eq(schema.bioCostingRun.run_id, run.run_id));
       await this.animalBookValue.refreshCache(originals.map((o) => o.animal_id).filter((x): x is string => !!x));
       await this.audit.log({ tenantId, companyId: run.company_id, userId, action: 'REVERSE', entityName: 'bio_costing_run', entityId: run.run_id, newValues: { run_no: run.run_no, reason } });

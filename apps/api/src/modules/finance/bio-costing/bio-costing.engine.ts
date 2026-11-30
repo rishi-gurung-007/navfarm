@@ -2,7 +2,7 @@
  * The arithmetic of a bio-asset costing run (bio-asset costing, Phase 4). Pure: no database, no clock. Dates are YYYY-MM-DD strings.
  *
  * Where the client's documents decide something it is said so; where they do not it is marked [ours] and awaits the client.
- * The amortisation formula is the BBP's wording, `(carrying amount - residual) x days / total days`; the workbook's own cell, as
+ * The amortisation formula is the BBP's wording, `(carrying amount - residual) x days / days left`, with days left counted in the run's own days so the charge is fixed; the workbook's own cell, as
  * typed, evaluates to `residual x days / total days` (10.68 for its example, not 93.49) and is decision D11. It is ONE function
  * (amortisationAmount), so the client's answer changes one line.
  */
@@ -119,13 +119,32 @@ const skip = (reason: SkipReason, bv: number, extra: Partial<RunLine> = {}): Run
 
 /**
  * D11, in one place. The BBP: "Amortizable Amount = Capitalized carrying amount minus residual value. Period amortization shall be
- * calculated using the configured frequency and eligible number of days." The base is the animal's CURRENT book value over the days
- * that remain, which equals the sheet's constant daily charge while nothing changes and absorbs a capitalised cost or a fair-value
- * change over what is left.
+ * calculated using the configured frequency and eligible number of days." Straight line: what is left to amortise (book value less residual)
+ * over the costing days left in her life, both counted in the same days. While nothing changes this is a FIXED charge every full period
+ * ((cost - residual) / life days x days); a cost capitalised into her later is spread evenly over what is left of her life.
  */
-export function amortisationAmount(bookValue: number, residual: number, days: number, remainingDays: number): number {
-  if (!(remainingDays > 0)) return Math.max(0, bookValue - residual);
-  return ((bookValue - residual) * days) / remainingDays;
+export function amortisationAmount(bookValue: number, residual: number, days: number, lifeDaysLeft: number): number {
+  if (!(lifeDaysLeft > 0)) return Math.max(0, bookValue - residual);
+  return ((bookValue - residual) * days) / lifeDaysLeft;
+}
+
+/**
+ * The costing days from `start` to the last day of life, counted the way a run counts them: each period gives its
+ * frequency days (30 a month) pro rata to the part of it inside the life, or calendar days on the ACTUAL basis. Spreading the amortisable amount
+ * over exactly these days makes the charges add up to it, so the last period is no larger than the others.
+ */
+export function lifeCostingDays(start: string, lifeEnd: string, frequency: string, dayBasis: string): number {
+  const lastDay = addDays(lifeEnd, -1);
+  if (lastDay < start) return 0;
+  if (dayBasis === 'ACTUAL') return daysBetween(start, lifeEnd);
+  const perPeriod = FREQUENCY_DAYS[frequency as Frequency];
+  let total = 0;
+  for (let p = periodFor(frequency, start); p.start <= lastDay; p = periodFor(frequency, addDays(p.end, 1))) {
+    const from = start > p.start ? start : p.start;
+    const to = lastDay < p.end ? lastDay : p.end;
+    total += (perPeriod * (daysBetween(from, to) + 1)) / (daysBetween(p.start, p.end) + 1);
+  }
+  return total;
 }
 
 export interface AmortisationInput {
@@ -163,7 +182,6 @@ export function amortisationLine(i: AmortisationInput): RunLine {
   const windowEnd = period.end < lastDay ? period.end : lastDay;
   const windowDays = daysBetween(windowStart, windowEnd) + 1;
   const periodDays = daysBetween(period.start, period.end) + 1;
-  const remaining = daysBetween(windowStart, lifeEnd);
 
   // The days this run counts: the run's own number if one is enforced; else the client's frequency days (7/30/90/360) for the part
   // of the period inside her window; else the calendar days inside the window.
@@ -171,11 +189,14 @@ export function amortisationLine(i: AmortisationInput): RunLine {
     ? i.daysEnforced
     : terms.day_basis === 'ACTUAL' ? windowDays : (FREQUENCY_DAYS[(terms.run_frequency ?? 'MONTHLY') as Frequency] * windowDays) / periodDays;
 
+  // Days left are counted the way the charge counts days (30 a month on the frequency basis), so while nothing changes every full period is
+  // charged the same fixed amount. Counting them in calendar days (as before) made the charge drift a little each month.
+  const lifeDaysLeft = lifeCostingDays(windowStart, lifeEnd, terms.run_frequency ?? 'MONTHLY', terms.day_basis ?? 'FREQUENCY_DAYS');
   const reachesEnd = windowEnd === lastDay;
-  const raw = reachesEnd ? bv - residual : amortisationAmount(bv, residual, days, remaining);
+  const raw = reachesEnd ? bv - residual : amortisationAmount(bv, residual, days, lifeDaysLeft);
   const charge = r4(Math.min(Math.max(0, raw), bv - residual));
   return {
-    status: 'CHARGED', skip_reason: null, days: r4(days), remaining_days: remaining, book_value_before: r4(bv), residual,
+    status: 'CHARGED', skip_reason: null, days: r4(days), remaining_days: Math.round(lifeDaysLeft), book_value_before: r4(bv), residual,
     charge, book_value_after: r4(bv - charge), ...common,
   };
 }

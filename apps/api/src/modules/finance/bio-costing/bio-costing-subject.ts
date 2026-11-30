@@ -28,8 +28,6 @@ export interface CostingSubject {
   run_frequency: string;
   day_basis: string;
   auto_post: boolean;
-  /** The date costing should start; the scheduler never catches up before it. An item may have none, and is then not scheduled. */
-  effective_from: string | null;
   /** Why a run cannot be made for it, or null. */
   not_runnable: string | null;
   terms: CostingTerms;
@@ -77,7 +75,6 @@ export function subjectFromItem(item: ItemRow): CostingSubject {
     run_frequency: terms.run_frequency as string,
     day_basis: terms.day_basis as string,
     auto_post: !!item.bio_auto_post,
-    effective_from: item.bio_effective_from ? String(item.bio_effective_from).slice(0, 10) : null,
     not_runnable: notRunnable,
     terms,
     gl: {

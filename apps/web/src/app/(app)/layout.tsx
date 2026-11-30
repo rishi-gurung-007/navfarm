@@ -57,6 +57,7 @@ import { REPORT_SECTIONS } from '@/components/console/reports/reports-shell';
 import {
   MASTER_DATA_CONFIGS,
   MASTER_DATA_NAV_ORDER,
+  masterNavGroup,
   masterTabRoutes,
 } from '@/modules/master-data/configs';
 import { filterNavByPermission } from '@/utils/nav-permissions';
@@ -480,6 +481,8 @@ export default function ConsoleLayout({
     .map((c) => ({
       label: tLabel(c.label),
       href: `/master-data/${c.key}`,
+      // Category heading the flyout groups this master under.
+      group: tLabel(masterNavGroup(c.key)),
       // A master's tabs are routes of their own and are not listed here, so the menu has to be told they belong
       // to the parent — otherwise opening a tab leaves nothing in the flyout highlighted.
       alsoActiveOn: masterTabRoutes(c.key),
@@ -487,7 +490,12 @@ export default function ConsoleLayout({
   // QC Parameters is a master the item card's QC Specification picks from (client, 9 Nov), so it is listed with the masters, right after
   // Item. Its page is its own panel, not a config-driven table, so it is not in MASTER_DATA_CONFIGS.
   {
-    const qcParameters = { label: t('navQcParameters'), href: '/master-data/qc-parameter', alsoActiveOn: [] as string[] };
+    const qcParameters = {
+      label: t('navQcParameters'),
+      href: '/master-data/qc-parameter',
+      group: tLabel(masterNavGroup('item')),
+      alsoActiveOn: [] as string[],
+    };
     const afterItem = masterDataChildren.findIndex((c) => c.href === '/master-data/item');
     masterDataChildren.splice(afterItem === -1 ? masterDataChildren.length : afterItem + 1, 0, qcParameters);
   }
