@@ -98,6 +98,10 @@ export class ItemBioCostingDto {
   @IsOptional() @IsUUID()
   bio_fv_loss_gl_id?: string | null;
 
+  @ApiPropertyOptional({ description: 'GL account: fair value adjustment (an asset account apart from acquisition cost). Left out, a fair value adjustment posts to the acquisition cost account.', nullable: true })
+  @IsOptional() @IsUUID()
+  bio_fv_adjustment_gl_id?: string | null;
+
   @ApiPropertyOptional({ description: 'GL account: mortality / impairment loss', nullable: true })
   @IsOptional() @IsUUID()
   bio_writeoff_gl_id?: string | null;

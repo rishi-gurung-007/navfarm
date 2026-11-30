@@ -625,7 +625,7 @@ describe('GoodsReceiptService', () => {
         supplier_id: undefined,
         external_reference_no: undefined,
         remarks: undefined,
-        lines: [{ item_id: '11111111-1111-4111-8111-111111111111', quantity: 10, uom: 'KG' }],
+        lines: [{ item_id: '11111111-1111-4111-8111-111111111111', quantity: 10, uom: 'KG', rate: 25 }],
       });
       const errors = await validate(instance, { whitelist: true, forbidNonWhitelisted: true });
       expect(errors).toHaveLength(0);

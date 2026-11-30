@@ -43,6 +43,14 @@ export const REQUIRED_GL: Record<string, Array<{ column: string; label: string }
   ],
 };
 
+/**
+ * The asset account a fair value adjustment moves: the item's fair value adjustment account where it names one, so cost and fair value stay in separate
+ * accounts (BBP-2 S.NO.1 "Fair Value G/L Accounts", S.NO.5 "historical cost and current fair value retained separately"); else the acquisition account, as before.
+ */
+export function fairValueAssetAccount(gl: { acquisition_gl_id?: string | null; fv_adjustment_gl_id?: string | null }): string | null {
+  return gl.fv_adjustment_gl_id || gl.acquisition_gl_id || null;
+}
+
 const addDays = (iso: string, days: number) => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);

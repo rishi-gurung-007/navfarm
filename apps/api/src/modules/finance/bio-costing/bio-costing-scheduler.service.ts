@@ -12,9 +12,10 @@ import { duePeriods, MAX_PERIODS_PER_PASS, type Blocked, type RunFact } from './
 import { subjectFromItem, type CostingSubject } from './bio-costing-subject';
 import { runsOfItem } from './bio-costing-history';
 import { BIO_COSTING_ALERT_TYPE, dueNotices } from './bio-costing.notice';
+import { describePending } from './bio-costing-data-entry';
+import { addDays, periodFor, type Period } from './bio-costing.engine';
 
 const today = () => new Date().toISOString().slice(0, 10);
-const NO_START = 'No costing-from date: set Costing From on the item\'s Bio Asset Costing tab, so the scheduler knows where to start.';
 const NO_ANIMAL_DATED = 'None of its animals has a costing start date yet, so there is nothing to run. Date them (assign animals) when they should begin to be costed.';
 
 export type ItemOutcome =
@@ -40,7 +41,7 @@ export interface DueLine {
  * owed a run (duePeriods) and Calculates them, oldest first. One with auto_post on is then posted and the next period follows, up to a bounded
  * number per pass; otherwise the run waits, Calculated, for a person to read and post it, and the item waits behind it. A period that cannot be run
  * leaves a FAILED run with the reason, and after three failures the scheduler stops retrying it. It uses the same service as the Finance screen: one
- * calculation, not two. An item without a Costing From date is not scheduled: where to start is the person's to say.
+ * calculation, not two. An item starts at the costing start date of the first of its animals: no date to set on the item.
  *
  * The timer is OFF unless BIO_COSTING_SCHEDULER_ENABLED=true (read when the timer fires, not at load); the time of day is
  * BIO_COSTING_SCHEDULER_CRON (default 02:00 server time, read at load). "Run due now" on the Finance screen works either way.
@@ -134,10 +135,12 @@ export class BioCostingSchedulerService {
   }
 
   /** What the scheduler costs: the active biological items that have costing terms and live animals. */
-  private async subjectsWithAnimals(tenantId: string, companyId?: string): Promise<CostingSubject[]> {
+  private async subjectsWithAnimals(tenantId: string, companyId?: string, itemIds?: string[]): Promise<CostingSubject[]> {
     const I = schema.itemMaster;
+    if (itemIds && !itemIds.length) return [];
     const items = await this.db.select().from(I).where(and(
       eq(I.tenant_id, tenantId), eq(I.is_biological_asset, true), eq(I.is_active, true), eq(I.is_blocked, false),
+      ...(itemIds ? [inArray(I.item_id, itemIds)] : []),
       sql`${I.bio_costing_method} IS NOT NULL`, sql`${I.deleted_at} IS NULL`,
       ...(companyId ? [eq(I.company_id, companyId)] : []),
       sql`EXISTS (SELECT 1 FROM ${schema.animalRegister} a WHERE a.item_id = ${I.item_id} AND a.is_active = 1)`,
@@ -182,15 +185,14 @@ export class BioCostingSchedulerService {
   }
 
   /**
-   * Where an item's periods start, or why they cannot. An item starts at its Costing From date, but never before
-   * the first of its animals begins to be costed: a period before that has nothing to charge, and a run of it would only be an empty run on the books.
+   * Where an item's periods start, or why they cannot: the period of its first animal's costing start date (birth + the item's start period, never
+   * before she arrived). A period before that has nothing to charge. An item that has posted runs carries on after the latest one (duePeriods).
    */
   private async scheduleFrom(s: CostingSubject): Promise<{ from: string } | { why: string }> {
-    if (!s.effective_from) return { why: NO_START };
     const [row] = await this.db.select({ first: sql<string | null>`MIN(${schema.animalRegister.costing_start_date})` }).from(schema.animalRegister).where(eq(schema.animalRegister.item_id, s.id));
     const first = row?.first ? String(row.first).slice(0, 10) : null;
     if (!first) return { why: NO_ANIMAL_DATED };
-    return { from: first > s.effective_from ? first : s.effective_from };
+    return { from: first };
   }
 
   /** What is owed, per item, without running anything: the Finance screen's "due" notice. */
@@ -201,20 +203,117 @@ export class BioCostingSchedulerService {
       const start = await this.scheduleFrom(s);
       if ('why' in start) { out.push({ ...line, due_periods: [], blocked: null, note: start.why }); continue; }
       const due = duePeriods({ frequency: s.run_frequency, effectiveFrom: start.from, runs: await this.runFacts(s), today: today() });
-      if (due.periods.length || due.blocked) {
-        out.push({ ...line, due_periods: due.periods.map((x) => x.key), blocked: due.blocked, note: null });
+      let blocked: Blocked | null = due.blocked;
+      if (!blocked && due.periods.length) {
+        const pending = await this.runs.dataEntryPending(s, due.periods[0]);
+        if (pending.length) blocked = { reason: 'DATA_ENTRY_PENDING', period_key: due.periods[0].key, detail: describePending(pending) };
+      }
+      if (due.periods.length || blocked) {
+        out.push({ ...line, due_periods: due.periods.map((x) => x.key), blocked, note: null });
       }
     }
     return out;
   }
 
   /** One pass over a tenant (or one company of it): calculate, and post where the item says so, whatever is due. */
-  async runDueForTenant(tenantId: string, opts: { companyId?: string; trigger?: 'MANUAL' | 'SCHEDULED'; userId?: string }): Promise<ItemOutcome[]> {
+  /**
+   * Costing the moment the data allows it: called when a batch day is posted and locked. When that day ends a costing period of an item that
+   * auto-posts and has animals in the batch (the last day of the month, for a monthly item) or is the day the batch closed, the item's due
+   * periods are run and posted as by the timer, oldest first. A period still waiting for another batch's data waits (it runs when that
+   * batch's last day is locked), and an item that does not auto-post is left for a person: no preview is made behind their back.
+   * Never throws: the day is already posted, and costing that cannot run is reported, not allowed to undo it.
+   */
+  async runAfterDataEntry(tenantId: string, args: { companyId: string; batchId: string; date: string; userId?: string }): Promise<ItemOutcome[]> {
+    try {
+      const A = schema.animalRegister;
+      const rows = await this.db.selectDistinct({ item_id: A.item_id }).from(A)
+        .where(and(eq(A.current_batch_id, args.batchId), eq(A.company_id, args.companyId)));
+      const [batch] = await this.db.select({ end: schema.batchHeader.actual_end_date }).from(schema.batchHeader)
+        .where(eq(schema.batchHeader.batch_id, args.batchId)).limit(1);
+      const closedToday = !!batch?.end && String(batch.end).slice(0, 10) === args.date;
+      const subjects = (await this.subjectsWithAnimals(tenantId, args.companyId, rows.map((r) => r.item_id).filter(Boolean) as string[]))
+        .filter((s) => s.auto_post && (closedToday || periodFor(s.run_frequency, args.date).end === args.date));
+      if (!subjects.length) return [];
+      const results = await this.runDueForTenant(tenantId, { companyId: args.companyId, trigger: 'SCHEDULED', userId: args.userId, subjects, batchIds: [args.batchId] });
+      const did = results.filter((r) => r.outcome !== 'NOTHING_DUE');
+      if (did.length) this.logger.log(`Bio-asset costing after data entry of ${args.date}: ${did.map((r) => `${r.item_code} ${r.outcome}`).join(', ')}`);
+      return results;
+    } catch (error) {
+      this.logger.warn(`Bio-asset costing after data entry of ${args.date} could not run: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Costing per animal for an animal that is behind her item: one registered (or dated) after the item's other animals were costed for later
+   * periods. The item's own schedule carries on after its latest posted run and would never return to her months, so each such animal's first
+   * period not yet in a posted run (from her own costing start) is costed in a run for her batch alone, oldest first, as far as the item has
+   * already been costed: later periods are the item's own schedule, which takes her in with the rest. A period whose data is not complete
+   * waits; an item that does not auto-post gets one preview for a person to post. A run that cannot be made is reported, not recorded as a failure.
+   */
+  async catchUp(s: CostingSubject, tenantId: string, trigger: 'MANUAL' | 'SCHEDULED', userId?: string, batchIds?: string[]): Promise<ItemOutcome[]> {
+    const A = schema.animalRegister;
+    const L = schema.bioCostingRunLine;
+    const R = schema.bioCostingRun;
+    const [latest] = await this.db.select({ end: sql<string | null>`MAX(${R.period_end})` }).from(R).where(and(runsOfItem(s.id), eq(R.status, 'POSTED')));
+    const itemCostedTo = latest?.end ? String(latest.end).slice(0, 10) : null;
+    if (!itemCostedTo) return [];
+    const animals = await this.db.select({ id: A.animal_id, batch_id: A.current_batch_id, start: A.costing_start_date }).from(A).where(and(
+      eq(A.item_id, s.id), eq(A.company_id, s.company_id), eq(A.is_active, true), sql`${A.costing_start_date} IS NOT NULL`, sql`${A.current_batch_id} IS NOT NULL`,
+      ...(batchIds?.length ? [inArray(A.current_batch_id, batchIds)] : [])));
+    if (!animals.length) return [];
+    const posted = await this.db.selectDistinct({ animal_id: L.animal_id, key: R.period_key }).from(L).innerJoin(R, eq(R.run_id, L.run_id))
+      .where(and(runsOfItem(s.id), eq(R.status, 'POSTED'), inArray(L.animal_id, animals.map((a) => a.id))));
+    const costed = new Set(posted.map((p) => `${p.animal_id}|${p.key}`));
+    const waiting = await this.db.select({ batch_id: R.batch_id, key: R.period_key }).from(R).where(and(eq(R.item_id, s.id), eq(R.status, 'CALCULATED')));
+
+    // For each batch, the oldest period one of its animals still owes, within what the item has already costed.
+    const owed = new Map<string, Period>();
+    for (const a of animals) {
+      let p = periodFor(s.run_frequency, String(a.start).slice(0, 10));
+      while (p.end <= itemCostedTo && costed.has(`${a.id}|${p.key}`)) p = periodFor(s.run_frequency, addDays(p.end, 1));
+      if (p.end > itemCostedTo || p.end > today()) continue;
+      const cur = owed.get(a.batch_id as string);
+      if (!cur || p.end < cur.end) owed.set(a.batch_id as string, p);
+    }
+    const out: ItemOutcome[] = [];
+    for (const [batchId, first] of owed) {
+      // A preview of this batch waiting for a person holds it, as a waiting run holds an item.
+      const held = waiting.find((w) => w.batch_id === batchId);
+      if (held) { out.push({ item_code: s.code, outcome: 'BLOCKED', blocked: { reason: 'WAITING_TO_POST', run_no: null, period_key: held.key } }); continue; }
+      const made: Array<{ run_no: string; period_key: string; status: string; charged: number; skipped: number; total: string }> = [];
+      let p = first;
+      let stop: ItemOutcome | null = null;
+      while (p.end <= itemCostedTo && p.end <= today() && made.length < MAX_PERIODS_PER_PASS) {
+        const pending = await this.runs.dataEntryPending(s, p, batchId);
+        if (pending.length) { if (!made.length) stop = { item_code: s.code, outcome: 'BLOCKED', blocked: { reason: 'DATA_ENTRY_PENDING', period_key: p.key, detail: describePending(pending) } }; break; }
+        try {
+          let run = await this.runs.calculate({ item_id: s.id, period_key: p.key, batch_id: batchId }, tenantId, userId, trigger);
+          if (s.auto_post) run = await this.runs.post(run.run_id, tenantId, userId);
+          made.push({ run_no: run.run_no, period_key: run.period_key, status: run.status, charged: run.charged_count, skipped: run.skipped_count, total: run.total_charge });
+          if (!s.auto_post) break;
+        } catch (error) {
+          const message = (error as Error).message || String(error);
+          this.logger.warn(`Bio-asset costing catch-up: ${s.code} ${p.key} for batch ${batchId} could not be run: ${message}`);
+          stop = { item_code: s.code, outcome: 'FAILED', period_key: p.key, error: message, runs: made.map((m) => ({ run_no: m.run_no, period_key: m.period_key, status: m.status })) };
+          break;
+        }
+        p = periodFor(s.run_frequency, addDays(p.end, 1));
+      }
+      if (stop) out.push(stop);
+      else if (made.length) out.push({ item_code: s.code, outcome: made[made.length - 1].status === 'POSTED' ? 'POSTED' : 'CALCULATED', runs: made });
+    }
+    return out;
+  }
+
+  async runDueForTenant(tenantId: string, opts: { companyId?: string; trigger?: 'MANUAL' | 'SCHEDULED'; userId?: string; subjects?: CostingSubject[]; batchIds?: string[] }): Promise<ItemOutcome[]> {
     const trigger = opts.trigger ?? 'SCHEDULED';
     const results: ItemOutcome[] = [];
-    for (const s of await this.subjectsWithAnimals(tenantId, opts.companyId)) {
+    for (const s of opts.subjects ?? await this.subjectsWithAnimals(tenantId, opts.companyId)) {
       const start = await this.scheduleFrom(s);
       if ('why' in start) { results.push({ item_code: s.code, outcome: 'NOT_SCHEDULED', reason: start.why }); continue; }
+      // Animals behind their item (registered after its later months were costed) catch up first, batch by batch.
+      results.push(...await this.catchUp(s, tenantId, trigger, opts.userId, opts.batchIds));
       // The retry cap is for the timer. A person pressing "Run due now" has looked, and may try again.
       const due = duePeriods({
         frequency: s.run_frequency, effectiveFrom: start.from, runs: await this.runFacts(s), today: today(), limit: MAX_PERIODS_PER_PASS,
@@ -225,7 +324,11 @@ export class BioCostingSchedulerService {
 
       const made: Array<{ run_no: string; period_key: string; status: string; charged: number; skipped: number; total: string }> = [];
       let failure: { period_key: string; error: string } | null = null;
+      let waitingForData: Blocked | null = null;
       for (const period of due.periods) {
+        // A month whose batches' daily data is not complete waits for it: not a failure, so it is not recorded or counted against the retry cap.
+        const pending = await this.runs.dataEntryPending(s, period);
+        if (pending.length) { waitingForData = { reason: 'DATA_ENTRY_PENDING', period_key: period.key, detail: describePending(pending) }; break; }
         try {
           let run = await this.runs.calculate({ item_id: s.id, period_key: period.key }, tenantId, opts.userId, trigger);
           // Posting is the item's choice. Without it the run waits and so does the item: the next period would be built on books that
@@ -241,6 +344,7 @@ export class BioCostingSchedulerService {
           break;
         }
       }
+      if (!made.length && !failure && waitingForData) { results.push({ item_code: s.code, outcome: 'BLOCKED', blocked: waitingForData }); continue; }
       if (failure) results.push({ item_code: s.code, outcome: 'FAILED', ...failure, runs: made.map((m) => ({ run_no: m.run_no, period_key: m.period_key, status: m.status })) });
       else results.push({ item_code: s.code, outcome: made[made.length - 1].status === 'POSTED' ? 'POSTED' : 'CALCULATED', runs: made });
     }

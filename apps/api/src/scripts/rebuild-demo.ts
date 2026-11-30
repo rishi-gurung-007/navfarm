@@ -21,6 +21,7 @@
  *   pnpm nx run api:db-rebuild-demo -- --apply --preset=small   # two farms, light volume
  *   pnpm nx run api:db-reset-seed                               # the same, as the one-command reset (also `pnpm seed`)
  *   pnpm nx run api:db-rebuild-demo -- --apply --preset=project-full # the whole project: 12 items, a GRN of stock and 20 animals, a batch, two parities for 14 sows, semen, AI, litters, gilts, monthly runs, checked (pnpm seed:project)
+ *   pnpm nx run api:db-rebuild-demo -- --apply --preset=recon-five # every master, the project chart and 12 items, 3 GRNs (feed, medicine, 5 animals) and nothing else, reconciled to zero (pnpm seed:recon)
  *   pnpm nx run api:db-rebuild-demo -- --apply --preset=costing-conv # two culled sows converted to inventory with Finance approval (a loss and a gain), checked (pnpm seed:costing-conv)
  *   pnpm nx run api:db-rebuild-demo -- --apply --preset=costing-freq # quarterly, monthly (actual days, auto-post) and yearly items driven by the scheduler's own pass, checked (pnpm seed:costing-freq)
  *   pnpm nx run api:db-rebuild-demo -- --apply --preset=costing-fv # two gilts costed by fair value (loss, gain, reversal), checked (pnpm seed:costing-fv)
@@ -166,6 +167,7 @@ const COSTING_FREQ_VERIFY_STEP: Step = { label: 'Check the frequencies, day basi
 const COSTING_FV_VERIFY_STEP: Step = { label: 'Check the fair value costing: every case read back from MySQL against its own arithmetic', script: 'verify-costing-fv.ts', args: [] };
 const COSTING_TWO_VERIFY_STEP: Step = { label: 'Check the two-animal costing: every case read back from MySQL against its own arithmetic', script: 'verify-costing-two.ts', args: [] };
 const COSTING_TEST_VERIFY_STEP: Step = { label: 'Check the costing test: every case read back from MySQL against its own arithmetic', script: 'verify-costing-test.ts', args: [] };
+const RECON_FIVE_VERIFY_STEP: Step = { label: 'Reconcile: every journal balanced, trial balance 0, inventory and bio-asset ledgers equal to the GL', script: 'verify-recon-five.ts', args: [] };
 const VERIFY_STEP: Step = { label: 'Reconcile batches, inventory, transfers and outputs against each other', script: 'verify-demo-flow.ts', args: [] };
 
 /**
@@ -218,6 +220,8 @@ export function buildPlan(opts: { chaptersOnly: boolean; skipReset: boolean; vol
     ...(opts.preset === 'costing-conv' ? ['--costing-conv', '--lean', '--volume=costing'] : []),
     // The project-full preset: the masters, the 12 items, then ONE chapter (22-project-full) that buys 20 animals and lives them through two parities.
     ...(opts.preset === 'project-full' ? ['--project-full', '--lean', '--volume=costing'] : []),
+    // The recon-five preset: the same masters and items as project-full, then ONE chapter (24-recon-five): three GRNs and five animals, nothing else posted.
+    ...(opts.preset === 'recon-five' ? ['--recon-five', '--lean', '--volume=costing'] : []),
   ];
   const chapters: Step = extra.length ? { ...CHAPTERS_STEP, args: [...CHAPTERS_STEP.args, ...extra] } : CHAPTERS_STEP;
   // --chapters-only means exactly that: skip the reset and every master step,
@@ -225,7 +229,7 @@ export function buildPlan(opts: { chaptersOnly: boolean; skipReset: boolean; vol
   if (opts.chaptersOnly) return opts.preset === 'ledger-check' ? [chapters, COSTING_TEST_CHAPTER_STEP, LEDGER_TYPES_CHAPTER_STEP] : [chapters];
   const steps: Step[] = [];
   if (!opts.skipReset) steps.push(RESET_STEP);
-  const farmStep = opts.preset === 'small' || opts.preset === 'lean' || opts.preset === 'costing' || opts.preset === 'costing-test' || opts.preset === 'costing-two' || opts.preset === 'costing-fv' || opts.preset === 'costing-freq' || opts.preset === 'costing-conv' || opts.preset === 'project-full' || opts.preset === 'ledger-check' ? SMALL_FARM_STEP : opts.preset === 'full' ? FULL_FARM_STEP : null;
+  const farmStep = opts.preset === 'small' || opts.preset === 'lean' || opts.preset === 'costing' || opts.preset === 'costing-test' || opts.preset === 'costing-two' || opts.preset === 'costing-fv' || opts.preset === 'costing-freq' || opts.preset === 'costing-conv' || opts.preset === 'project-full' || opts.preset === 'ledger-check' || opts.preset === 'recon-five' ? SMALL_FARM_STEP : opts.preset === 'full' ? FULL_FARM_STEP : null;
   const masters = farmStep
     ? MASTER_STEPS.map((step) => (step.script === FOUR_FARM_STEP_SCRIPT ? farmStep : step))
     : MASTER_STEPS;
@@ -241,6 +245,7 @@ export function buildPlan(opts: { chaptersOnly: boolean; skipReset: boolean; vol
   if (opts.preset === 'costing-freq') steps.push(COSTING_FREQ_VERIFY_STEP);
   if (opts.preset === 'costing-conv') steps.push(COSTING_CONV_VERIFY_STEP);
   if (opts.preset === 'project-full') steps.push(PROJECT_FULL_VERIFY_STEP);
+  if (opts.preset === 'recon-five') steps.push(RECON_FIVE_VERIFY_STEP);
   return steps;
 }
 
@@ -327,7 +332,7 @@ async function main() {
   const { apply, chaptersOnly, skipReset } = args;
   // The preset implies its volume unless one was given, and scopes every child step to its farms.
   const volume = args.volume ?? (args.preset === 'small' ? SMALL_PRESET.volume : undefined);
-  if (args.preset === 'small' || args.preset === 'lean' || args.preset === 'costing' || args.preset === 'costing-test' || args.preset === 'costing-two' || args.preset === 'costing-fv' || args.preset === 'costing-freq' || args.preset === 'costing-conv' || args.preset === 'project-full' || args.preset === 'ledger-check') process.env.DEMO_FARMS = SMALL_PRESET.farms;
+  if (args.preset === 'small' || args.preset === 'lean' || args.preset === 'costing' || args.preset === 'costing-test' || args.preset === 'costing-two' || args.preset === 'costing-fv' || args.preset === 'costing-freq' || args.preset === 'costing-conv' || args.preset === 'project-full' || args.preset === 'ledger-check' || args.preset === 'recon-five') process.env.DEMO_FARMS = SMALL_PRESET.farms;
   if (args.preset === 'porta') process.env.SEED_SOURCE_FARM = PORTA_PRESET.farm;
   const plan = buildPlan({ chaptersOnly, skipReset, volume, preset: args.preset });
 

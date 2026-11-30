@@ -1241,6 +1241,103 @@ export class RequisitionService {
     return this.findOne(requisitionId, tenantId, { caller: userPayload });
   }
 
+  /** The Store requisition a transfer order belongs to (its linked transfer), or null. */
+  async requisitionOfTransfer(transferId: string, tenantId: string): Promise<string | null> {
+    const [row] = await this.db.select({ id: schema.requisition.requisition_id }).from(schema.requisition)
+      .where(and(eq(schema.requisition.linked_transfer_id, transferId), eq(schema.requisition.tenant_id, tenantId), isNull(schema.requisition.deleted_at)))
+      .limit(1);
+    return row?.id ?? null;
+  }
+
+  /**
+   * A requisition's transfer shipped from the Transfer Order screen: the same shipment as Requisition > Ship (department gate, shipment record,
+   * requisition quantities), so whichever screen the user ships from, both documents show it. The transfer screen names transfer lines; they are
+   * mapped to the requisition lines they carry. No lines named ships every line's balance. Returns null for a transfer no requisition owns.
+   */
+  async shipFromTransfer(
+    transferId: string,
+    dto: { posting_date?: string; lines?: Array<{ line_id?: string; item_id?: string; quantity: number }> },
+    tenantId: string,
+    userPayload?: { userId?: string; userType?: string; email?: string },
+  ) {
+    const requisitionId = await this.requisitionOfTransfer(transferId, tenantId);
+    if (!requisitionId) return null;
+    const transferLines = await this.db
+      .select({ line_id: schema.stockTransferLine.line_id, item_id: schema.stockTransferLine.item_id, quantity: schema.stockTransferLine.quantity, requisition_line_id: schema.stockTransferLine.requisition_line_id })
+      .from(schema.stockTransferLine)
+      .where(eq(schema.stockTransferLine.transfer_id, transferId));
+    const shipped = await this.db
+      .select({ line_id: schema.transferShipmentLine.line_id, qty: sql<string>`COALESCE(SUM(${schema.transferShipmentLine.quantity}), 0)` })
+      .from(schema.transferShipmentLine)
+      .innerJoin(schema.transferShipment, eq(schema.transferShipment.shipment_id, schema.transferShipmentLine.shipment_id))
+      .where(and(eq(schema.transferShipment.transfer_id, transferId), isNull(schema.transferShipment.deleted_at)))
+      .groupBy(schema.transferShipmentLine.line_id);
+    const shippedOf = new Map(shipped.map((r) => [r.line_id, Number(r.qty) || 0]));
+    const wanted = dto.lines?.length
+      ? dto.lines.map((input) => ({ line: transferLines.find((t) => (input.line_id ? t.line_id === input.line_id : t.item_id === input.item_id)), qty: Number(input.quantity) || 0 }))
+      : transferLines.map((t) => ({ line: t, qty: Number(t.quantity) - (shippedOf.get(t.line_id) ?? 0) }));
+    const lines = wanted.filter((w) => w.qty > 1e-9).map((w) => {
+      if (!w.line?.requisition_line_id) throw new BadRequestException('This Transfer Order line is not linked to a requisition line.');
+      return { line_id: w.line.requisition_line_id, quantity: w.qty };
+    });
+    if (!lines.length) throw new BadRequestException('Nothing is left to ship on this Transfer Order.');
+    return this.ship(requisitionId, { posting_date: dto.posting_date || new Date().toISOString().slice(0, 10), lines }, tenantId, userPayload);
+  }
+
+  /**
+   * A requisition's transfer received from the Transfer Order screen: the same receipt as the requisition's (requester and department gates),
+   * against its open shipments oldest first, so both documents show it. Good quantity only: a requisition's receipt has no DOA/loss column.
+   * No lines named receives everything still in transit. Returns null for a transfer no requisition owns.
+   */
+  async receiveFromTransfer(
+    transferId: string,
+    dto: { posting_date?: string; lines?: Array<{ line_id: string; received_quantity: number; doa_quantity?: number }> },
+    tenantId: string,
+    userPayload?: { userId?: string; userType?: string; email?: string },
+  ) {
+    const requisitionId = await this.requisitionOfTransfer(transferId, tenantId);
+    if (!requisitionId) return null;
+    if (dto.lines?.some((l) => Number(l.doa_quantity) > 0)) {
+      throw new BadRequestException('A requisition\'s receipt records good quantity only. Receive the good quantity here and record the loss with Resolve Discrepancy.');
+    }
+    const view = await this.findOne(requisitionId, tenantId, { caller: userPayload });
+    const transferLines = await this.db
+      .select({ line_id: schema.stockTransferLine.line_id, requisition_line_id: schema.stockTransferLine.requisition_line_id })
+      .from(schema.stockTransferLine)
+      .where(eq(schema.stockTransferLine.transfer_id, transferId));
+    // What is asked per requisition line: the named quantities, else everything still to receive.
+    const asked = new Map<string, number>();
+    if (dto.lines?.length) {
+      for (const l of dto.lines) {
+        const reqLine = transferLines.find((t) => t.line_id === l.line_id)?.requisition_line_id;
+        if (!reqLine) throw new BadRequestException('This Transfer Order line is not linked to a requisition line.');
+        if (Number(l.received_quantity) > 0) asked.set(reqLine, (asked.get(reqLine) ?? 0) + Number(l.received_quantity));
+      }
+    } else {
+      for (const sh of view.shipments) for (const l of sh.lines) if (l.remaining > 1e-9) asked.set(l.requisition_line_id, (asked.get(l.requisition_line_id) ?? 0) + l.remaining);
+    }
+    if (![...asked.values()].some((q) => q > 1e-9)) throw new BadRequestException('Enter a quantity to receive greater than 0.');
+    const open = view.shipments.filter((sh) => sh.lines.some((l) => l.remaining > 1e-9));
+    if (!open.length) throw new BadRequestException('Nothing has been shipped on this Transfer Order yet, so there is nothing to receive.');
+    // Checked before anything is posted: no line may ask more than its open shipments still hold.
+    const inTransit = new Map<string, number>();
+    for (const sh of open) for (const l of sh.lines) inTransit.set(l.requisition_line_id, (inTransit.get(l.requisition_line_id) ?? 0) + Math.max(0, l.remaining));
+    for (const [line, qty] of asked) {
+      if (qty > (inTransit.get(line) ?? 0) + 1e-9) throw new BadRequestException(`Receipt quantity (${qty}) is more than is in transit on this line (${inTransit.get(line) ?? 0}).`);
+    }
+    // Oldest shipment first: each takes what is asked of its lines, up to what it still holds.
+    let result: Awaited<ReturnType<RequisitionService['receive']>> | null = null;
+    for (const sh of open) {
+      const lines = sh.lines
+        .map((l) => ({ line_id: l.requisition_line_id, quantity: Math.min(l.remaining, asked.get(l.requisition_line_id) ?? 0) }))
+        .filter((l) => l.quantity > 1e-9);
+      if (!lines.length) continue;
+      result = await this.receive(requisitionId, { shipment_id: sh.shipment_id, posting_date: dto.posting_date || new Date().toISOString().slice(0, 10), lines }, tenantId, userPayload);
+      for (const l of lines) asked.set(l.line_id, (asked.get(l.line_id) ?? 0) - l.quantity);
+    }
+    return result;
+  }
+
   /**
    * Sender Department = the department (User Setup) of the user who posts the Transfer Shipment
    * (Rishi, 12 Oct). The first shipment sets it; a later partial shipment leaves it.

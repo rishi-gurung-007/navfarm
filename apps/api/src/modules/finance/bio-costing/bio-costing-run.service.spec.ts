@@ -7,6 +7,10 @@ import { GlPostingService } from '../journal/gl-posting.service';
 import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-book-value.service';
 import { BioCostingSubjectService } from './bio-costing-subject.service';
 import { subjectFromItem } from './bio-costing-subject';
+import { pendingDataEntry } from './bio-costing-data-entry';
+
+// Whether the batches' daily data is complete is read by its own module (bio-costing-data-entry.spec.ts); complete unless a test says not.
+jest.mock('./bio-costing-data-entry', () => ({ ...jest.requireActual('./bio-costing-data-entry'), pendingDataEntry: jest.fn().mockResolvedValue([]) }));
 
 describe('BioCostingRunService — the controls that refuse before anything is written', () => {
   const queue: unknown[][] = [];
@@ -87,6 +91,39 @@ describe('BioCostingRunService — the controls that refuse before anything is w
     expect(calculate).toHaveBeenCalledWith(expect.objectContaining({ item_id: 'i2' }), 't', undefined);
   });
 
+  it('posts a calculated run at once when its item is set to auto-post, and leaves it a preview when it is not', async () => {
+    jest.spyOn(service as any, 'earlierPeriodOpen').mockResolvedValue(null);
+    jest.spyOn(service, 'calculate').mockResolvedValue({ run_id: 'r1', item_id: 'i1', status: 'CALCULATED' } as any);
+    const post = jest.spyOn(service, 'post').mockResolvedValue({ run_id: 'r1', status: 'POSTED' } as any);
+    subjects.ofRun.mockResolvedValueOnce({ auto_post: true } as any);
+    expect(await service.calculateAndAutoPost({ item_id: 'i1', period_key: '2026-09' }, 't', 'u')).toMatchObject({ status: 'POSTED', auto_post_error: null });
+    expect(post).toHaveBeenCalledWith('r1', 't', 'u');
+    post.mockClear();
+    subjects.ofRun.mockResolvedValueOnce({ auto_post: false } as any);
+    expect(await service.calculateAndAutoPost({ item_id: 'i1', period_key: '2026-09' }, 't', 'u')).toMatchObject({ status: 'CALCULATED', auto_post_error: null });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not post automatically a period calculated while an earlier one is still open, which would lock that one out', async () => {
+    jest.spyOn(service as any, 'earlierPeriodOpen').mockResolvedValue('Not posted automatically: 2026-03 (BCR-2026-00001) is still waiting to be posted.');
+    jest.spyOn(service, 'calculate').mockResolvedValue({ run_id: 'r1', item_id: 'i1', status: 'CALCULATED' } as any);
+    const post = jest.spyOn(service, 'post');
+    subjects.ofRun.mockResolvedValueOnce({ auto_post: true } as any);
+    expect(await service.calculateAndAutoPost({ item_id: 'i1', period_key: '2026-10' }, 't', 'u'))
+      .toMatchObject({ status: 'CALCULATED', auto_post_error: expect.stringMatching(/2026-03.*waiting/) });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the run calculated and says why when the automatic post fails', async () => {
+    jest.spyOn(service as any, 'earlierPeriodOpen').mockResolvedValue(null);
+    jest.spyOn(service, 'calculate').mockResolvedValue({ run_id: 'r1', item_id: 'i1', status: 'CALCULATED' } as any);
+    jest.spyOn(service, 'post').mockRejectedValue(new Error('Item GP-Imp-F is missing GL accounts: amortisation expense.'));
+    jest.spyOn(service, 'findOne').mockResolvedValue({ run_id: 'r1', status: 'CALCULATED' } as any);
+    subjects.ofRun.mockResolvedValueOnce({ auto_post: true } as any);
+    expect(await service.calculateAndAutoPost({ item_id: 'i1', period_key: '2026-09' }, 't', 'u'))
+      .toMatchObject({ status: 'CALCULATED', auto_post_error: expect.stringMatching(/missing GL accounts/) });
+  });
+
   it('says once that the period is already costed when every item has nothing left to run', async () => {
     queue.push([{ id: 'b1' }], [standing({ item_id: 'i1', item_code: 'GP-Imp-F' }), standing({ item_id: 'i2', item_code: 'GP-Loc-F' })]);
     jest.spyOn(service, 'calculate').mockRejectedValue(new Error('Nothing to run for X in 2026-09: every animal of it is already costed.'));
@@ -133,10 +170,58 @@ describe('BioCostingRunService — the controls that refuse before anything is w
     expect(writes).toEqual([]);
   });
 
-  it('refuses to run a period behind a later posted run', async () => {
-    queue.push([], [{ no: 'BCR-2026-00003', key: '2026-10' }]);
-    await expect(service.calculate({ item_id: 'i1', period_key: '2026-09' } as any, 't')).rejects.toThrow(/already posted after 2026-09/);
+  it('refuses to run a period behind a later posted run, for an animal that run costed', async () => {
+    // closed-period check; the item's animals; her posted lines from the month before on: October is posted for her, September is not
+    queue.push([], [{ id: 'a1', code: 'PIG-0001', start: '2026-03-01' }], [
+      { animal_id: 'a1', no: 'BCR-2026-00002', key: '2026-08', end: '2026-08-31' },
+      { animal_id: 'a1', no: 'BCR-2026-00003', key: '2026-10', end: '2026-10-31' },
+    ]);
+    await expect(service.calculate({ item_id: 'i1', period_key: '2026-09' } as any, 't')).rejects.toThrow('Run BCR-2026-00003 for 2026-10 is already posted after 2026-09 for PIG-0001.');
     expect(writes).toEqual([]);
+  });
+
+  it('refuses to cost an animal for a month while an earlier month of hers is not posted: months go in order for each animal', async () => {
+    // she began in July and nothing is posted for her; October is asked for her batch
+    // the batch is the company's; closed-period check; the batch's animals; nothing posted for her
+    queue.push([{ id: 'b5' }], [], [{ id: 'a9', code: 'PIG-2026-0009', start: '2026-07-02' }], [], []);
+    await expect(service.calculate({ item_id: 'i1', period_key: '2026-10', batch_id: 'b5' } as any, 't'))
+      .rejects.toThrow('PIG-2026-0009 has not been costed for 2026-07 yet (her costing starts 2026-07-02). Months are costed in order for each animal: cost 2026-07 for this batch first.');
+    expect(writes).toEqual([]);
+  });
+
+  it('lets an animal registered later catch up from her own first month: the item\'s later runs costed other animals, not her', async () => {
+    queue.push([], [{ id: 'a9', code: 'PIG-2026-0009', start: '2026-07-02' }], []);
+    const outcome = await service.calculate({ item_id: 'i1', period_key: '2026-07' } as any, 't').catch((e: Error) => e);
+    // past the ordering checks: whatever the (faked) rest of the run does, it is not refused for its order
+    expect(String((outcome as Error)?.message ?? '')).not.toMatch(/already posted after|has not been costed for/);
+    expect(pendingDataEntry).toHaveBeenCalled();
+  });
+
+  it('does not count a later run for an animal already costed for this period: she is left out of the run anyway', async () => {
+    queue.push([], [{ id: 'a1', code: 'PIG-0001', start: '2026-03-01' }], [
+      { animal_id: 'a1', no: 'BCR-2026-00001', key: '2026-09', end: '2026-09-30' },
+      { animal_id: 'a1', no: 'BCR-2026-00003', key: '2026-10', end: '2026-10-31' },
+    ], [], [{ a: { animal_id: 'a1' }, farm_id: null }], [], [{ id: 'a1' }]);
+    await expect(service.calculate({ item_id: 'i1', period_key: '2026-09' } as any, 't')).rejects.toThrow(/Nothing to run for GP-Imp-F in 2026-09/);
+  });
+
+  const pendingBatch = { batch_id: 'b4', batch_no: 'BATCH-000004', start_date: '2026-01-01', next_pending: '2026-06-16', needed_through: '2026-09-30' };
+
+  it('will not cost a month whose batches\' daily data is not entered and locked through its end, and names the batch and the day it reached', async () => {
+    (pendingDataEntry as jest.Mock).mockResolvedValueOnce([pendingBatch]);
+    await expect(service.calculate({ item_id: 'i1', period_key: '2026-09' } as any, 't'))
+      .rejects.toThrow(/GP-Imp-F cannot be costed for 2026-09 yet: daily data entry is not complete\. BATCH-000004 is entered and locked only up to 2026-06-15 \(needed through 2026-09-30\)/);
+    expect(writes).toEqual([]);
+    expect(pendingDataEntry).toHaveBeenCalledWith(db, expect.objectContaining({ itemId: 'i1', companyId: 'c', batchId: null, period: expect.objectContaining({ key: '2026-09', end: '2026-09-30' }) }));
+  });
+
+  it('checks the data again at Post: a day reopened after the preview was calculated stops the post', async () => {
+    currentItem = { ...itemRow, bio_accum_amort_gl_id: 'g2' };
+    queue.push([run], []);
+    (pendingDataEntry as jest.Mock).mockResolvedValueOnce([pendingBatch]);
+    await expect(service.post('r1', 't')).rejects.toThrow(/daily data entry is not complete/);
+    expect(writes).toEqual([]);
+    expect(journals.createAndPostSystemJournal).not.toHaveBeenCalled();
   });
 
   it('makes no preview when every animal is already dealt with by a posted run of the period, so it cannot block the item\'s next period', async () => {

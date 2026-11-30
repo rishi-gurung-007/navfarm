@@ -5,7 +5,7 @@
 export const GROUP_KINDS = ['BIOLOGICAL', 'INVENTORY'] as const;
 export type GroupKind = (typeof GROUP_KINDS)[number];
 
-export const BIO_ACCOUNT_FIELDS = ['asset_gl_id', 'accum_amort_gl_id', 'amort_expense_gl_id', 'fv_gain_gl_id', 'fv_loss_gl_id', 'writeoff_gl_id'] as const;
+export const BIO_ACCOUNT_FIELDS = ['asset_gl_id', 'accum_amort_gl_id', 'amort_expense_gl_id', 'fv_gain_gl_id', 'fv_loss_gl_id', 'fv_adjustment_gl_id', 'writeoff_gl_id'] as const;
 export const INVENTORY_ACCOUNT_FIELDS = ['inventory_gl_id', 'cogs_gl_id'] as const;
 export const ACCOUNT_FIELDS = [...BIO_ACCOUNT_FIELDS, ...INVENTORY_ACCOUNT_FIELDS] as const;
 export type AccountField = (typeof ACCOUNT_FIELDS)[number];
@@ -13,14 +13,14 @@ export type GroupAccounts = Partial<Record<AccountField, string | null>>;
 
 export const ACCOUNT_LABELS: Record<AccountField, string> = {
   asset_gl_id: 'Acquisition cost account', accum_amort_gl_id: 'Accumulated amortization account', amort_expense_gl_id: 'Amortization expense account',
-  fv_gain_gl_id: 'Fair value gain account', fv_loss_gl_id: 'Fair value loss account', writeoff_gl_id: 'Mortality / impairment loss account',
+  fv_gain_gl_id: 'Fair value gain account', fv_loss_gl_id: 'Fair value loss account', fv_adjustment_gl_id: 'Fair value adjustment account', writeoff_gl_id: 'Mortality / impairment loss account',
   inventory_gl_id: 'Inventory account', cogs_gl_id: 'COGS account',
 };
 
 /** The item column each group account is copied to (the posting paths read the item's columns). */
 export const ITEM_COLUMN: Record<AccountField, string> = {
   asset_gl_id: 'bio_acquisition_gl_id', accum_amort_gl_id: 'bio_accum_amort_gl_id', amort_expense_gl_id: 'bio_amort_expense_gl_id',
-  fv_gain_gl_id: 'bio_fv_gain_loss_gl_id', fv_loss_gl_id: 'bio_fv_loss_gl_id', writeoff_gl_id: 'bio_writeoff_gl_id',
+  fv_gain_gl_id: 'bio_fv_gain_loss_gl_id', fv_loss_gl_id: 'bio_fv_loss_gl_id', fv_adjustment_gl_id: 'bio_fv_adjustment_gl_id', writeoff_gl_id: 'bio_writeoff_gl_id',
   inventory_gl_id: 'inventory_gl_account', cogs_gl_id: 'cogs_gl_account',
 };
 
@@ -43,6 +43,9 @@ export function validateGroup(kind: string, code: string, name: string, accounts
   if (!name?.trim()) e.push('Enter a group name.');
   for (const f of ACCOUNT_FIELDS) if (has(accounts[f]) && !fieldsOfKind(kind).includes(f)) e.push(`${ACCOUNT_LABELS[f]} does not belong on a ${kind} group.`);
   if (kind === 'BIOLOGICAL' && !has(accounts.asset_gl_id)) e.push('A biological group needs the acquisition cost account.');
+  if (kind === 'BIOLOGICAL' && has(accounts.fv_adjustment_gl_id) && accounts.fv_adjustment_gl_id === accounts.asset_gl_id) {
+    e.push('The fair value adjustment account must be a different account from the acquisition cost account, or be left empty.');
+  }
   if (kind === 'INVENTORY' && !has(accounts.inventory_gl_id)) e.push('An inventory group needs the inventory account.');
   return e;
 }
@@ -88,6 +91,14 @@ export function accountsContradictingGroup(group: { kind: string } & GroupAccoun
     if ((has(given) ? given : null) !== value) bad.push(col);
   }
   return bad;
+}
+
+/**
+ * The changed accounts that the "already charged" lock holds. Naming a fair value adjustment account for the first time is not held (0270): runs record the
+ * account they posted to, so earlier fair value stays in the acquisition account and an exit moves only what reached the new one.
+ */
+export function lockedAccountChanges(before: GroupAccounts, changed: AccountField[]): AccountField[] {
+  return changed.filter((f) => !(f === 'fv_adjustment_gl_id' && !has(before[f])));
 }
 
 /** Group accounts that changed, as labels, for the lock message. */

@@ -13,6 +13,10 @@ import { FeedAlertService } from '../../inventory/feed-alert/feed-alert.service'
 
 // The block on entries for an empty batch is tested on its own (entry-blocked.spec.ts); these suites mock the
 // database read by read, so the extra read is taken out of their way.
+// The data-entry/costing guard is tested on its own (bio-costing-data-entry.spec.ts): no posted costing run here.
+jest.mock('../../finance/bio-costing/bio-costing-data-entry', () => ({
+  assertDayNotCosted: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('./entry-blocked', () => ({
   entryBlockedReason: jest.fn().mockResolvedValue(null),
 }));

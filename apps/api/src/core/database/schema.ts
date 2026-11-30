@@ -1634,6 +1634,8 @@ export const itemMaster = mysqlTable(
     bio_fv_gain_loss_gl_id: varchar('bio_fv_gain_loss_gl_id', { length: 36 }),
     // A fair value LOSS goes here when set (the COA splits "FV Gain - Weaners" from "FV Loss - Weaners"); unset, the loss goes to bio_fv_gain_loss_gl_id too.
     bio_fv_loss_gl_id: varchar('bio_fv_loss_gl_id', { length: 36 }),
+    // 0270: a per-animal fair value adjustment posts here when set, so cost (bio_acquisition_gl_id) and fair value stay apart (BBP-2 S.NO.1, S.NO.5).
+    bio_fv_adjustment_gl_id: varchar('bio_fv_adjustment_gl_id', { length: 36 }),
     bio_writeoff_gl_id: varchar('bio_writeoff_gl_id', { length: 36 }),
     // 0250: the Posting Group this item takes its accounts from (kind BIOLOGICAL for an animal item, INVENTORY for stock). The accounts above are kept in step with it.
     posting_group_id: varchar('posting_group_id', { length: 36 }),
@@ -1719,6 +1721,8 @@ export const itemFairValueRate = mysqlTable(
     }).notNull(),
     cdm_based: boolean('cdm_based').default(false).notNull(),
     costs_to_sell_pct: decimal('costs_to_sell_pct', { precision: 5, scale: 2 }),
+    // 0269: CDM = live weight x dressing %. On a CDM-based rate with a dressing %, expected_weight_kg is the live weight and is converted; null = taken as typed.
+    dressing_pct: decimal('dressing_pct', { precision: 5, scale: 2 }),
     created_by: varchar('created_by', { length: 36 }),
     created_at: timestamp('created_at', { mode: 'string' })
       .defaultNow()
@@ -6733,6 +6737,8 @@ export const bioCostingRun = mysqlTable(
       .default('0.0000')
       .notNull(), // amortisation: sum of charges; fair value: net adjustment
     journal_id: varchar('journal_id', { length: 36 }),
+    // 0270: the account a fair value run debited a gain to (and credited a loss from): the item's adjustment account, else its acquisition account.
+    fv_asset_gl_id: varchar('fv_asset_gl_id', { length: 36 }),
     active_key: varchar('active_key', { length: 120 }), // 0213: profile|period|batch can be 86 characters
     requested_by: varchar('requested_by', { length: 36 }),
     posted_by: varchar('posted_by', { length: 36 }),
@@ -9971,6 +9977,7 @@ export const glPostingGroup = mysqlTable(
     amort_expense_gl_id: varchar('amort_expense_gl_id', { length: 36 }),
     fv_gain_gl_id: varchar('fv_gain_gl_id', { length: 36 }),
     fv_loss_gl_id: varchar('fv_loss_gl_id', { length: 36 }),
+    fv_adjustment_gl_id: varchar('fv_adjustment_gl_id', { length: 36 }), // 0270
     writeoff_gl_id: varchar('writeoff_gl_id', { length: 36 }),
     inventory_gl_id: varchar('inventory_gl_id', { length: 36 }),
     cogs_gl_id: varchar('cogs_gl_id', { length: 36 }),
@@ -9990,6 +9997,7 @@ export const glPostingGroup = mysqlTable(
     amortFk: foreignKey({ columns: [table.amort_expense_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_amort_gl_fk' }).onDelete('restrict'),
     fvGainFk: foreignKey({ columns: [table.fv_gain_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_fv_gain_gl_fk' }).onDelete('restrict'),
     fvLossFk: foreignKey({ columns: [table.fv_loss_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_fv_loss_gl_fk' }).onDelete('restrict'),
+    fvAdjFk: foreignKey({ columns: [table.fv_adjustment_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_fv_adjustment_gl_fk' }).onDelete('restrict'),
     writeoffFk: foreignKey({ columns: [table.writeoff_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_writeoff_gl_fk' }).onDelete('restrict'),
     inventoryFk: foreignKey({ columns: [table.inventory_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_inventory_gl_fk' }).onDelete('restrict'),
     cogsFk: foreignKey({ columns: [table.cogs_gl_id], foreignColumns: [glAccountMaster.gl_account_id], name: 'gl_pg_cogs_gl_fk' }).onDelete('restrict'),

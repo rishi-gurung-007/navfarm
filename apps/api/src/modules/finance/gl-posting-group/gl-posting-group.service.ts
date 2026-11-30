@@ -9,7 +9,7 @@ import { listFilterConditions, runMasterList } from '../../../common/master-list
 import { masterScopeConditions, MasterScope } from '../../../common/master-data-scope';
 import { CreateGlPostingGroupDto, QueryGlPostingGroupDto, UpdateGlPostingGroupDto } from './dto/gl-posting-group.dto';
 import {
-  ACCOUNT_FIELDS, ACCOUNT_LABELS, accountsOfKind, changedAccounts, fieldsOfKind, GroupAccounts, groupFitsItem, itemColumnsFromGroup, validateGroup,
+  ACCOUNT_FIELDS, ACCOUNT_LABELS, accountsOfKind, changedAccounts, fieldsOfKind, GroupAccounts, groupFitsItem, itemColumnsFromGroup, lockedAccountChanges, validateGroup,
 } from './gl-posting-group.rules';
 
 type Group = typeof schema.glPostingGroup.$inferSelect;
@@ -110,10 +110,11 @@ export class GlPostingGroupService {
         const why = groupFitsItem(next, item as any);
         if (why) throw new BadRequestException(`${item.item_code}: ${why}`);
       }
-      const charged = group.kind === 'BIOLOGICAL' ? await this.chargedItems(items.map((i) => i.item_id)) : [];
+      const locked = lockedAccountChanges(pick(group), changed);
+      const charged = group.kind === 'BIOLOGICAL' && locked.length ? await this.chargedItems(items.map((i) => i.item_id)) : [];
       if (charged.length) {
         const codes = items.filter((i) => charged.includes(i.item_id)).map((i) => i.item_code).join(', ');
-        throw new BadRequestException(`The accounts of ${group.group_code} cannot be changed (${changed.map((f) => ACCOUNT_LABELS[f].toLowerCase()).join(', ')}): animals of ${codes} have been charged by a costing run.`);
+        throw new BadRequestException(`The accounts of ${group.group_code} cannot be changed (${locked.map((f) => ACCOUNT_LABELS[f].toLowerCase()).join(', ')}): animals of ${codes} have been charged by a costing run.`);
       }
     }
 

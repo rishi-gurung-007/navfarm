@@ -624,6 +624,8 @@ export function MasterDataTable({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [ratesOpen, setRatesOpen] = useState(false);
+  // Set by the Fair value rates button when the item is not saved as Fair Value yet: the save then reopens it with the rates.
+  const openRatesAfterSaveRef = useRef(false);
   const [qcSpecOpen, setQcSpecOpen] = useState(false);
   // The QC checks typed on a new item, saved with it (a saved item's checks are read and saved through the API).
   const [pendingQcSpec, setPendingQcSpec] = useState<QcSpecRow[]>([]);
@@ -2883,6 +2885,9 @@ export function MasterDataTable({
         await api.put(`${config.apiBase}/${editing[config.idKey]}`, payload);
         forgetOwnOptions();
         setModalOpen(false);
+        if (openRatesAfterSaveRef.current && config.key === 'item') {
+          await reopenWithRates(String(editing[config.idKey]), { ...editing, ...payload });
+        }
         showToast.success(
           isDraftFromTemplate ? 'Created successfully' : 'Updated successfully',
         );
@@ -2894,6 +2899,9 @@ export function MasterDataTable({
         setModalOpen(false);
         showToast.success('Created successfully');
         onCreated?.(created);
+        if (openRatesAfterSaveRef.current && config.key === 'item' && created?.[config.idKey]) {
+          await reopenWithRates(String(created[config.idKey]), created);
+        }
         // The Farm/Shed/Pen filter narrows the list to one parent's children.
         // A location just created under a different parent — most visibly a
         // brand-new root Farm, which has no parent at all — can never match
@@ -2933,7 +2941,30 @@ export function MasterDataTable({
       if (!editing) numbering.refresh();
     } finally {
       setSaving(false);
+      openRatesAfterSaveRef.current = false;
     }
+  };
+
+  /** Reopens a just-saved item for editing with its Fair value rates open: rates are stored against the item, so it must exist first. */
+  const reopenWithRates = async (id: string, fallback: Row) => {
+    let row: Row = fallback;
+    try {
+      row = unwrap<Row>(await api.get(`${config.apiBase}/${id}`)) || fallback;
+    } catch {
+      // the list row will do; the rates dialog needs only the id and code
+    }
+    openEdit(row);
+    setRatesOpen(true);
+  };
+
+  /** The Fair value rates button: opens the rates of an item saved as Fair Value, or saves the item first and then opens them. */
+  const openFairValueRates = async () => {
+    if (editing && editing.bio_costing_method === 'FAIR_VALUE' && !isDraftFromTemplate) {
+      setRatesOpen(true);
+      return;
+    }
+    openRatesAfterSaveRef.current = true;
+    await handleSave();
   };
 
   const handleDelete = async () => {
@@ -5937,13 +5968,19 @@ export function MasterDataTable({
       >
         <div className="flex flex-col gap-4">
           {config.key === 'item' &&
-            editing &&
-            editing.bio_costing_method === 'FAIR_VALUE' && (
+            !readOnly &&
+            (form.bio_costing_method ?? editing?.bio_costing_method) === 'FAIR_VALUE' && (
               <DialogHeaderActions>
                 <button
                   type="button"
-                  onClick={() => setRatesOpen(true)}
-                  className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  onClick={openFairValueRates}
+                  disabled={saving}
+                  title={
+                    editing && editing.bio_costing_method === 'FAIR_VALUE' && !isDraftFromTemplate
+                      ? undefined
+                      : t('fvrSaveFirst')
+                  }
+                  className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
                   style={S.surface}
                 >
                   {t('fvrButton')}

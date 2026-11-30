@@ -444,6 +444,8 @@ export default function GoodsReceiptPanel() {
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  // Set once a save is tried, so the line cells missing a quantity or unit cost turn red.
+  const [showLineErrors, setShowLineErrors] = useState(false);
   // The number the next receipt will get from the Goods Receipt number series. A preview: nothing is drawn
   // until the receipt is saved, so another user saving first takes it.
   const [previewReceiptNo, setPreviewReceiptNo] = useState('');
@@ -573,6 +575,7 @@ export default function GoodsReceiptPanel() {
     });
     setLines([emptyLine()]);
     setFormError('');
+    setShowLineErrors(false);
     setPreviewReceiptNo('');
     setModalOpen(true);
     if (companyId) {
@@ -589,6 +592,7 @@ export default function GoodsReceiptPanel() {
   // reopens the same create form prefilled, saving through PUT on submit.
   const openEdit = async (row: Row) => {
     setFormError('');
+    setShowLineErrors(false);
     try {
       const res = await api.get(`/goods-receipt/${row.receipt_id}`);
       const full = unwrap<Row>(res);
@@ -664,6 +668,14 @@ export default function GoodsReceiptPanel() {
       ? qty * cost
       : null;
   };
+  // Quantity and unit cost are required on every line that has an item, and both must be above zero.
+  const isPositiveNumber = (v: unknown) =>
+    v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) > 0;
+  const qtyInvalid = (line: Row) =>
+    Boolean(line.item_id) && !isPositiveNumber(line.quantity);
+  const rateInvalid = (line: Row) =>
+    Boolean(line.item_id) && !isPositiveNumber(line.rate);
+  const invalidStyle = { ...S.input, borderColor: 'var(--danger)' };
   const receiptTotal = lines.reduce((sum, l) => sum + (lineTotal(l) ?? 0), 0);
   const activeItem = items.find((i) => i.item_id === lines[activeIdx]?.item_id);
   const activeLineTracked = Boolean(
@@ -692,13 +704,21 @@ export default function GoodsReceiptPanel() {
     try {
       if (!header.warehouse_id) throw new Error(t('grpWarehouseRequired'));
       if (!header.posting_date) throw new Error(t('grpPostingDateRequired'));
+      const badQty = lines.findIndex(qtyInvalid);
+      const badRate = lines.findIndex(rateInvalid);
+      if (badQty !== -1 || badRate !== -1) {
+        setShowLineErrors(true);
+        if (badQty !== -1 && (badRate === -1 || badQty <= badRate))
+          throw new Error(t('grpLineQtyRequired', { line: badQty + 1 }));
+        throw new Error(t('grpLineRateRequired', { line: badRate + 1 }));
+      }
       const cleanLines = lines
         .filter((l) => l.item_id && l.quantity && l.uom)
         .map((l) => ({
           item_id: l.item_id,
           quantity: Number(l.quantity),
           uom: l.uom,
-          rate: l.rate ? Number(l.rate) : undefined,
+          rate: Number(l.rate),
           lot_no: l.lot_no ? String(l.lot_no).trim() || undefined : undefined,
           serial_no: l.serial_no
             ? String(l.serial_no).trim() || undefined
@@ -1299,13 +1319,15 @@ export default function GoodsReceiptPanel() {
                     Item Name
                   </TableHead>
                   <TableHead className="h-auto px-3 py-2 w-28 min-w-[105px]">
-                    {t('grpColQty')}
+                    {t('grpColQty')}{' '}
+                    <span style={{ color: 'var(--danger)' }}>*</span>
                   </TableHead>
                   <TableHead className="h-auto px-3 py-2 w-24 min-w-[85px]">
                     {t('grpColUom')}
                   </TableHead>
                   <TableHead className="h-auto px-3 py-2 w-28 min-w-[100px]">
-                    {t('grpColRate')}
+                    {t('grpColRate')}{' '}
+                    <span style={{ color: 'var(--danger)' }}>*</span>
                   </TableHead>
                   <TableHead className="h-auto px-3 py-2 w-32 min-w-[110px] text-right">
                     {t('grpColTotalCost')}
@@ -1382,11 +1404,19 @@ export default function GoodsReceiptPanel() {
                           step="any"
                           placeholder="0"
                           value={line.quantity}
+                          required
+                          aria-required="true"
+                          aria-invalid={showLineErrors && qtyInvalid(line)}
+                          aria-label={`${t('grpColQty')} ${idx + 1}`}
                           onChange={(e) =>
                             setLineField(idx, 'quantity', e.target.value)
                           }
                           className={`${lineInputCls} text-left font-mono [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none`}
-                          style={S.input}
+                          style={
+                            showLineErrors && qtyInvalid(line)
+                              ? invalidStyle
+                              : S.input
+                          }
                         />
                       </TableCell>
                       <TableCell className="px-2 py-1.5 w-24 min-w-[85px]">
@@ -1425,11 +1455,19 @@ export default function GoodsReceiptPanel() {
                           step="any"
                           placeholder="0.00"
                           value={line.rate}
+                          required
+                          aria-required="true"
+                          aria-invalid={showLineErrors && rateInvalid(line)}
+                          aria-label={`${t('grpColRate')} ${idx + 1}`}
                           onChange={(e) =>
                             setLineField(idx, 'rate', e.target.value)
                           }
                           className={`${lineInputCls} text-left font-mono [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none`}
-                          style={S.input}
+                          style={
+                            showLineErrors && rateInvalid(line)
+                              ? invalidStyle
+                              : S.input
+                          }
                         />
                       </TableCell>
                       <TableCell

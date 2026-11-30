@@ -52,10 +52,11 @@ describe('JournalService list: farm and overhead accounts', () => {
     '`journal_line`.`gl_account_id` in (select `gl_account_master`.`gl_account_id` from `gl_account_master` where `gl_account_master`.`account_code` in (?, ?))';
   const FARM_PREDICATE =
     '`journal_line`.`cost_center_id` in (select `cost_center_master`.`cost_center_id` from `cost_center_master` where `cost_center_master`.`cost_center_code` = ?)';
+  const DOCUMENT_ON_FARM = "(`journal_header`.`source_document_type` = 'BATCH' and exists (select 1 from `batch_header` where `batch_header`.`batch_no` = `journal_header`.`source_document_no`";
   const LINE_OF_THIS_JOURNAL =
     'exists (select 1 from `journal_line` where `journal_line`.`journal_id` = `journal_header`.`journal_id`';
 
-  it('asks for one line that is on a listed account and on the farm cost centre, keeping the header filters', async () => {
+  it('asks for one line on a listed account and on the farm cost centre, or a listed-account line in a journal posted from the farm\'s own document', async () => {
     const result = await service.findAll(
       { accountCodes: '4600,4610', farmId: FARM, companyId: 'co-1', status: 'POSTED', dateFrom: '2026-10-25', dateTo: '2026-11-21' },
       'tenant-1',
@@ -63,13 +64,14 @@ describe('JournalService list: farm and overhead accounts', () => {
 
     expect(result).toEqual([ROW]);
     const { sql, params } = where();
-    expect(existsCount(sql)).toBe(1);
     expect(sql).toContain(`${LINE_OF_THIS_JOURNAL} and ${ACCOUNT_PREDICATE} and ${FARM_PREDICATE})`);
+    expect(sql).toContain(DOCUMENT_ON_FARM);
     for (const column of ['tenant_id', 'company_id', 'status']) expect(sql).toContain(`\`journal_header\`.\`${column}\` = ?`);
     expect(sql).toContain('`journal_header`.`deleted_at` is null');
     expect(sql).toContain('`journal_header`.`posting_date` >= ?');
     expect(sql).toContain('`journal_header`.`posting_date` <= ?');
-    expect(params).toEqual(['tenant-1', 'co-1', 'POSTED', '2026-10-25', '2026-11-21', '4600', '4610', 'CC-FRM-1']);
+    expect(params.slice(0, 8)).toEqual(['tenant-1', 'co-1', 'POSTED', '2026-10-25', '2026-11-21', '4600', '4610', 'CC-FRM-1']);
+    expect(params).toContain(FARM);
     // The farm is looked up inside the caller's tenant only.
     const lookup = dialect.sqlToQuery(farmWhere as any);
     expect(lookup.sql).toContain('`location_master`.`tenant_id` = ?');
@@ -86,14 +88,16 @@ describe('JournalService list: farm and overhead accounts', () => {
     expect(farmWhere).toBeUndefined();
   });
 
-  it('filters by the farm alone', async () => {
+  it('filters by the farm alone: a line on its cost centre, or a batch, goods receipt or costing run of the farm', async () => {
     await service.findAll({ farmId: FARM }, 'tenant-1');
 
     const { sql, params } = where();
-    expect(existsCount(sql)).toBe(1);
     expect(sql).toContain(`${LINE_OF_THIS_JOURNAL} and ${FARM_PREDICATE})`);
+    expect(sql).toContain(DOCUMENT_ON_FARM);
+    for (const t of ['batch_header', 'goods_receipt', 'bio_costing_run']) expect(sql).toContain(`from \`${t}\``);
     expect(sql).not.toContain('gl_account');
     expect(params).toContain('CC-FRM-1');
+    expect(params).toContain(FARM);
   });
 
   it('does not look at the lines when neither is given', async () => {

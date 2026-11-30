@@ -6,6 +6,7 @@ import { InventoryLedgerService } from '../../inventory/inventory-ledger/invento
 import { GlPostingService } from '../../finance/journal/gl-posting.service';
 import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-book-value.service';
 import { BioCostingExitService } from '../../finance/bio-costing/bio-costing-exit.service';
+import { BioCostingSchedulerService } from '../../finance/bio-costing/bio-costing-scheduler.service';
 import { NumberSeriesService } from '../../system/number-series/number-series.service';
 import { SchedulerHeaderService } from '../scheduler-header/scheduler-header.service';
 import { AnimalMovementLogService } from '../../piggery/animal-movement-log/animal-movement-log.service';
@@ -15,6 +16,10 @@ import * as schema from '../../../core/database/schema';
 
 // The block on entries for an empty batch is tested on its own (entry-blocked.spec.ts); these suites mock the
 // database read by read, so the extra read is taken out of their way.
+// The data-entry/costing guard is tested on its own (bio-costing-data-entry.spec.ts): no posted costing run here.
+jest.mock('../../finance/bio-costing/bio-costing-data-entry', () => ({
+  assertDayNotCosted: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../batch-daily-data/entry-blocked', () => ({
   entryBlockedReason: jest.fn().mockResolvedValue(null),
 }));
@@ -77,6 +82,10 @@ describe('BatchService', () => {
         {
           provide: AuditLogService,
           useValue: { log: jest.fn().mockResolvedValue({}) },
+        },
+        {
+          provide: BioCostingSchedulerService,
+          useValue: { runAfterDataEntry: jest.fn().mockResolvedValue([]) },
         },
         {
           provide: BioCostingExitService,
@@ -965,6 +974,16 @@ describe('BatchService', () => {
       expect(result.status).toBe('LOCKED');
       expect(mockDbInsert).toHaveBeenCalledWith(schema.batchDataEntryLock);
       expect(onDuplicateKeyUpdate).toHaveBeenCalled();
+      // Once the day is locked, costing is offered the day: it decides whether the day ends a period of an auto-posting item.
+      expect(
+        module.get(BioCostingSchedulerService).runAfterDataEntry,
+      ).toHaveBeenCalledWith('tenant-123', {
+        companyId: animalWiseBatch.company_id,
+        batchId: 'batch-1',
+        date: '2026-09-11',
+        userId: 'user-1',
+      });
+      expect(result).toEqual(expect.objectContaining({ costing: [] }));
     });
 
     // Ruling M6 on the ANIMAL_WISE day post: every draft line defers its own

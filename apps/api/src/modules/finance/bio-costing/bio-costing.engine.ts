@@ -2,7 +2,7 @@
  * The arithmetic of a bio-asset costing run (bio-asset costing, Phase 4). Pure: no database, no clock. Dates are YYYY-MM-DD strings.
  *
  * Where the client's documents decide something it is said so; where they do not it is marked [ours] and awaits the client.
- * The amortisation formula is the BBP's wording, `(carrying amount - residual) x days / total days`; the workbook's own cell, as
+ * The amortisation formula is the BBP's wording, `(carrying amount - residual) x days / days left`, with days left counted in the run's own days so the charge is fixed; the workbook's own cell, as
  * typed, evaluates to `residual x days / total days` (10.68 for its example, not 93.49) and is decision D11. It is ONE function
  * (amortisationAmount), so the client's answer changes one line.
  */
@@ -119,13 +119,32 @@ const skip = (reason: SkipReason, bv: number, extra: Partial<RunLine> = {}): Run
 
 /**
  * D11, in one place. The BBP: "Amortizable Amount = Capitalized carrying amount minus residual value. Period amortization shall be
- * calculated using the configured frequency and eligible number of days." The base is the animal's CURRENT book value over the days
- * that remain, which equals the sheet's constant daily charge while nothing changes and absorbs a capitalised cost or a fair-value
- * change over what is left.
+ * calculated using the configured frequency and eligible number of days." Straight line: what is left to amortise (book value less residual)
+ * over the costing days left in her life, both counted in the same days. While nothing changes this is a FIXED charge every full period
+ * ((cost - residual) / life days x days); a cost capitalised into her later is spread evenly over what is left of her life.
  */
-export function amortisationAmount(bookValue: number, residual: number, days: number, remainingDays: number): number {
-  if (!(remainingDays > 0)) return Math.max(0, bookValue - residual);
-  return ((bookValue - residual) * days) / remainingDays;
+export function amortisationAmount(bookValue: number, residual: number, days: number, lifeDaysLeft: number): number {
+  if (!(lifeDaysLeft > 0)) return Math.max(0, bookValue - residual);
+  return ((bookValue - residual) * days) / lifeDaysLeft;
+}
+
+/**
+ * The costing days from `start` to the last day of life, counted the way a run counts them: each period gives its
+ * frequency days (30 a month) pro rata to the part of it inside the life, or calendar days on the ACTUAL basis. Spreading the amortisable amount
+ * over exactly these days makes the charges add up to it, so the last period is no larger than the others.
+ */
+export function lifeCostingDays(start: string, lifeEnd: string, frequency: string, dayBasis: string): number {
+  const lastDay = addDays(lifeEnd, -1);
+  if (lastDay < start) return 0;
+  if (dayBasis === 'ACTUAL') return daysBetween(start, lifeEnd);
+  const perPeriod = FREQUENCY_DAYS[frequency as Frequency];
+  let total = 0;
+  for (let p = periodFor(frequency, start); p.start <= lastDay; p = periodFor(frequency, addDays(p.end, 1))) {
+    const from = start > p.start ? start : p.start;
+    const to = lastDay < p.end ? lastDay : p.end;
+    total += (perPeriod * (daysBetween(from, to) + 1)) / (daysBetween(p.start, p.end) + 1);
+  }
+  return total;
 }
 
 export interface AmortisationInput {
@@ -163,7 +182,6 @@ export function amortisationLine(i: AmortisationInput): RunLine {
   const windowEnd = period.end < lastDay ? period.end : lastDay;
   const windowDays = daysBetween(windowStart, windowEnd) + 1;
   const periodDays = daysBetween(period.start, period.end) + 1;
-  const remaining = daysBetween(windowStart, lifeEnd);
 
   // The days this run counts: the run's own number if one is enforced; else the client's frequency days (7/30/90/360) for the part
   // of the period inside her window; else the calendar days inside the window.
@@ -171,19 +189,45 @@ export function amortisationLine(i: AmortisationInput): RunLine {
     ? i.daysEnforced
     : terms.day_basis === 'ACTUAL' ? windowDays : (FREQUENCY_DAYS[(terms.run_frequency ?? 'MONTHLY') as Frequency] * windowDays) / periodDays;
 
+  // Days left are counted the way the charge counts days (30 a month on the frequency basis), so while nothing changes every full period is
+  // charged the same fixed amount. Counting them in calendar days (as before) made the charge drift a little each month.
+  const lifeDaysLeft = lifeCostingDays(windowStart, lifeEnd, terms.run_frequency ?? 'MONTHLY', terms.day_basis ?? 'FREQUENCY_DAYS');
   const reachesEnd = windowEnd === lastDay;
-  const raw = reachesEnd ? bv - residual : amortisationAmount(bv, residual, days, remaining);
+  const raw = reachesEnd ? bv - residual : amortisationAmount(bv, residual, days, lifeDaysLeft);
   const charge = r4(Math.min(Math.max(0, raw), bv - residual));
   return {
-    status: 'CHARGED', skip_reason: null, days: r4(days), remaining_days: remaining, book_value_before: r4(bv), residual,
+    status: 'CHARGED', skip_reason: null, days: r4(days), remaining_days: Math.round(lifeDaysLeft), book_value_before: r4(bv), residual,
     charge, book_value_after: r4(bv - charge), ...common,
   };
 }
 
-export interface FairValueRate { expected_weight_kg: number; price_per_kg: number; costs_to_sell_pct: number | null }
+export interface FairValueRate {
+  expected_weight_kg: number;
+  price_per_kg: number;
+  costs_to_sell_pct: number | null;
+  /** The price is per kg of CDM (cold dressed mass), the client's basis. */
+  cdm_based?: boolean | null;
+  /** CDM = live weight x this %. Given on a CDM-based rate, expected_weight_kg is the live weight; left out, the weight is taken as typed. */
+  dressing_pct?: number | null;
+}
 export interface FairValueInput { animal: AnimalFacts; period: Period; bookValueBefore: number; rate: FairValueRate | null }
 
-/** A fair-value line: expected weight x price per kg (less costs to sell where given), against the book value before. */
+/**
+ * The weight a rate's price is applied to. A CDM-based rate with a dressing % turns the live weight into CDM (the client's sheet: 76.9 kg live x 62% =
+ * 47.678 kg CDM at week 18); every other rate prices the weight as typed, so a rate without a dressing % values exactly as it did before.
+ */
+export function pricedWeightKg(rate: FairValueRate): number {
+  const w = Number(rate.expected_weight_kg);
+  const d = rate.dressing_pct == null ? null : Number(rate.dressing_pct);
+  return rate.cdm_based && d != null && d > 0 ? (w * d) / 100 : w;
+}
+
+/** What one head is worth under a rate: priced weight x price per kg, less costs to sell where given. Unrounded. */
+export function fairValuePerHead(rate: FairValueRate): number {
+  return pricedWeightKg(rate) * Number(rate.price_per_kg) * (1 - (rate.costs_to_sell_pct ?? 0) / 100);
+}
+
+/** A fair-value line: priced (CDM) weight x price per kg (less costs to sell where given), against the book value before. */
 export function fairValueLine(i: FairValueInput): RunLine {
   const { animal: a, period } = i;
   const bv = i.bookValueBefore;
@@ -195,8 +239,7 @@ export function fairValueLine(i: FairValueInput): RunLine {
   const common = { costing_start_date: a.costing_start_date };
   if (period.end < a.costing_start_date) return skip('NOT_STARTED', bv, common);
   if (!i.rate) return skip('NO_RATE', bv, common);
-  const gross = i.rate.expected_weight_kg * i.rate.price_per_kg;
-  const fair = r4(gross * (1 - (i.rate.costs_to_sell_pct ?? 0) / 100));
+  const fair = r4(fairValuePerHead(i.rate));
   const adjustment = r4(fair - bv);
   if (Math.abs(adjustment) < TOL) return skip('NO_CHANGE', bv, common);
   return {

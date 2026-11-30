@@ -4,8 +4,9 @@
  *
  *  - periods are due and nothing has been run: WARNING when a person must run them, INFO when the item posts by itself;
  *  - a calculated run waits to be posted: WARNING (the item is paused behind it);
- *  - a period keeps failing: CRITICAL (the scheduler has stopped retrying it).
- * An item with no Costing From date or no dated animal is a setup matter, not a due run: no notice [ours].
+ *  - a period keeps failing: CRITICAL (the scheduler has stopped retrying it);
+ *  - a period is due but its batches' daily data is not entered and locked through its end: WARNING (costing waits for the data).
+ * An item with no dated animal is a setup matter, not a due run: no notice [ours].
  */
 export const BIO_COSTING_ALERT_TYPE = 'BIO_COSTING_DUE';
 
@@ -14,7 +15,11 @@ export interface DueLineFacts {
   item_code: string;
   auto_post: boolean;
   due_periods: string[];
-  blocked: { reason: 'WAITING_TO_POST'; run_no: string | null; period_key: string } | { reason: 'TOO_MANY_FAILURES'; period_key: string; attempts: number; error: string | null } | null;
+  blocked:
+    | { reason: 'WAITING_TO_POST'; run_no: string | null; period_key: string }
+    | { reason: 'TOO_MANY_FAILURES'; period_key: string; attempts: number; error: string | null }
+    | { reason: 'DATA_ENTRY_PENDING'; period_key: string; detail: string }
+    | null;
 }
 
 export interface DueNotice {
@@ -37,7 +42,12 @@ export function dueNotices(lines: DueLineFacts[]): DueNotice[] {
     } else if (l.blocked?.reason === 'TOO_MANY_FAILURES') {
       out.push({
         item_id: l.item_id, severity: 'CRITICAL', title: `Costing run keeps failing: ${l.item_code} ${l.blocked.period_key}`.slice(0, 200),
-        message: `The run for ${l.item_code}, period ${l.blocked.period_key}, failed ${l.blocked.attempts} times and is no longer retried automatically${l.blocked.error ? `: ${l.blocked.error}` : ''}. Open ${WHERE}, fix the cause and use Run due now.`,
+        message: `The run for ${l.item_code}, period ${l.blocked.period_key}, failed ${l.blocked.attempts} times and is no longer retried automatically${l.blocked.error ? `: ${l.blocked.error}` : ''}. Open ${WHERE}, fix the cause and calculate it again.`,
+      });
+    } else if (l.blocked?.reason === 'DATA_ENTRY_PENDING') {
+      out.push({
+        item_id: l.item_id, severity: 'WARNING', title: `Costing waiting for data entry: ${l.item_code} ${l.blocked.period_key}`.slice(0, 200),
+        message: `${l.item_code} is due for costing for ${l.blocked.period_key}, but daily data entry is not complete: ${l.blocked.detail}. Enter and post the daily data through the end of the month; costing runs once it is.`,
       });
     } else if (!l.blocked && l.due_periods.length) {
       const first = l.due_periods[0];

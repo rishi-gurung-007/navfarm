@@ -31,6 +31,13 @@ describe('dueNotices', () => {
     expect(n.message).toContain('paused');
   });
 
+  it('warns that a due month waits for daily data entry, naming the batch', () => {
+    const [n] = dueNotices([line({ due_periods: ['2026-08'], blocked: { reason: 'DATA_ENTRY_PENDING', period_key: '2026-08', detail: 'BATCH-000004 is entered and locked only up to 2026-08-06 (needed through 2026-08-31)' } })]);
+    expect(n.severity).toBe('WARNING');
+    expect(n.title).toBe('Costing waiting for data entry: IMP-F 2026-08');
+    expect(n.message).toContain('BATCH-000004 is entered and locked only up to 2026-08-06');
+  });
+
   it('is critical when a period keeps failing, with the count and the reason', () => {
     const [n] = dueNotices([line({ blocked: { reason: 'TOO_MANY_FAILURES', period_key: '2026-08', attempts: 3, error: 'Reporting period is closed.' } })]);
     expect(n.severity).toBe('CRITICAL');

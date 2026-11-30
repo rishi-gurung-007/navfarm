@@ -6,6 +6,9 @@
  * only INVENTORY/STOCK_TRANSFER edit, so on such a transfer they were a second
  * door around both rules.
  *
+ * /ship and /receive first hand a Store requisition's transfer to the requisition
+ * itself (requisition-route spec); what is left reaches this guard.
+ *
  * The guard runs in the controller handlers, not inside postShipment or
  * postReceipt, because RequisitionService.ship and receive call those methods
  * after making their own checks. A transfer is linked when any of its lines
@@ -37,7 +40,9 @@ function serviceWith(linkedRows: unknown[]) {
     ship: jest.spyOn(service, 'ship').mockResolvedValue({ ok: true } as any),
     receive: jest.spyOn(service, 'receive').mockResolvedValue({ ok: true } as any),
   };
-  return { controller: new StockTransferController(service), posted };
+  // No Store requisition owns the transfer (as with a feed requisition's), so /ship and /receive fall through to the guard.
+  const requisitions = { shipFromTransfer: jest.fn().mockResolvedValue(null), receiveFromTransfer: jest.fn().mockResolvedValue(null) };
+  return { controller: new StockTransferController(service, { get: () => requisitions } as any), posted };
 }
 
 const REQ = { user: { tenantId: 'tenant-1', userId: 'u-1' } };

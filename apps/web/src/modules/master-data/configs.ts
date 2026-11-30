@@ -2801,7 +2801,7 @@ const item: MasterDataConfig = {
     },
     {
       key: 'is_biological_asset',
-      label: 'Biological Asset',
+      label: 'Living Asset',
       type: 'boolean',
       section: 'Identification',
     },
@@ -3129,16 +3129,6 @@ const item: MasterDataConfig = {
       ],
       defaultValue: 'FREQUENCY_DAYS',
       visibleWhen: BIO_ANY,
-      section: BIO_SECTION,
-      ...bioLock,
-    },
-    {
-      key: 'bio_effective_from',
-      label: 'Costing From',
-      type: 'date',
-      visibleWhen: BIO_ANY,
-      helpText:
-        'The date costing should start for this item. The scheduler never catches up before it; an item without one is not scheduled (a run can still be made by hand).',
       section: BIO_SECTION,
       ...bioLock,
     },
@@ -5769,6 +5759,17 @@ const glPostingGroup: MasterDataConfig = {
       visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
     },
     {
+      key: 'fv_adjustment_gl_id',
+      label: 'Fair Value Adjustment Account',
+      type: 'select-entity',
+      searchable: true,
+      entityEndpoint: '/gl-account',
+      entityValueKey: 'gl_account_id',
+      entityLabelKeys: ['account_code', 'account_name'],
+      helpText: 'An asset account apart from acquisition cost: a breeding animal\'s fair value gains and losses are carried here, so cost and fair value stay separate. Leave empty to carry them in the acquisition cost account.',
+      visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
+    },
+    {
       key: 'writeoff_gl_id',
       label: 'Mortality / Impairment Loss Account',
       type: 'select-entity',
@@ -6673,18 +6674,48 @@ export const MASTER_DATA_GROUPS = [
  * by module. Masters not named here still appear; they're appended after, in
  * their existing relative order, so this only pins the front of the list.
  */
-export const MASTER_DATA_NAV_ORDER: string[] = [
-  'location',
-  'number-series',
-  'item',
-  'stage',
-  'breed',
-  'animal',
-  'activity',
-  'reporting-period',
-  'accounting-period',
-  'alert-rule',
+/**
+ * The Farm Master flyout, in categories. It had grown to ~30 masters in one flat list; these headings are
+ * navigation only — `config.group` (the badge on a master's own page) is left as it was. A primary master
+ * not listed here still appears, under "Other", so a new master can never silently drop out of the menu.
+ * The original client order (Locations, Number Series, Items, Stages, Breeds, Animal Register, Activity,
+ * Reporting Periods, Accounting Periods, Alert Rules) is kept inside each category.
+ */
+export const MASTER_DATA_NAV_GROUPS: { label: string; keys: string[] }[] = [
+  { label: 'General Setup', keys: ['location', 'number-series', 'currency', 'reason', 'resource'] },
+  // QC Parameters is not a config-driven master; the layout inserts it right after Items.
+  { label: 'Items & Purchasing', keys: ['item', 'uom', 'supplier'] },
+  {
+    label: 'Livestock & Breeding',
+    keys: [
+      'stage',
+      'breed',
+      'animal',
+      'activity',
+      'breeding-line-setup',
+      'genetic-level-band',
+      'gilt-class-rule',
+      'bcs-scale',
+    ],
+  },
+  {
+    label: 'Finance & Accounting',
+    keys: ['accounting-period', 'gl-account', 'gl-posting-group', 'gl-mapping', 'cost-center', 'budget'],
+  },
+  { label: 'Reporting & Alerts', keys: ['reporting-period', 'kpi-metric', 'alert-rule'] },
+  {
+    label: 'Logistics',
+    keys: ['vehicle', 'driver', 'delivery-zone', 'route', 'freight-rate', 'service-plan', 'logistics-setting'],
+  },
 ];
+
+export const MASTER_DATA_NAV_OTHER_GROUP = 'Other';
+
+export const MASTER_DATA_NAV_ORDER: string[] = MASTER_DATA_NAV_GROUPS.flatMap((g) => g.keys);
+
+export function masterNavGroup(key: string): string {
+  return MASTER_DATA_NAV_GROUPS.find((g) => g.keys.includes(key))?.label ?? MASTER_DATA_NAV_OTHER_GROUP;
+}
 
 export function getConfig(key: string): MasterDataConfig | undefined {
   if (key === 'no-series')

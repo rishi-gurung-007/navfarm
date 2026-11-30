@@ -56,6 +56,7 @@ import { costingConversionChapter } from './demo/chapters/21-costing-conversion'
 import { bbpAlignmentDemoChapter } from './demo/chapters/23-bbp-alignment-demo';
 import { projectCoaChapter, projectFullChapter, projectItemsChapter } from './demo/chapters/22-project-full';
 import { ledgerTypesChapter } from './demo/chapters/17-ledger-types';
+import { reconFiveChapter } from './demo/chapters/24-recon-five';
 import { batchTransfersChapter } from './demo/chapters/10-batch-transfers';
 import { stockTransfersChapter } from './demo/chapters/11-stock-transfers';
 import { mortalityChapter } from './demo/chapters/12-mortality';
@@ -67,17 +68,19 @@ import { COSTING_SCENARIOS } from './demo/costing-scenarios';
 const BATCH_CHAPTERS = new Set(['04-daily-entries', '05-breeding', '06-approvals', '08-bio-asset-exit', '10-batch-transfers', '12-mortality']);
 
 /** Chapters that touch no batch and are safe to run again on a tenant that already has its own batches. */
-const RESUME_SAFE_CHAPTERS = new Set(['09-costing-scenarios', '14-costing-walkthrough', '15-full-flow', '16-costing-test', '17-ledger-types', '18-costing-two-animals', '19-costing-fair-value', '20-costing-frequencies', '21-costing-conversion', '02a-project-coa', '02c-project-items', '22-project-full', '23-bbp-alignment-demo']);
+const RESUME_SAFE_CHAPTERS = new Set(['09-costing-scenarios', '14-costing-walkthrough', '15-full-flow', '16-costing-test', '17-ledger-types', '18-costing-two-animals', '19-costing-fair-value', '20-costing-frequencies', '21-costing-conversion', '02a-project-coa', '02c-project-items', '22-project-full', '23-bbp-alignment-demo', '24-recon-five']);
 
 /** Chapters that run only when named with --chapter=, never as part of a rebuild or a full run. */
-const ON_DEMAND_CHAPTERS = new Set(['14-costing-walkthrough', '15-full-flow', '16-costing-test', '17-ledger-types', '18-costing-two-animals', '19-costing-fair-value', '20-costing-frequencies', '21-costing-conversion', '02a-project-coa', '02c-project-items', '22-project-full', '23-bbp-alignment-demo']);
+const ON_DEMAND_CHAPTERS = new Set(['14-costing-walkthrough', '15-full-flow', '16-costing-test', '17-ledger-types', '18-costing-two-animals', '19-costing-fair-value', '20-costing-frequencies', '21-costing-conversion', '02a-project-coa', '02c-project-items', '22-project-full', '23-bbp-alignment-demo', '24-recon-five']);
 
-const CHAPTERS: DemoChapter[] = [identityChapter, storesAndItemsChapter, costingPricesChapter, inventoryChapter, bioCostingItemsChapter, batchesAndAnimalsChapter, dailyEntriesChapter, breedingChapter, approvalsChapter, feedPlanningChapter, bioAssetExitChapter, batchTransfersChapter, stockTransfersChapter, mortalityChapter, costingScenariosChapter, bioCostingAssignChapter, costingWalkthroughChapter, fullFlowChapter, costingTestChapter, ledgerTypesChapter, costingTwoAnimalsChapter, costingFairValueChapter, costingFrequenciesChapter, costingConversionChapter, projectCoaChapter, projectItemsChapter, projectFullChapter, bbpAlignmentDemoChapter];
+const CHAPTERS: DemoChapter[] = [identityChapter, storesAndItemsChapter, costingPricesChapter, inventoryChapter, bioCostingItemsChapter, batchesAndAnimalsChapter, dailyEntriesChapter, breedingChapter, approvalsChapter, feedPlanningChapter, bioAssetExitChapter, batchTransfersChapter, stockTransfersChapter, mortalityChapter, costingScenariosChapter, bioCostingAssignChapter, costingWalkthroughChapter, fullFlowChapter, costingTestChapter, ledgerTypesChapter, costingTwoAnimalsChapter, costingFairValueChapter, costingFrequenciesChapter, costingConversionChapter, projectCoaChapter, projectItemsChapter, projectFullChapter, bbpAlignmentDemoChapter, reconFiveChapter];
 
 /** The costing scenarios' chapter lists (`--costing-test`, `--costing-two`, `--costing-fv`, `--costing-freq`, `--costing-conv`): the masters and one chapter each. See demo/costing-scenarios.ts. */
 const COSTING_CHAPTER_SETS = new Map(COSTING_SCENARIOS.map((sc) => [sc.flag, new Set(sc.chapters)]));
+/** `--recon-five` (pnpm seed:recon): the masters, the project chart and 12 items, then three GRNs and five animals with nothing else posted. */
+COSTING_CHAPTER_SETS.set('--recon-five', new Set(['identity', '01-stores-and-items', '01b-costing-prices', '02a-project-coa', '02c-project-items', '24-recon-five']));
 
-function parseArgs(argv: string[]): { apply: boolean; chapter?: string; forceOnExisting: boolean; volume: VolumeProfileName; noBatches: boolean; noDailyEntries: boolean; lean: boolean; costingTest: boolean; costingTwo: boolean; costingFv: boolean; costingFreq: boolean; costingConv: boolean; projectFull: boolean } {
+function parseArgs(argv: string[]): { apply: boolean; chapter?: string; forceOnExisting: boolean; volume: VolumeProfileName; noBatches: boolean; noDailyEntries: boolean; lean: boolean; costingTest: boolean; costingTwo: boolean; costingFv: boolean; costingFreq: boolean; costingConv: boolean; projectFull: boolean; reconFive: boolean } {
   let apply = false;
   let chapter: string | undefined;
   let forceOnExisting = false;
@@ -91,6 +94,7 @@ function parseArgs(argv: string[]): { apply: boolean; chapter?: string; forceOnE
   let costingFreq = false;
   let costingConv = false;
   let projectFull = false;
+  let reconFive = false;
   for (const arg of argv) {
     if (arg === '--apply') apply = true;
     else if (arg === '--no-batches') noBatches = true;
@@ -101,6 +105,7 @@ function parseArgs(argv: string[]): { apply: boolean; chapter?: string; forceOnE
     else if (arg === '--costing-freq') costingFreq = true;
     else if (arg === '--costing-conv') costingConv = true;
     else if (arg === '--project-full') projectFull = true;
+    else if (arg === '--recon-five') reconFive = true;
     else if (arg === '--lean') { lean = true; volume = 'lean'; }
     else if (arg === '--force-on-existing') forceOnExisting = true;
     else if (arg.startsWith('--chapter=')) chapter = arg.slice('--chapter='.length);
@@ -110,9 +115,9 @@ function parseArgs(argv: string[]): { apply: boolean; chapter?: string; forceOnE
         throw new Error(`Unknown volume '${value}'. Use one of: ${VOLUME_PROFILES.join(', ')}.`);
       }
       volume = value;
-    } else throw new Error(`Unknown flag: ${arg}. Use --apply, --chapter=<name>, --costing-test, --costing-two, --costing-fv, --costing-freq, --costing-conv, --project-full, --force-on-existing, --no-batches, --no-daily-entries, --lean, --volume=<${VOLUME_PROFILES.join('|')}>.`);
+    } else throw new Error(`Unknown flag: ${arg}. Use --apply, --chapter=<name>, --costing-test, --costing-two, --costing-fv, --costing-freq, --costing-conv, --project-full, --recon-five, --force-on-existing, --no-batches, --no-daily-entries, --lean, --volume=<${VOLUME_PROFILES.join('|')}>.`);
   }
-  return { apply, chapter, forceOnExisting, volume, noBatches, noDailyEntries, lean, costingTest, costingTwo, costingFv, costingFreq, costingConv, projectFull };
+  return { apply, chapter, forceOnExisting, volume, noBatches, noDailyEntries, lean, costingTest, costingTwo, costingFv, costingFreq, costingConv, projectFull, reconFive };
 }
 
 async function resolveTenantDbForGuard(app: Awaited<ReturnType<typeof bootApp>>) {
@@ -133,8 +138,8 @@ const DEMO_TENANT_CODE = 'devco';
 type MySql2MasterDb = MySql2Database<typeof masterSchema>;
 
 async function main() {
-  const { apply, chapter: only, forceOnExisting, volume, noBatches, noDailyEntries, lean, costingTest, costingTwo, costingFv, costingFreq, costingConv, projectFull } = parseArgs(process.argv.slice(2));
-  const scenarioFlag = costingTest ? '--costing-test' : costingTwo ? '--costing-two' : costingFv ? '--costing-fv' : costingFreq ? '--costing-freq' : costingConv ? '--costing-conv' : projectFull ? '--project-full' : null;
+  const { apply, chapter: only, forceOnExisting, volume, noBatches, noDailyEntries, lean, costingTest, costingTwo, costingFv, costingFreq, costingConv, projectFull, reconFive } = parseArgs(process.argv.slice(2));
+  const scenarioFlag = costingTest ? '--costing-test' : costingTwo ? '--costing-two' : costingFv ? '--costing-fv' : costingFreq ? '--costing-freq' : costingConv ? '--costing-conv' : projectFull ? '--project-full' : reconFive ? '--recon-five' : null;
 
   const app = await bootApp();
   const log = (line: string) => console.log(line);

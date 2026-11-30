@@ -1,7 +1,7 @@
 import { withTenantTransaction } from '../../../common/tenant-transaction';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { eq, and, like, isNull, count, sql, inArray, gte, lte } from 'drizzle-orm';
+import { eq, and, like, isNull, count, sql, inArray, gte, lte, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../../core/database/schema';
@@ -355,19 +355,28 @@ export class JournalService {
     if (query.accountCodes || query.farmId) {
       // Both filters must hold on the same line: the rule the GM Dashboard adds overheads up by.
       const line = schema.journalLine;
-      const onLine = [sql`${line.journal_id} = ${schema.journalHeader.journal_id}`];
+      const ofThisJournal = sql`${line.journal_id} = ${schema.journalHeader.journal_id}`;
+      let accountOnLine: SQL | null = null;
       if (query.accountCodes) {
         const account = schema.glAccountMaster;
         const codes = sql.join(query.accountCodes.split(',').map((code) => sql`${code}`), sql`, `);
-        onLine.push(sql`${line.gl_account_id} in (select ${account.gl_account_id} from ${account} where ${account.account_code} in (${codes}))`);
+        accountOnLine = sql`${line.gl_account_id} in (select ${account.gl_account_id} from ${account} where ${account.account_code} in (${codes}))`;
       }
-      if (query.farmId) {
+      if (!query.farmId) {
+        conditions.push(sql`exists (select 1 from ${line} where ${ofThisJournal} and ${accountOnLine})`);
+      } else {
         const farmCode = await this.farmCode(query.farmId, tenantId);
         if (!farmCode) return [];
         const centre = schema.costCenterMaster;
-        onLine.push(sql`${line.cost_center_id} in (select ${centre.cost_center_id} from ${centre} where ${centre.cost_center_code} = ${`CC-${farmCode}`})`);
+        const centreOnLine = sql`${line.cost_center_id} in (select ${centre.cost_center_id} from ${centre} where ${centre.cost_center_code} = ${`CC-${farmCode}`})`;
+        // A journal is the farm's when a line carries the farm's cost centre, or when the document it was posted from belongs to the farm. Few postings
+        // stamp a cost centre (and a farm may have none), so without the second test the farm filter listed nothing at all.
+        const lineOnFarm = sql`exists (select 1 from ${line} where ${sql.join([ofThisJournal, ...(accountOnLine ? [accountOnLine] : []), centreOnLine], sql` and `)})`;
+        const documentOnFarm = this.sourceDocumentOnFarm(query.farmId);
+        conditions.push(accountOnLine
+          ? sql`(${lineOnFarm} or (${documentOnFarm} and exists (select 1 from ${line} where ${ofThisJournal} and ${accountOnLine})))`
+          : sql`(${lineOnFarm} or ${documentOnFarm})`);
       }
-      conditions.push(sql`exists (select 1 from ${line} where ${sql.join(onLine, sql` and `)})`);
     }
 
     const limit = query.limit || 50;
@@ -380,6 +389,26 @@ export class JournalService {
       .orderBy(...journalOrderBy(query.sort, query.dir))
       .limit(limit)
       .offset(offset);
+  }
+
+  /**
+   * The journal was posted from a document of this farm: a batch's posting (the batch's farm), a goods receipt into one of its locations, or a costing run
+   * for one of its batches or animals. A whole-herd run that costs animals on two farms is listed under both.
+   */
+  private sourceDocumentOnFarm(farmId: string): SQL {
+    const H = schema.journalHeader;
+    const L = schema.locationMaster;
+    const B = schema.batchHeader;
+    const G = schema.goodsReceipt;
+    const R = schema.bioCostingRun;
+    const RL = schema.bioCostingRunLine;
+    const A = schema.animalRegister;
+    const farmLocations = sql`select ${L.location_id} from ${L} where ${L.location_id} = ${farmId} or ${L.farm_id} = ${farmId}`;
+    const farmBatches = sql`select ${B.batch_id} from ${B} where ${B.farm_id} = ${farmId}`;
+    const batch = sql`(${H.source_document_type} = 'BATCH' and exists (select 1 from ${B} where ${B.batch_no} = ${H.source_document_no} and ${B.company_id} = ${H.company_id} and ${B.farm_id} = ${farmId}))`;
+    const receipt = sql`(${H.source_document_type} = 'GOODS_RECEIPT' and exists (select 1 from ${G} where ${G.receipt_no} = ${H.source_document_no} and ${G.company_id} = ${H.company_id} and ${G.warehouse_id} in (${farmLocations})))`;
+    const run = sql`(${H.source_document_type} = 'BIO_COSTING_RUN' and exists (select 1 from ${R} where ${R.run_no} = ${H.source_document_no} and ${R.company_id} = ${H.company_id} and (${R.batch_id} in (${farmBatches}) or exists (select 1 from ${RL} where ${RL.run_id} = ${R.run_id} and (${RL.batch_id} in (${farmBatches}) or ${RL.animal_id} in (select ${A.animal_id} from ${A} where ${A.current_location_id} in (${farmLocations})))))))`;
+    return sql`(${batch} or ${receipt} or ${run})`;
   }
 
   private async farmCode(farmId: string, tenantId: string) {

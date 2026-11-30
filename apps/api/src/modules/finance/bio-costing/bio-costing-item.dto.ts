@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsInt, IsNumber, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsInt, IsNumber, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 /** A dated fair-value rate of a biological item: the expected (CDM) weight and the price per kg, optionally from an age and for one farm. */
 export class CreateItemFairValueRateDto {
@@ -11,4 +11,6 @@ export class CreateItemFairValueRateDto {
   @ApiProperty({ description: 'Unit price per kg' }) @Type(() => Number) @IsNumber() @Min(0.000001) price_per_kg: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() cdm_based?: boolean;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) costs_to_sell_pct?: number;
+  @ApiPropertyOptional({ description: 'CDM = live weight x this %; only on a CDM-based rate, whose expected weight is then the live weight' })
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01) @Max(100) dressing_pct?: number;
 }

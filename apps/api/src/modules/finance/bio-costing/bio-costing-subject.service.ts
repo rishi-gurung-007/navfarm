@@ -13,6 +13,8 @@ export interface SubjectRate {
   expected_weight_kg: string;
   price_per_kg: string;
   costs_to_sell_pct: string | null;
+  cdm_based: boolean;
+  dressing_pct: string | null;
 }
 
 /** Loads the item a costing run is made for, as a CostingSubject. See bio-costing-subject.ts. */

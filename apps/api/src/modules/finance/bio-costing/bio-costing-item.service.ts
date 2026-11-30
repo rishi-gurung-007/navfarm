@@ -47,11 +47,15 @@ export class BioCostingItemService {
         ...(item.company_id ? [eq(schema.locationMaster.company_id, item.company_id)] : []), isNull(schema.locationMaster.parent_location_id))).limit(1);
       if (!farm) throw new BadRequestException('That farm is not a farm of this company.');
     }
+    // A dressing % converts a live weight to CDM, so it only means something on a rate whose price is per kg CDM.
+    if (dto.dressing_pct != null && !dto.cdm_based) {
+      throw new BadRequestException('A dressing % converts live weight to CDM, so it needs a CDM-based rate. Tick CDM based, or leave the dressing % empty.');
+    }
     const rate_id = randomUUID();
     await this.db.insert(schema.itemFairValueRate).values({
       rate_id, item_id: itemId, farm_id: dto.farm_id ?? null, age_week_from: dto.age_week_from ?? 0, effective_from: dto.effective_from,
       expected_weight_kg: dto.expected_weight_kg.toString(), price_per_kg: dto.price_per_kg.toString(), cdm_based: dto.cdm_based ?? false,
-      costs_to_sell_pct: dto.costs_to_sell_pct?.toString() ?? null, created_by: userId ?? null,
+      costs_to_sell_pct: dto.costs_to_sell_pct?.toString() ?? null, dressing_pct: dto.dressing_pct?.toString() ?? null, created_by: userId ?? null,
     });
     await this.audit.log({ tenantId, companyId: item.company_id ?? undefined, userId, action: 'CREATE', entityName: 'item_fair_value_rate', entityId: rate_id, newValues: { item_id: itemId, ...dto } });
     return this.listRates(itemId, tenantId);

@@ -46,9 +46,9 @@ export class BioCostingRunController {
 
   @Post('calculate')
   @RequirePermission('FINANCE', 'JOURNAL', 'create')
-  @ApiOperation({ summary: 'Calculate a period for an item: a preview of every animal\'s charge that posts nothing and can be repeated' })
+  @ApiOperation({ summary: 'Calculate a period for an item: a preview of every animal\'s charge that posts nothing and can be repeated; an item set to auto-post is posted at once' })
   async calculate(@Body() dto: CalculateBioCostingRunDto, @Req() req: any) {
-    return { success: true, message: 'Run calculated.', data: await this.runs.calculate(dto, this.tenant(req), req.user?.userId) };
+    return { success: true, message: 'Run calculated.', data: await this.runs.calculateAndAutoPost(dto, this.tenant(req), req.user?.userId) };
   }
 
   @Post('calculate-batch')

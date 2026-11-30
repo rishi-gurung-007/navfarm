@@ -37,6 +37,7 @@ import {
 import { useLanguage } from '@/hooks/useLanguage';
 import type { TranslationKeys } from '@/utils/translations';
 import { formatAmount } from '@/lib/utils';
+import { formatDate } from '@/utils/date-short';
 import { downloadCsvFile } from '@/modules/master-data/utils/master-csv';
 import { buildRunsCsv } from './bio-costing-run-export';
 import {
@@ -106,6 +107,23 @@ const signed = (v: number) =>
 
 type TabKey = 'calculate' | 'history';
 
+/** 27 Nov 2026, 10:19: when a run was calculated, posted or reversed. */
+const formatDateTime = (v: unknown) => {
+  const d = new Date(String(v).replace(' ', 'T'));
+  return Number.isNaN(d.getTime())
+    ? String(v ?? '')
+    : d.toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+function RunFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[11px] font-medium uppercase tracking-wide" style={S.muted}>{label}</dt>
+      <dd className="mt-0.5 truncate text-[13px] font-medium" style={S.primary} title={value}>{value || '—'}</dd>
+    </div>
+  );
+}
+
 /**
  * Finance > Bio-Asset Costing Runs, in two tabs. Calculate: pick a month (and a batch, and one animal if you want to look at her), press Calculate, read what each animal is charged,
  * then Post. Nothing is shown until you calculate. History: every run ever made, filtered, with Reverse. An amortised item and a fair value item are shown differently, because they are
@@ -145,6 +163,9 @@ export default function BioCostingRunsPanel() {
   const [historyMonth, setHistoryMonth] = useState('');
   const [historyMethod, setHistoryMethod] = useState('');
   const [historyStatus, setHistoryStatus] = useState('');
+  const [historyItem, setHistoryItem] = useState('');
+  /** newest: the run made last comes first (what was just done); month: by the month costed, latest first. */
+  const [historySort, setHistorySort] = useState<'newest' | 'month'>('newest');
   const [exporting, setExporting] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPageSize, setHistoryPageSize] = useState(25);
@@ -444,100 +465,39 @@ export default function BioCostingRunsPanel() {
     }
   };
 
-  const runDueNow = async () => {
-    setBusy('calculate');
-    setError('');
-    try {
-      const results =
-        unwrap<Row[]>(await api.post('/bio-costing/runs/run-due', {})) || [];
-      const done = results.filter(
-        (r) => r.outcome === 'CALCULATED' || r.outcome === 'POSTED',
-      ).length;
-      const failed = results.filter((r) => r.outcome === 'FAILED');
-      if (failed.length)
-        setError(
-          failed
-            .map((f) => `${f.item_code} ${f.period_key}: ${f.error}`)
-            .join('; '),
-        );
-      else setMessage(t('bcrRunDueDone', { count: done }));
-      await refresh();
-    } catch (e: any) {
-      setError(e?.message || t('bcrCalculateFailed'));
-    } finally {
-      setBusy('');
-    }
-  };
-
-  /** Other months that need a person: a run waiting to be posted, a period due, or one that keeps failing. Each says which month, and jumps to it. */
-  const attention = useMemo(() => {
-    const out: Array<{
-      key: string;
-      text: string;
-      month: string | null;
-      tone: 'warning' | 'danger';
-    }> = [];
-    for (const d of due) {
-      if (d.blocked?.reason === 'WAITING_TO_POST') {
-        const m = monthOfPeriodKey(d.blocked.period_key);
-        if (m !== month)
-          out.push({
-            key: `w-${d.item_code}`,
-            text: t('bcrWaitingChip', {
-              item: d.item_code,
-              period: d.blocked.period_key,
-            }),
-            month: m,
-            tone: 'warning',
-          });
-      } else if (d.blocked?.reason === 'TOO_MANY_FAILURES') {
-        out.push({
-          key: `f-${d.item_code}`,
-          text: t('bcrFailedRepeatedly', {
-            item: d.item_code,
-            period: d.blocked.period_key,
-            count: d.blocked.attempts,
-            error: d.blocked.error || '',
-          }),
-          month: monthOfPeriodKey(d.blocked.period_key),
-          tone: 'danger',
-        });
-      } else if (!d.blocked && d.due_periods?.length) {
-        const m = monthOfPeriodKey(d.due_periods[0]);
-        if (m !== month)
-          out.push({
-            key: `d-${d.item_code}`,
-            text: t('bcrDueChip', {
-              item: d.item_code,
-              periods: d.due_periods.join(', '),
-            }),
-            month: m,
-            tone: 'warning',
-          });
-      }
-    }
-    return out;
-  }, [due, month, t]);
-
   // ---- History tab ---------------------------------------------------------------------------------------------------
   const history = useMemo(() => {
     const end = historyMonth ? lastDayOf(historyMonth) : '';
+    const made = (r: Row) => String(r.created_at ?? r.posted_at ?? '');
     return runs
       .filter(
         (r) =>
           (!end || (day(r.period_start) <= end && day(r.period_end) >= end)) &&
           (!historyMethod || methodOf(r.method) === historyMethod) &&
-          (!historyStatus || r.status === historyStatus),
+          (!historyStatus || r.status === historyStatus) &&
+          (!historyItem || r.subject_code === historyItem),
       )
-      .sort(
-        (a, b) =>
-          day(b.period_end).localeCompare(day(a.period_end)) ||
-          String(b.run_no).localeCompare(String(a.run_no)),
+      .sort((a, b) =>
+        historySort === 'newest'
+          ? made(b).localeCompare(made(a)) || String(b.run_no).localeCompare(String(a.run_no))
+          : day(b.period_end).localeCompare(day(a.period_end)) || String(b.run_no).localeCompare(String(a.run_no)),
       );
-  }, [runs, historyMonth, historyMethod, historyStatus]);
+  }, [runs, historyMonth, historyMethod, historyStatus, historyItem, historySort]);
+  const historyItems = useMemo(
+    () => [...new Set(runs.map((r) => r.subject_code).filter(Boolean))].sort() as string[],
+    [runs],
+  );
+  const historySummary = useMemo(() => {
+    const count = (st: string) => history.filter((r) => r.status === st).length;
+    const amortisedPosted = history
+      .filter((r) => r.status === 'POSTED' && methodOf(r.method) === 'AMORTIZATION')
+      .reduce((sum, r) => sum + (Number(r.total_charge) || 0), 0);
+    return { runs: history.length, posted: count('POSTED'), waiting: count('CALCULATED'), reversed: count('REVERSED'), failed: count('FAILED'), amortisedPosted };
+  }, [history]);
+  const anyHistoryFilter = !!(historyMonth || historyMethod || historyStatus || historyItem);
 
   // A new filter starts again from the first page; a page past the end (after a Reverse changes the list) falls back to the last.
-  useEffect(() => { setHistoryPage(1); }, [historyMonth, historyMethod, historyStatus, historyPageSize]);
+  useEffect(() => { setHistoryPage(1); }, [historyMonth, historyMethod, historyStatus, historyItem, historySort, historyPageSize]);
   const historyPages = Math.max(1, Math.ceil(history.length / historyPageSize));
   const historyShown = history.slice((Math.min(historyPage, historyPages) - 1) * historyPageSize, Math.min(historyPage, historyPages) * historyPageSize);
 
@@ -608,15 +568,22 @@ export default function BioCostingRunsPanel() {
 
       {tab === 'calculate' && (
         <div className="space-y-6" role="tabpanel">
-          <p className="text-sm" style={S.sub}>
-            {t('bcrPageIntro')}
-          </p>
-
           <section
-            className="space-y-4 rounded-[var(--radius-lg)] border p-5"
+            className="overflow-hidden rounded-[var(--radius-lg)] border"
             style={S.surface}
+            aria-label={t('bcrCalcCardTitle')}
           >
-            <div className="grid gap-4 sm:grid-cols-2">
+            <header className="flex items-start gap-3 border-b px-5 py-4" style={{ ...S.raised, borderColor: 'var(--border)' }}>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border" style={{ ...S.surface, color: 'var(--accent)' }}>
+                <Calculator className="h-4.5 w-4.5" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold" style={S.primary}>{t('bcrCalcCardTitle')}</h2>
+                <p className="mt-0.5 text-xs" style={S.sub}>{t('bcrPageIntro')}</p>
+              </div>
+            </header>
+            <div className="space-y-4 p-5">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <label
                   className="nf-text-label mb-1.5 block"
@@ -733,7 +700,7 @@ export default function BioCostingRunsPanel() {
                   placeholder={t('bcrDaysEnforcedHint')}
                 />
               </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-1">
                 <label
                   className="nf-text-label mb-1.5 block"
                   style={S.muted}
@@ -767,61 +734,8 @@ export default function BioCostingRunsPanel() {
                 {t('bcrCalculate')}
               </Button>
             </div>
+            </div>
           </section>
-
-          {selectedAnimal && (
-            <AnimalCostCard
-              animal={selectedAnimal}
-              stageName={animalStageName}
-              loading={loadingAnimal}
-              ledger={animalLedger}
-            />
-          )}
-
-          {attention.length > 0 && (
-            <section
-              className="rounded-[var(--radius-lg)] border p-4"
-              style={{ ...S.surface, borderColor: 'var(--warning)' }}
-              role="status"
-              aria-label={t('bcrOtherMonths')}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold" style={S.primary}>
-                  {t('bcrOtherMonths')}
-                </h3>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={runDueNow}
-                  disabled={busy !== '' || !canRun}
-                >
-                  {t('bcrRunDue')}
-                </Button>
-              </div>
-              <ul className="mt-3 flex flex-col gap-2">
-                {attention.map((a) => (
-                  <li
-                    key={a.key}
-                    className="flex flex-wrap items-center gap-3 text-sm"
-                    style={
-                      a.tone === 'danger' ? { color: 'var(--danger)' } : S.sub
-                    }
-                  >
-                    <span className="min-w-0 flex-1">{a.text}</span>
-                    {a.month && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setMonth(a.month!)}
-                      >
-                        {t('bcrOpenMonth', { month: monthName(a.month) })}
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
 
           {noticeAndToasts}
 
@@ -984,145 +898,106 @@ export default function BioCostingRunsPanel() {
               )}
             </section>
           )}
+
+          {/* The picked animal's own details come after what the calculation says, so the result is read first. */}
+          {selectedAnimal && (
+            <AnimalCostCard
+              animal={selectedAnimal}
+              stageName={animalStageName}
+              loading={loadingAnimal}
+              ledger={animalLedger}
+            />
+          )}
         </div>
       )}
 
       {tab === 'history' && (
         <div className="space-y-5" role="tabpanel">
-          <section
-            className="grid items-end gap-4 rounded-[var(--radius-lg)] border p-5 sm:grid-cols-4"
-            style={S.surface}
-          >
-            <div>
-              <label
-                className="nf-text-label mb-1.5 block"
-                style={S.muted}
-                htmlFor="bcr-h-month"
-              >
-                {t('bcrColMonth')}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="bcr-h-month"
-                  type="month"
-                  className={`nf-input w-full ${control}`}
-                  value={historyMonth}
-                  onChange={(e) => setHistoryMonth(e.target.value)}
-                />
+          <StatRow columns={5}>
+            <StatCard label={t('bcrSumRuns')} value={String(historySummary.runs)} />
+            <StatCard label={t('bcrSumPosted')} value={String(historySummary.posted)} tone={historySummary.posted ? 'success' : 'default'} />
+            <StatCard label={t('bcrSumWaiting')} value={String(historySummary.waiting)} tone={historySummary.waiting ? 'warning' : 'default'} />
+            <StatCard label={t('bcrSumReversed')} value={String(historySummary.reversed)} />
+            <StatCard label={t('bcrSumAmortisedPosted')} value={formatAmount(historySummary.amortisedPosted)} />
+          </StatRow>
+
+          <section className="rounded-[var(--radius-lg)] border p-5" style={S.surface} aria-label={t('bcrFiltersTitle')}>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold" style={S.primary}>{t('bcrFiltersTitle')}</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => { setHistoryMonth(''); setHistoryMethod(''); setHistoryStatus(''); setHistoryItem(''); }}
+                  disabled={!anyHistoryFilter}
+                >
+                  {t('bcrClearFilters')}
+                </Button>
+                {exportButton(history, `bio-costing-runs_${historyMonth || 'all'}.csv`)}
               </div>
             </div>
-            <div>
-              <label
-                className="nf-text-label mb-1.5 block"
-                style={S.muted}
-                htmlFor="bcr-h-method"
-              >
-                {t('bcrFilterMethod')}
-              </label>
-              <Select
-                id="bcr-h-method"
-                value={historyMethod}
-                onChange={(e) => setHistoryMethod(e.target.value)}
-                className={control}
-              >
-                <option value="">{t('bcrAllFilter')}</option>
-                <option value="AMORTIZATION">
-                  {t('bcrMethodAmortisation')}
-                </option>
-                <option value="FAIR_VALUE">{t('bcrMethodFairValue')}</option>
-              </Select>
+            <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label className="nf-text-label mb-1.5 block" style={S.muted} htmlFor="bcr-h-month">{t('bcrColMonth')}</label>
+                <input id="bcr-h-month" type="month" className={`nf-input w-full ${control}`} value={historyMonth} onChange={(e) => setHistoryMonth(e.target.value)} />
+              </div>
+              <div>
+                <label className="nf-text-label mb-1.5 block" style={S.muted} htmlFor="bcr-h-item">{t('bcrColItem')}</label>
+                <Select id="bcr-h-item" value={historyItem} onChange={(e) => setHistoryItem(e.target.value)} className={control}>
+                  <option value="">{t('bcrAllFilter')}</option>
+                  {historyItems.map((code) => <option key={code} value={code}>{code}</option>)}
+                </Select>
+              </div>
+              <div>
+                <label className="nf-text-label mb-1.5 block" style={S.muted} htmlFor="bcr-h-method">{t('bcrFilterMethod')}</label>
+                <Select id="bcr-h-method" value={historyMethod} onChange={(e) => setHistoryMethod(e.target.value)} className={control}>
+                  <option value="">{t('bcrAllFilter')}</option>
+                  <option value="AMORTIZATION">{t('bcrMethodAmortisation')}</option>
+                  <option value="FAIR_VALUE">{t('bcrMethodFairValue')}</option>
+                </Select>
+              </div>
+              <div>
+                <label className="nf-text-label mb-1.5 block" style={S.muted} htmlFor="bcr-h-status">{t('bcrFilterStatus')}</label>
+                <Select id="bcr-h-status" value={historyStatus} onChange={(e) => setHistoryStatus(e.target.value)} className={control}>
+                  <option value="">{t('bcrAllFilter')}</option>
+                  {['POSTED', 'CALCULATED', 'REVERSED', 'FAILED'].map((st) => <option key={st} value={st}>{statusLabel(st)}</option>)}
+                </Select>
+              </div>
+              <div>
+                <label className="nf-text-label mb-1.5 block" style={S.muted} htmlFor="bcr-h-sort">{t('bcrSortLabel')}</label>
+                <Select id="bcr-h-sort" value={historySort} onChange={(e) => setHistorySort(e.target.value as 'newest' | 'month')} className={control}>
+                  <option value="newest">{t('bcrSortNewest')}</option>
+                  <option value="month">{t('bcrSortByMonth')}</option>
+                </Select>
+              </div>
             </div>
-            <div>
-              <label
-                className="nf-text-label mb-1.5 block"
-                style={S.muted}
-                htmlFor="bcr-h-status"
-              >
-                {t('bcrFilterStatus')}
-              </label>
-              <Select
-                id="bcr-h-status"
-                value={historyStatus}
-                onChange={(e) => setHistoryStatus(e.target.value)}
-                className={control}
-              >
-                <option value="">{t('bcrAllFilter')}</option>
-                {['POSTED', 'CALCULATED', 'REVERSED', 'FAILED'].map((s) => (
-                  <option key={s} value={s}>
-                    {statusLabel(s)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <Button
-              variant="outline"
-              className="h-10"
-              onClick={() => {
-                setHistoryMonth('');
-                setHistoryMethod('');
-                setHistoryStatus('');
-              }}
-              disabled={!historyMonth && !historyMethod && !historyStatus}
-            >
-              {t('bcrClearFilters')}
-            </Button>
+            <p className="mt-3 text-xs" style={S.muted}>{t('bcrExportHint', { count: history.length })}</p>
           </section>
 
           {noticeAndToasts}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs" style={S.muted}>{t('bcrExportHint', { count: history.length })}</p>
-            {exportButton(history, `bio-costing-runs_${historyMonth || 'all'}.csv`)}
-          </div>
-
-          <section
-            className="overflow-hidden rounded-[var(--radius-lg)] border"
-            style={S.surface}
-          >
+          <section className="overflow-hidden rounded-[var(--radius-lg)] border" style={S.surface}>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <TableHeader>
-                  <tr
-                    className="border-b"
-                    style={{ borderColor: 'var(--row-border)' }}
-                  >
+                  <tr className="border-b" style={{ borderColor: 'var(--row-border)' }}>
                     <TableHead className="w-8" />
-                    <TableHead className="whitespace-nowrap">
-                      {t('bcrColRun')}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t('bcrColMonth')}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t('bcrColItem')}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t('bcrColMethod')}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap text-right">
-                      {t('bcrColAnimals')}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap text-right">
-                      {t('bcrTotalCharge')}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t('bcrLineStatus')}
-                    </TableHead>
+                    <TableHead className="whitespace-nowrap">{t('bcrColRun')}</TableHead>
+                    <TableHead className="whitespace-nowrap">{t('bcrColMonth')}</TableHead>
+                    <TableHead className="whitespace-nowrap">{t('bcrColItem')}</TableHead>
+                    <TableHead className="whitespace-nowrap">{t('bcrColMethod')}</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">{t('bcrColAnimals')}</TableHead>
+                    <TableHead className="whitespace-nowrap text-right">{t('bcrTotalCharge')}</TableHead>
+                    <TableHead className="whitespace-nowrap">{t('bcrLineStatus')}</TableHead>
+                    <TableHead className="whitespace-nowrap">{t('bcrColDone')}</TableHead>
                     <TableHead className="w-28" />
                   </tr>
                 </TableHeader>
                 <TableBody>
                   {history.length === 0 ? (
                     <tr>
-                      <TableCell
-                        colSpan={9}
-                        className="py-10 text-center"
-                        style={S.sub}
-                      >
-                        <Inbox
-                          className="mx-auto mb-1.5 h-5 w-5"
-                          style={S.muted}
-                        />
+                      <TableCell colSpan={10} className="py-12 text-center" style={S.sub}>
+                        <Inbox className="mx-auto mb-2 h-6 w-6" style={S.muted} />
                         {t('bcrHistoryEmpty')}
                       </TableCell>
                     </tr>
@@ -1133,118 +1008,68 @@ export default function BioCostingRunsPanel() {
                       const m = monthOfPeriodKey(r.period_key);
                       return (
                         <Fragment key={r.run_id}>
-                          <TableRow>
+                          <TableRow
+                            className="cursor-pointer"
+                            onClick={() => toggleOpen(r.run_id)}
+                            style={isOpen ? { backgroundColor: 'var(--surface-raised)' } : undefined}
+                          >
                             <TableCell>
                               <button
                                 type="button"
                                 className="rounded p-1"
-                                aria-label={
-                                  isOpen
-                                    ? t('bcrHideAnimals')
-                                    : t('bcrShowAnimals')
-                                }
+                                aria-label={isOpen ? t('bcrHideAnimals') : t('bcrShowAnimals')}
                                 aria-expanded={isOpen}
-                                onClick={() => toggleOpen(r.run_id)}
+                                onClick={(e) => { e.stopPropagation(); toggleOpen(r.run_id); }}
                               >
-                                {isOpen ? (
-                                  <ChevronDown className="h-4 w-4" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4" />
-                                )}
+                                {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                               </button>
                             </TableCell>
-                            <TableCell
-                              className="whitespace-nowrap font-mono text-xs"
-                              style={S.primary}
-                            >
-                              {r.run_no}
+                            <TableCell className="whitespace-nowrap font-mono text-xs font-semibold" style={S.primary}>{r.run_no}</TableCell>
+                            <TableCell className="whitespace-nowrap font-medium" style={S.primary}>{m ? monthName(m) : r.period_key}</TableCell>
+                            <TableCell className="whitespace-nowrap" style={S.primary}>
+                              <span className="font-medium">{r.subject_code}</span>
+                              <span className="ml-2 text-xs" style={S.muted}>{batchLabel(r.batch_id)}</span>
                             </TableCell>
-                            <TableCell
-                              className="whitespace-nowrap"
-                              style={S.sub}
-                            >
-                              {m ? monthName(m) : r.period_key}
-                            </TableCell>
-                            <TableCell
-                              className="whitespace-nowrap font-medium"
-                              style={S.primary}
-                            >
-                              {r.subject_code}
-                              <span
-                                className="ml-2 text-xs font-normal"
-                                style={S.muted}
-                              >
-                                {batchLabel(r.batch_id)}
-                              </span>
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap">
-                              <MethodBadge method={method} />
-                            </TableCell>
-                            <TableCell
-                              className="whitespace-nowrap text-right"
-                              style={S.sub}
-                            >
-                              {r.charged_count}/{r.animal_count}
-                            </TableCell>
+                            <TableCell className="whitespace-nowrap"><MethodBadge method={method} /></TableCell>
+                            <TableCell className="whitespace-nowrap text-right" style={S.sub}>{r.charged_count}/{r.animal_count}</TableCell>
                             <TableCell
                               className="whitespace-nowrap text-right font-mono font-semibold"
-                              style={
-                                method === 'FAIR_VALUE' &&
-                                Number(r.total_charge) < 0
-                                  ? { color: 'var(--danger)' }
-                                  : S.primary
-                              }
+                              style={method === 'FAIR_VALUE' && Number(r.total_charge) < 0 ? { color: 'var(--danger)' } : S.primary}
                             >
-                              {method === 'FAIR_VALUE'
-                                ? signed(Number(r.total_charge))
-                                : formatAmount(r.total_charge)}
+                              {method === 'FAIR_VALUE' ? signed(Number(r.total_charge)) : formatAmount(r.total_charge)}
                             </TableCell>
-                            <TableCell className="whitespace-nowrap">
-                              <Badge
-                                variant={STATUS_VARIANT[r.status] || 'neutral'}
-                              >
-                                {statusLabel(r.status)}
-                              </Badge>
-                            </TableCell>
+                            <TableCell className="whitespace-nowrap"><Badge variant={STATUS_VARIANT[r.status] || 'neutral'}>{statusLabel(r.status)}</Badge></TableCell>
+                            <TableCell className="whitespace-nowrap text-xs" style={S.sub}>{(r.status === 'REVERSED' ? r.reversed_at : r.status === 'POSTED' ? r.posted_at : r.created_at) ? formatDateTime(r.status === 'REVERSED' ? r.reversed_at : r.status === 'POSTED' ? r.posted_at : r.created_at) : '—'}</TableCell>
                             <TableCell className="whitespace-nowrap text-right">
                               {r.status === 'POSTED' && (
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => {
-                                    setReason('');
-                                    setReversing(r);
-                                  }}
+                                  onClick={(e) => { e.stopPropagation(); setReason(''); setReversing(r); }}
                                   disabled={busy !== '' || !canRun}
                                 >
-                                  <Undo2 className="mr-1.5 h-3.5 w-3.5" />{' '}
-                                  {t('bcrReverse')}
+                                  <Undo2 className="mr-1.5 h-3.5 w-3.5" /> {t('bcrReverse')}
                                 </Button>
                               )}
                             </TableCell>
                           </TableRow>
                           {isOpen && (
                             <tr>
-                              <td
-                                colSpan={9}
-                                className="border-b p-0"
-                                style={{
-                                  backgroundColor: 'var(--surface-raised)',
-                                  borderColor: 'var(--row-border)',
-                                }}
-                              >
+                              <td colSpan={10} className="border-b p-0" style={{ backgroundColor: 'var(--surface-raised)', borderColor: 'var(--row-border)' }}>
+                                <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-b px-5 py-4 text-xs sm:grid-cols-3 lg:grid-cols-6" style={{ borderColor: 'var(--border)' }}>
+                                  <RunFact label={t('bcrRunPeriod')} value={`${formatDate(day(r.period_start))} – ${formatDate(day(r.period_end))}`} />
+                                  <RunFact label={t('bcrBatch')} value={batchLabel(r.batch_id)} />
+                                  <RunFact label={t('bcrRunTrigger')} value={r.trigger === 'SCHEDULED' ? t('bcrTriggerAuto') : t('bcrTriggerManual')} />
+                                  <RunFact label={t('bcrRunCalculatedAt')} value={r.created_at ? formatDateTime(r.created_at) : ''} />
+                                  <RunFact label={t('bcrRunPostedAt')} value={r.posted_at ? formatDateTime(r.posted_at) : ''} />
+                                  {r.status === 'REVERSED'
+                                    ? <RunFact label={t('bcrRunReversedAt')} value={`${r.reversed_at ? formatDateTime(r.reversed_at) : ''}${r.reverse_reason ? ` · ${r.reverse_reason}` : ''}`} />
+                                    : <RunFact label={t('bcrDescription')} value={r.description || ''} />}
+                                </dl>
                                 {r.status === 'FAILED' && r.error_message && (
-                                  <p
-                                    className="px-4 py-3 text-sm"
-                                    style={{ color: 'var(--danger)' }}
-                                  >
-                                    {r.error_message}
-                                  </p>
+                                  <p className="px-5 py-3 text-sm" style={{ color: 'var(--danger)' }}>{r.error_message}</p>
                                 )}
-                                <RunLinesTable
-                                  method={method}
-                                  lines={details[r.run_id]?.lines}
-                                />
+                                <RunLinesTable method={method} lines={details[r.run_id]?.lines} />
                               </td>
                             </tr>
                           )}

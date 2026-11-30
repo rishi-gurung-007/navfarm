@@ -31,6 +31,26 @@ const report = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("Bio-asset statement: costing sections", () => {
+  it("shows what the fair value movement is made of, under its line, leaving out parts that are nil (gap D)", async () => {
+    (api.get as jest.Mock).mockResolvedValue({ data: report({
+      movements: { acquisitions: 0, growthCapitalization: 0, amortization: 0, fairValueAdjustments: 867, harvestTransfers: 0, disposals: 0, netMovement: 867 },
+      fairValueSplit: { total: { weight_and_head: 540, price: 627, cost_and_exits: -300, first_valuation: 0, not_split: 0 }, lines: [] },
+    }) });
+    render(<BioAssetRollForwardPanel />);
+    expect(within(await screen.findByTestId("fv-split-weight_and_head")).getByText("540.00")).toBeTruthy();
+    expect(within(screen.getByTestId("fv-split-price")).getByText("627.00")).toBeTruthy();
+    expect(within(screen.getByTestId("fv-split-cost_and_exits")).getByText("barfFvSplitCost")).toBeTruthy();
+    expect(screen.queryByTestId("fv-split-first_valuation")).toBeNull();
+    expect(screen.queryByTestId("fv-split-not_split")).toBeNull();
+  });
+
+  it("shows no split when there was no fair value movement", async () => {
+    (api.get as jest.Mock).mockResolvedValue({ data: report() });
+    render(<BioAssetRollForwardPanel />);
+    await screen.findByLabelText("barfByProfileTitle");
+    expect(screen.queryByTestId("fv-split-price")).toBeNull();
+  });
+
   it("shows one row per profile, the animals with no profile apart, and batch-level cost apart", async () => {
     (api.get as jest.Mock).mockResolvedValue({ data: report() });
     render(<BioAssetRollForwardPanel />);

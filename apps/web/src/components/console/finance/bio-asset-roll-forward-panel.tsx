@@ -17,6 +17,15 @@ import { useCompanyCurrency } from "@/hooks/useCompanyCurrency";
 
 type Row = Record<string, any>;
 
+/** The parts of the fair value movement the report splits it into (gap D), in the order they are shown. */
+const FV_SPLIT_KEYS = [
+  ["weight_and_head", "barfFvSplitWeight"],
+  ["price", "barfFvSplitPrice"],
+  ["cost_and_exits", "barfFvSplitCost"],
+  ["first_valuation", "barfFvSplitFirst"],
+  ["not_split", "barfFvSplitNotSplit"],
+] as const;
+
 function unwrap<T = any>(res: any): T {
   return (Array.isArray(res) ? res : res?.data ?? res) as T;
 }
@@ -83,6 +92,7 @@ export default function BioAssetRollForwardPanel() {
       [t("barfCsvGrowthCapitalization"), data.movements.growthCapitalization],
       [t("barfCsvAmortization"), data.movements.amortization],
       [t("barfCsvFairValueAdjustments"), data.movements.fairValueAdjustments],
+      ...FV_SPLIT_KEYS.map(([key, label]) => [`  ${t(label)}`, data.fairValueSplit?.total?.[key] ?? 0]),
       [t("barfCsvHarvestTransfers"), data.movements.harvestTransfers],
       [t("barfCsvDisposals"), data.movements.disposals],
       [t("barfNetPeriodMovements"), data.movements.netMovement],
@@ -268,6 +278,18 @@ export default function BioAssetRollForwardPanel() {
                     {formatCurrency(data.movements.fairValueAdjustments)}
                   </td>
                 </tr>
+                {/* Gap D: what the fair value movement is made of (IAS 41.51; the client's FV Split Analysis). Its parts add up to the line above. */}
+                {Math.abs(Number(data.movements.fairValueAdjustments) || 0) >= 0.005 &&
+                  FV_SPLIT_KEYS.filter(([key]) => Math.abs(Number(data.fairValueSplit?.total?.[key]) || 0) >= 0.005).map(([key, label]) => (
+                    <tr key={key} className="hover:bg-[var(--row-hover)] transition-colors" data-testid={`fv-split-${key}`}>
+                      <td className="py-1.5 pl-14 pr-5 text-xs" style={S.muted}>
+                        {t(label)}
+                      </td>
+                      <td className="px-5 py-1.5 text-right font-mono text-xs" style={S.muted}>
+                        {formatCurrency(Number(data.fairValueSplit.total[key]))}
+                      </td>
+                    </tr>
+                  ))}
                 <tr className="hover:bg-[var(--row-hover)] transition-colors">
                   <td className="px-8 py-2.5" style={S.sub}>
                     {t("barfHarvestTransfersLine")}

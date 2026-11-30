@@ -29,6 +29,16 @@ describe('lotFairValueLine (BBP-2 S.NO.6: cost to week 17, fair value from week 
     expect(l.rate?.costs_to_sell_pct).toBe(10);
   });
 
+  it('prices the CDM weight when the rate is CDM-based with a dressing %, and says which weight it priced', () => {
+    const l = lotFairValueLine(input({ rates: [rate({ cdm_based: true, dressing_pct: 62 })] }));
+    expect(l.fair_value).toBe(372); // 10 head x (30 kg x 62% = 18.6 kg CDM) x 2.00
+    expect(l.fair_value_per_head).toBeCloseTo(37.2, 6);
+    expect(l.rate).toMatchObject({ cdm_based: true, dressing_pct: 62, priced_weight_kg: 18.6, expected_weight_kg: 30 });
+    // without a dressing % the weight is taken as typed, as before
+    expect(lotFairValueLine(input({ rates: [rate({ cdm_based: true })] })).rate).toMatchObject({ priced_weight_kg: 30, dressing_pct: null });
+    expect(lotFairValueLine(input({ rates: [rate({ cdm_based: true })] })).fair_value).toBe(600);
+  });
+
   it('stays at cost until the item\'s start age: week 17 of age, so week 18 is the first fair value month', () => {
     // born 5 Jan: 17 weeks later is 4 May 2026; April is before it, May is in
     expect(lotFairValueLine(input({ period: periodOfKey('MONTHLY', '2026-04')! })).skip_reason).toBe('NOT_STARTED');

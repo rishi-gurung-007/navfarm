@@ -254,17 +254,22 @@ describe("BioCostingRunsPanel", () => {
       expect(screen.queryByText("bcrFairValueHelp")).toBeNull();
     });
 
-    it("pages the animal's ledger, and a later page keeps the running balance of every posting before it", async () => {
+    it("keeps the animal's ledger behind a button, shows it newest first, and each page keeps the running balance of every posting before it", async () => {
       const ledger = Array.from({ length: 30 }, (_, i) => ({ entry_id: `e${i}`, posting_date: `2025-01-${String(i + 1).padStart(2, "0")}`, event: "CONSUMPTION", document_no: "BATCH-000001", cost_amount: "10.0000" }));
       withRuns([], { ledger });
       render(<BioCostingRunsPanel />);
       await pick(/PF-SOW-01/);
       await screen.findByText("bcrAmortisationProgress");
-      expect(screen.getAllByText("BATCH-000001")).toHaveLength(25);
-      expect(screen.getByText("250.00")).toBeTruthy(); // the 25th posting's balance
+      expect(screen.queryAllByText("BATCH-000001")).toHaveLength(0); // hidden until asked for
+      fireEvent.click(screen.getByRole("button", { name: /bcrShowLedger/ }));
+      expect(screen.getAllByText("BATCH-000001")).toHaveLength(10);
+      expect(screen.getByText("300.00")).toBeTruthy(); // newest first: the 30th posting's balance leads
       fireEvent.click(screen.getByRole("button", { name: /next/i }));
-      await waitFor(() => expect(screen.getAllByText("BATCH-000001")).toHaveLength(5));
-      expect(screen.getByText("300.00")).toBeTruthy(); // not 50: the balance carries over from page 1
+      await waitFor(() => expect(screen.getByText("200.00")).toBeTruthy()); // page 2 starts at the 20th posting, its balance carried over
+      fireEvent.click(screen.getByRole("button", { name: /bcrLedgerNewest/ }));
+      await waitFor(() => expect(screen.getByText("10.00", { selector: "td" })).toBeTruthy()); // oldest first, back on page 1
+      fireEvent.click(screen.getByRole("button", { name: /bcrHideLedger/ }));
+      expect(screen.queryAllByText("BATCH-000001")).toHaveLength(0);
     });
 
     it("shows what moved to a litter, so the card's figures add up to the book value", async () => {
@@ -383,37 +388,14 @@ describe("BioCostingRunsPanel", () => {
   });
 
   describe("other months that need attention", () => {
-    const due = [
-      { item_id: "i1", item_code: "IMP-F", auto_post: false, due_periods: ["2026-01", "2026-02"], blocked: null },
-      { item_id: "i3", item_code: "LOC-F", auto_post: false, due_periods: [], blocked: { reason: "WAITING_TO_POST", run_no: "BCR-2026-00007", period_key: "2026-03" } },
-      { item_id: "i4", item_code: "LOC-M", auto_post: false, due_periods: [], blocked: { reason: "TOO_MANY_FAILURES", period_key: "2026-04", attempts: 3, error: "closed" } },
-    ];
-
-    it("lists what is due, waiting to be posted or failing for other months, each with a button to open that month", async () => {
-      withRuns([], { due });
-      render(<BioCostingRunsPanel />);
-      const notice = await screen.findByRole("status", { name: "bcrOtherMonths" });
-      expect(within(notice).getByText("bcrDueChip")).toBeTruthy();
-      expect(within(notice).getByText("bcrWaitingChip")).toBeTruthy();
-      expect(within(notice).getByText("bcrFailedRepeatedly")).toBeTruthy();
-      fireEvent.click(within(notice).getAllByRole("button", { name: /bcrOpenMonth/ })[1]); // the run waiting since March
-      expect((screen.getByLabelText("bcrPeriodDate") as HTMLInputElement).value).toBe("2026-03");
-    });
-
-    it("says nothing about the month on screen, and shows no notice when nothing is owed", async () => {
-      withRuns([], { due: [{ item_id: "i1", item_code: "IMP-F", auto_post: false, due_periods: [lastMonth], blocked: null }] });
+    it("shows no notice or Run due now button, even when other months are owed", async () => {
+      withRuns([], { due: [
+        { item_id: "i3", item_code: "LOC-F", auto_post: false, due_periods: [], blocked: { reason: "WAITING_TO_POST", run_no: "BCR-2026-00007", period_key: "2026-03" } },
+      ] });
       render(<BioCostingRunsPanel />);
       await screen.findByLabelText("bcrBatch");
       expect(screen.queryByRole("status", { name: "bcrOtherMonths" })).toBeNull();
-    });
-
-    it("runs what is due on the button, and reports a failure in words", async () => {
-      withRuns([], { due });
-      (api.post as jest.Mock).mockResolvedValue({ data: [{ item_code: "IMP-F", outcome: "FAILED", period_key: "2026-08", error: "Reporting period is closed." }] });
-      render(<BioCostingRunsPanel />);
-      fireEvent.click(await screen.findByRole("button", { name: "bcrRunDue" }));
-      await waitFor(() => expect(api.post).toHaveBeenCalledWith("/bio-costing/runs/run-due", {}));
-      expect(await screen.findByText(/IMP-F 2026-08: Reporting period is closed/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "bcrRunDue" })).toBeNull();
     });
   });
 });

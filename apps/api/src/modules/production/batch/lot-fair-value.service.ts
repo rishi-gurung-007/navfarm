@@ -107,6 +107,7 @@ export class LotFairValueService {
         ? (await this.db.select().from(schema.itemFairValueRate).where(eq(schema.itemFairValueRate.item_id, item.item_id))).map((r) => ({
             farm_id: r.farm_id, age_week_from: r.age_week_from, effective_from: String(r.effective_from).slice(0, 10),
             expected_weight_kg: Number(r.expected_weight_kg), price_per_kg: Number(r.price_per_kg), costs_to_sell_pct: r.costs_to_sell_pct == null ? null : Number(r.costs_to_sell_pct),
+            cdm_based: !!r.cdm_based, dressing_pct: r.dressing_pct == null ? null : Number(r.dressing_pct),
           }))
         : [];
       const [done] = await this.db

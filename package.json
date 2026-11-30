@@ -37,6 +37,8 @@
     "verify:costing-conv": "pnpm nx run api:db-verify-costing-conv",
     "seed:project": "pnpm nx run api:db-reset-seed-project-full",
     "verify:project": "pnpm nx run api:db-verify-project-full",
+    "seed:recon": "pnpm nx run api:db-reset-seed-recon-five",
+    "verify:recon": "pnpm nx run api:db-verify-recon-five",
     "check:costing": "pnpm nx run api:db-check-costing-all --",
     "seed:full": "pnpm nx run api:db-reset-seed-full",
     "seed:verify": "pnpm nx run api:db-verify-demo-flow",

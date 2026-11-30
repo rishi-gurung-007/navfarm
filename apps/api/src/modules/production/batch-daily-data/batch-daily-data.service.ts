@@ -32,6 +32,7 @@ import { randomUUID } from 'crypto';
 import { ClsService } from 'nestjs-cls';
 import { ModuleRef } from '@nestjs/core';
 import * as schema from '../../../core/database/schema';
+import { assertDayNotCosted } from '../../finance/bio-costing/bio-costing-data-entry';
 import { CreateBatchDailyDataDto } from './dto/batch-daily-data.dto';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
 import { BatchService, type UserContext } from '../batch/batch.service';
@@ -304,6 +305,9 @@ export class BatchDailyDataService {
         );
       }
     }
+
+    // A day a posted costing charge was already made from cannot take new data: reverse the runs first (bio-costing-data-entry.ts).
+    await assertDayNotCosted(this.db, batchId, dto.entry_date, 'post');
 
     // Idempotency guard — CONSUMPTION/OUTPUT/OVERHEAD/RESOURCE/TRANSFER all
     // dispatch a real side effect below (a new inventory_ledger/transaction
