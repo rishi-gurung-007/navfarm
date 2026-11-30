@@ -13,7 +13,7 @@ Both instances run at the same time. The old one keeps its folder, services, por
 **Before you start:** the prefix change must be committed and pushed to GitHub. Without it, `NAVFARM_DB_PREFIX`
 is ignored and the scripts write to the old `nf_` databases.
 
-All commands are for Command Prompt on the server.
+All commands are for **Command Prompt** (cmd) on the server, not PowerShell. Run password prompts one command at a time.
 
 ## Never run on this server
 These drop databases, and with them the tenants of the new instance:
@@ -105,12 +105,17 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 ```
 If a database name is left as `nf_master` or `nf_system`, the API and scripts refuse to start and name the line.
 Delete any `NAVFARM_DB_ALLOWLIST`, `DEV_TENANT_DATABASE`, `DEMO_TENANT_DATABASE`, `TENANT_DB_NAME`, `TENANT_DB`,
-`DATABASE_NAME_TENANT` or `RESEED_SERIES_TENANT_DB` line. Then check, in the same window:
+`DATABASE_NAME_TENANT` or `RESEED_SERIES_TENANT_DB` line. `CORS_ORIGINS` holds only the new address.
+
+**Save, then check the file before going on.** If the prefix line is missing and the database names still say `nf_`,
+nothing refuses them and the new instance works on the old instance's data.
 ```
-findstr /i "ALLOWLIST TENANT_DATABASE TENANT_DB DATABASE_NAME_TENANT" apps\api\.env
+findstr /b "NAVFARM_ DATABASE_NAME SYSTEM_TENANT_DATABASE UPLOADS_DIR KILL_SHEET_UPLOADS_DIR FRONTEND_URL CORS_ORIGINS" apps\api\.env
+findstr /i "ALLOWLIST DEV_TENANT_DATABASE DEMO_TENANT_DATABASE TENANT_DB DATABASE_NAME_TENANT" apps\api\.env
 set | findstr /i "DATABASE TENANT_DB NAVFARM"
 ```
-Both should print nothing.
+The first must show `NAVFARM_DB_PREFIX=nf2_`, `DATABASE_NAME=nf2_master`, `SYSTEM_TENANT_DATABASE=nf2_system` and
+port `2878`, each name once and none of them `nf_`. The other two print nothing. None of these show passwords.
 
 `apps\web\.env.local`:
 ```
@@ -155,6 +160,11 @@ First read where the old service's NSSM is and which account it runs as. Use tha
 sc qc NAVFarm-API
 ```
 ```
+dir C:\navfarm-data2\logs
+```
+The folder must exist, or the service fails to start with `service specific error: 4`. If it is missing, run the
+`mkdir` and `icacls` lines in step 3.
+```
 set NSSM="C:\Tools\NSSM\nssm.exe"
 set ROOT=C:\Users\rishi.gurung\Desktop\ins2\navfarm
 
@@ -179,6 +189,11 @@ sc config NAVFarm2-Web depend= NAVFarm2-API
 net start NAVFarm2-API
 net start NAVFarm2-Web
 ```
+If a service does not start, read the reason in the Windows event log:
+```
+powershell -Command "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='nssm'} -MaxEvents 8 | Format-List TimeCreated,Message"
+```
+(Running `node dist/main.js` by hand while the service is up ends in `EADDRINUSE`; that is expected.)
 
 ## 8. DNS and IIS
 1. GoDaddy DNS for `navfarm.com`: add an `A` record, name `test2-app`, value `103.234.185.14`.
@@ -195,7 +210,13 @@ notepad C:\inetpub\navfarm2\web.config
 4. Add a second binding: `https`, port 443, host name `test2-app.navfarm.com`, tick Require Server Name Indication,
    certificate `Navfarm New 2026-27` (the `*.navfarm.com` wildcard covers it).
 
-ARR's "Enable proxy" setting is server-wide and already on.
+Give each binding its host name before starting the site: a port 80 binding without one collides with other sites and
+the site stays stopped. ARR's "Enable proxy" setting is server-wide and already on.
+
+Test IIS and the certificate without waiting for DNS:
+```
+curl.exe --resolve test2-app.navfarm.com:443:127.0.0.1 https://test2-app.navfarm.com/api/v1/health
+```
 
 ## 9. Check
 ```
@@ -206,7 +227,8 @@ powershell -Command "Invoke-RestMethod https://test-app.navfarm.com/api/v1/healt
 findstr /c:"Master Database" C:\navfarm-data2\logs\api-out.log
 "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -u root -p -e "SELECT tenant_code, db_name FROM nf2_master.tenant_master"
 ```
-All four health checks must answer, the last being the old instance. The log must show `/nf2_master`, and every
+All four health checks must answer, the last being the old instance. Just after the DNS record is added, the server
+itself may still say the name cannot be resolved while `nslookup` finds it; check from outside the server instead. The log must show `/nf2_master`, and every
 `db_name` must start with `nf2_`. Then sign in at `https://test2-app.navfarm.com`. A tenant created on the new instance
 must not exist on the old one: a health check alone cannot tell the two APIs apart.
 
