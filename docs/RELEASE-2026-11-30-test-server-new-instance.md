@@ -1,7 +1,14 @@
 # Test server: second NAVFarm instance (`nf2_` databases)
 
-The old instance is put on hold, not removed. Its folder, services and `nf_…` databases stay as they are.
-The new instance runs from `C:\Users\rishi.gurung\Desktop\ins2\navfarm` on the same ports, domain and IIS site.
+Both instances run at the same time. The old one keeps its folder, services, ports, address and `nf_…` databases.
+
+| | Old (unchanged) | New |
+|---|---|---|
+| Address | `test-app.navfarm.com` | `test2-app.navfarm.com` |
+| API / web port | 2877 / 3002 | 2878 / 3003 |
+| Databases | `nf_…` | `nf2_…` |
+| Services | `NAVFarm-API`, `NAVFarm-Web` | `NAVFarm2-API`, `NAVFarm2-Web` |
+| Files | `C:\navfarm-data` | `C:\navfarm-data2` |
 
 **Before you start:** the prefix change must be committed and pushed to GitHub. Without it, `NAVFARM_DB_PREFIX`
 is ignored and the scripts write to the old `nf_` databases.
@@ -36,15 +43,21 @@ Check the dump finished:
 findstr /c:"Dump completed" C:\navfarm-backups\nf-before-nf2.sql
 ```
 
-## 2. Put the old instance on hold
+## 2. Check the new ports are free and the old instance is up
 ```
-net stop NAVFarm-Web
-net stop NAVFarm-API
-sc config NAVFarm-Web start= demand
-sc config NAVFarm-API start= demand
+netstat -ano | findstr ":2878 :3003"
+sc query NAVFarm-API
+sc query NAVFarm-Web
 ```
-If a service is already stopped, `net stop` says so; carry on. `start= demand` keeps a reboot from starting the old
-instance on the same ports. The space after `start=` is required.
+`netstat` should print nothing; if a port is taken, choose another and use it everywhere below. Both services should be
+`RUNNING`. If they were stopped earlier:
+```
+sc config NAVFarm-API start= auto
+sc config NAVFarm-Web start= auto
+net start NAVFarm-API
+net start NAVFarm-Web
+```
+The server now runs two of everything and the build needs memory on top. Check Task Manager has a few GB free first.
 
 ## 3. Code and folders
 ```
@@ -74,11 +87,11 @@ NAVFARM_DB_PREFIX=nf2_
 DATABASE_NAME=nf2_master
 SYSTEM_TENANT_DATABASE=nf2_system
 NAVFARM_API_HOST=127.0.0.1
-NAVFARM_API_PORT=2877
+NAVFARM_API_PORT=2878
 UPLOADS_DIR=C:\navfarm-data2\uploads
 KILL_SHEET_UPLOADS_DIR=C:\navfarm-data2\kill-sheets
-FRONTEND_URL=https://test-app.navfarm.com
-CORS_ORIGINS=https://test-app.navfarm.com
+FRONTEND_URL=https://test2-app.navfarm.com
+CORS_ORIGINS=https://test2-app.navfarm.com
 JWT_SECRET=<new value>
 ENCRYPTION_KEY=<new, different value>
 DEV_TENANT_CODE=devco
@@ -102,9 +115,11 @@ Both should print nothing.
 `apps\web\.env.local`:
 ```
 NAVFARM_API_MODE=proxy
-NAVFARM_API_UPSTREAM_URL=http://127.0.0.1:2877
+NAVFARM_API_UPSTREAM_URL=http://127.0.0.1:2878
 NAVFARM_API_TIMEOUT_MS=15000
 ```
+**This file must be right before the build.** The web build records the API port; without it the new site would use the
+old instance's API and data. If you change it later, rebuild the web.
 
 ## 5. Build and create the databases
 ```
@@ -154,7 +169,7 @@ sc config NAVFarm2-API depend= MySQL84
 
 %NSSM% install NAVFarm2-Web "C:\Program Files\nodejs\node.exe"
 %NSSM% set NAVFarm2-Web AppDirectory "%ROOT%\apps\web"
-%NSSM% set NAVFarm2-Web AppParameters "node_modules\next\dist\bin\next start -H 127.0.0.1 -p 3002"
+%NSSM% set NAVFarm2-Web AppParameters "node_modules\next\dist\bin\next start -H 127.0.0.1 -p 3003"
 %NSSM% set NAVFarm2-Web AppStdout "C:\navfarm-data2\logs\web-out.log"
 %NSSM% set NAVFarm2-Web AppStderr "C:\navfarm-data2\logs\web-error.log"
 %NSSM% set NAVFarm2-Web AppExit Default Restart
@@ -165,29 +180,44 @@ net start NAVFarm2-API
 net start NAVFarm2-Web
 ```
 
-## 8. Check
+## 8. DNS and IIS
+1. GoDaddy DNS for `navfarm.com`: add an `A` record, name `test2-app`, value `103.234.185.14`.
+2. Make the new site's folder and copy the old proxy rule:
 ```
-powershell -Command "Invoke-RestMethod http://127.0.0.1:2877/api/v1/health"
-powershell -Command "Invoke-RestMethod http://127.0.0.1:3002/api/v1/health"
+mkdir C:\inetpub\navfarm2
+copy C:\inetpub\navfarm\web.config C:\inetpub\navfarm2\web.config
+notepad C:\inetpub\navfarm2\web.config
+```
+   Change `3002` to `3003` and save. If the old folder has no `web.config`, the rule is stored elsewhere: stop and check
+   the old site's URL Rewrite screen. Never edit the old site's rule.
+3. IIS Manager, Sites, Add Website: name `Navfarm2`, path `C:\inetpub\navfarm2`, binding `http`, port 80, host name
+   `test2-app.navfarm.com`.
+4. Add a second binding: `https`, port 443, host name `test2-app.navfarm.com`, tick Require Server Name Indication,
+   certificate `Navfarm New 2026-27` (the `*.navfarm.com` wildcard covers it).
+
+ARR's "Enable proxy" setting is server-wide and already on.
+
+## 9. Check
+```
+powershell -Command "Invoke-RestMethod http://127.0.0.1:2878/api/v1/health"
+powershell -Command "Invoke-RestMethod http://127.0.0.1:3003/api/v1/health"
+powershell -Command "Invoke-RestMethod https://test2-app.navfarm.com/api/v1/health"
 powershell -Command "Invoke-RestMethod https://test-app.navfarm.com/api/v1/health"
 findstr /c:"Master Database" C:\navfarm-data2\logs\api-out.log
 "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -u root -p -e "SELECT tenant_code, db_name FROM nf2_master.tenant_master"
 ```
-The log must show `/nf2_master`, and every `db_name` must start with `nf2_`. Then sign in in a browser.
+All four health checks must answer, the last being the old instance. The log must show `/nf2_master`, and every
+`db_name` must start with `nf2_`. Then sign in at `https://test2-app.navfarm.com`. A tenant created on the new instance
+must not exist on the old one: a health check alone cannot tell the two APIs apart.
 
-## Roll back
+## Take the new instance down
 ```
 net stop NAVFarm2-Web
 net stop NAVFarm2-API
 sc config NAVFarm2-API start= demand
 sc config NAVFarm2-Web start= demand
-sc config NAVFarm-API start= auto
-sc config NAVFarm-Web start= auto
-net start NAVFarm-API
-net start NAVFarm-Web
 ```
-The old databases were never written, so there is nothing to restore. Check the old services' code version before
-relying on them: they run whatever was last built in the old folder.
+Then stop the `Navfarm2` site in IIS Manager. The old instance is not involved.
 
 ## Later updates to the new instance
 Back up the `nf2_` databases, `git pull --ff-only`, `pnpm install --frozen-lockfile`, build both, then

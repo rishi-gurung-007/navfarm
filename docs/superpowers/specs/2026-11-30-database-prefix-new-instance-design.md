@@ -2,6 +2,10 @@
 
 Date: 30 Nov 2026. Short design, awaiting Rishi's approval.
 
+**Revised later on 30 Nov (Rishi):** the old instance keeps running beside the new one. The new one therefore uses
+ports 2878/3003 and `test2-app.navfarm.com`; this replaces the stop-and-reuse-ports server setup below. The code
+design is unchanged. The runbook is current.
+
 ## Intent
 Run a new NAVFarm instance on the latest code on the test server. The old instance is put on hold, not
 deleted, and its databases stay untouched. The new instance gets new tenants; no data is carried over.
