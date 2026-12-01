@@ -71,7 +71,8 @@ const vehicle: MasterDataConfig = {
     { key: 'capacity_bags', label: 'Capacity Bags', type: 'number', required: true, visibleWhen: { anyOf: [{ key: 'vehicle_type', equals: 'BAGGED_FEED' }] }, hideStoredWhenHidden: true, helpText: 'How many bags fit on the deck.' },
     { key: 'capacity_tonnes', label: 'Capacity Tonnes', type: 'number', step: '0.001', helpText: 'The truck\'s rated payload. Asked of every type; leave it blank if it is not on the papers.' },
     { key: 'compartments', label: 'Compartments', type: 'number' },
-    { key: 'odometer_km', label: 'Odometer KM', type: 'number', step: '0.1' },
+    // Returned trips and completed work orders move it, so an edit sends it only when it was changed here.
+    { key: 'odometer_km', label: 'Odometer KM', type: 'number', step: '0.1', sendOnlyWhenChanged: true },
     { key: 'remarks', label: 'Remarks', type: 'textarea' },
   ],
 };

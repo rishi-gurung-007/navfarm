@@ -203,6 +203,33 @@ describe('WorkOrderService', () => {
     });
   });
 
+  // Final review (1 Dec): a plan of another truck would be completed and change nothing for this one.
+  describe('a work order takes only a service plan of its truck', () => {
+    const plans = () => [
+      { plan_id: 'p-1', tenant_id: 't1', company_id: company, plan_name: 'Feed truck service', vehicle_id: null, vehicle_type: 'BULK_FEED', is_active: true, deleted_at: null },
+      { plan_id: 'p-live', tenant_id: 't1', company_id: company, plan_name: 'Livestock service', vehicle_id: null, vehicle_type: 'LIVESTOCK', is_active: true, deleted_at: null },
+      { plan_id: 'p-other', tenant_id: 't1', company_id: company, plan_name: 'Other truck service', vehicle_id: 'v-9', vehicle_type: 'BULK_FEED', is_active: true, deleted_at: null },
+    ];
+    beforeEach(() => rows.set(schema.logisticsServicePlan, plans()));
+
+    it.each([
+      ['p-live', 'Livestock service is not a service plan of ABC 123.'],
+      ['p-other', 'Other truck service is not a service plan of ABC 123.'],
+    ])('create refuses %s', async (planId, message) => {
+      await expect(service.create(body({ plan_id: planId }), 't1')).rejects.toThrow(message);
+      expect(woInserts()).toHaveLength(0);
+    });
+
+    it('update refuses changing to one, and does not re-judge the stored plan on a title edit', async () => {
+      rows.set(schema.logisticsWorkOrder, [order({ plan_id: 'p-1' })]);
+      await expect(service.update('wo-1', { plan_id: 'p-live' }, 't1')).rejects.toThrow('Livestock service is not a service plan of ABC 123.');
+      expect(updates).toHaveLength(0);
+      rows.set(schema.logisticsWorkOrder, [order({ plan_id: 'p-live' })]);
+      await service.update('wo-1', { title: 'New title' }, 't1');
+      expect(updates.filter((u) => u.table === schema.logisticsWorkOrder)).toHaveLength(1);
+    });
+  });
+
   describe('update', () => {
     it('reschedules a SCHEDULED work order', async () => {
       rows.set(schema.logisticsWorkOrder, [order()]);
@@ -416,6 +443,23 @@ describe('WorkOrderService', () => {
         'Odometer must be a number of km, zero or more.',
       );
       expect(inserts).toHaveLength(0);
+    });
+  });
+
+  // Final review (1 Dec): a user with only the Maintenance grant must still be able to fill the pickers.
+  describe('form options', () => {
+    it("lists the caller's company's active trucks, plans and service workshops, with the picker fields only", async () => {
+      useFarmScope(cls, { companyId: company, farmId: null, lobId: null, restricted: false });
+      const options = await service.formOptions('t1');
+      expect(options.vehicles).toEqual([{ vehicle_id: 'v-1', registration_no: 'ABC 123', vehicle_type: 'BULK_FEED' }]);
+      expect(options.plans).toEqual([
+        { plan_id: 'p-1', plan_name: '10,000 km service', vehicle_id: null, vehicle_type: 'BULK_FEED', interval_km: null, interval_days: null },
+      ]);
+      expect(options.workshops).toEqual([{ supplier_id: 's-1', supplier_name: 'Workshop One' }]);
+      expect(lastWhere.get(schema.logisticsVehicle)!.sql).toContain('`logistics_vehicle`.`is_active`');
+      expect(lastWhere.get(schema.logisticsServicePlan)!.sql).toContain('`logistics_service_plan`.`is_active`');
+      expect(lastWhere.get(schema.supplierMaster)!.sql).toContain('`supplier_master`.`is_active`');
+      expect(lastWhere.get(schema.supplierMaster)!.params).toContain('SERVICES');
     });
   });
 

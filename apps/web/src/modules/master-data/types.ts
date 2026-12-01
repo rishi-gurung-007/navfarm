@@ -52,6 +52,11 @@ export interface MasterDataField {
   /** With visibleWhen: stay hidden on edit even when the record already holds a value (it is kept, not sent). */
   hideStoredWhenHidden?: boolean;
   /**
+   * On edit, send only a value that differs from the one the record opened with. For a figure the system also writes
+   * (a truck's odometer), so saving the form does not put back what it was when the form opened.
+   */
+  sendOnlyWhenChanged?: boolean;
+  /**
    * Edited in a stacked dialog opened from a button in the record dialog's header, not in the form grid. Still part
    * of the form state and payload. `true` = the "KPIs & Alerts" dialog; a string names another dialog (and button).
    */

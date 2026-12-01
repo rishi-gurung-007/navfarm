@@ -67,22 +67,39 @@ function voucherState(v: Row, t: T): string {
   return String(v.status);
 }
 
-/** The masters the forms pick from; a master the user may not read leaves its picker empty. */
-function useMasters() {
-  const [masters, setMasters] = useState<{ vehicles: Row[]; plans: Row[]; workshops: Row[] }>({ vehicles: [], plans: [], workshops: [] });
+type Masters = { vehicles: Row[]; plans: Row[]; workshops: Row[]; error: string };
+
+/**
+ * What the forms pick from, under the screen's own Maintenance grant: the vehicle, service-plan and supplier masters
+ * need grants of their own. A refusal is kept, so an empty picker says why.
+ */
+function useMasters(): Masters {
+  const [masters, setMasters] = useState<Masters>({ vehicles: [], plans: [], workshops: [], error: '' });
   useEffect(() => {
     let live = true;
-    const read = (path: string) => api.get(path).then(listOf).catch(() => [] as Row[]);
-    void Promise.all([
-      read('/logistics/vehicle?isActive=true&limit=200'),
-      read('/logistics/service-plan?isActive=true&limit=200'),
-      read('/supplier?isActive=true&vendorType=SERVICES&limit=200'),
-    ]).then(([vehicles, plans, workshops]) => live && setMasters({ vehicles, plans, workshops }));
+    api
+      .get('/logistics/work-order/form-options')
+      .then((res) => {
+        const o = unwrap<Partial<Masters>>(res) ?? {};
+        if (live) setMasters({ vehicles: o.vehicles ?? [], plans: o.plans ?? [], workshops: o.workshops ?? [], error: '' });
+      })
+      .catch((err) => live && setMasters((m) => ({ ...m, error: errorText(err) })));
     return () => {
       live = false;
     };
   }, []);
   return masters;
+}
+
+/** A truck's own plans, or its type's, as the server judges them (work-order.service.ts assertPlanOfTruck). */
+const appliesTo = (plan: Row, truck: Row) =>
+  plan.vehicle_id ? plan.vehicle_id === truck.vehicle_id : plan.vehicle_type === truck.vehicle_type;
+
+/** The plans offered for the chosen truck: none before one is chosen; all for a truck the list no longer has. */
+function plansForTruck(masters: Masters, vehicleId: string): Row[] {
+  if (!vehicleId) return [];
+  const truck = masters.vehicles.find((v) => v.vehicle_id === vehicleId);
+  return truck ? masters.plans.filter((p) => appliesTo(p, truck)) : masters.plans;
 }
 
 /**
@@ -113,6 +130,7 @@ export function WorkOrdersScreen() {
         value={tab}
         onChange={setTab}
       />
+      <FormError error={masters.error} />
       {tab === 'orders' ? (
         <OrderList canCreate={canCreate} masters={masters} onOpen={setSelectedId} />
       ) : (
@@ -128,7 +146,7 @@ function OrderList({
   onOpen,
 }: {
   canCreate: boolean;
-  masters: { vehicles: Row[]; plans: Row[]; workshops: Row[] };
+  masters: Masters;
   onOpen: (id: string) => void;
 }) {
   const { t } = useLanguage();
@@ -327,7 +345,7 @@ function OrderForm({
   onClose,
   onSaved,
 }: {
-  masters: { vehicles: Row[]; plans: Row[]; workshops: Row[] };
+  masters: Masters;
   order?: Row;
   onClose: () => void;
   onSaved: (order: Row) => void;
@@ -345,7 +363,10 @@ function OrderForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (patch: Partial<typeof f>) => setF((prev) => ({ ...prev, ...patch }));
-  const plans = withStored(masters.plans, 'plan_id', 'plan_name', order?.plan_id, order?.plan_name);
+  const plans = withStored(plansForTruck(masters, f.vehicle_id), 'plan_id', 'plan_name', order?.plan_id, order?.plan_name);
+  /** Another truck drops a plan that is not its own. */
+  const chooseTruck = (vehicle_id: string) =>
+    set({ vehicle_id, ...(plansForTruck(masters, vehicle_id).some((p) => p.plan_id === f.plan_id) ? {} : { plan_id: '' }) });
   const workshops = withStored(masters.workshops, 'supplier_id', 'supplier_name', order?.workshop_supplier_id, order?.workshop_name);
 
   const save = async () => {
@@ -388,7 +409,7 @@ function OrderForm({
           {order ? (
             <input id="wo-form-vehicle" type="text" className="nf-input" readOnly value={String(order.vehicle_no ?? '')} />
           ) : (
-            <VehicleSelect id="wo-form-vehicle" vehicles={masters.vehicles} value={f.vehicle_id} onChange={(v) => set({ vehicle_id: v })} />
+            <VehicleSelect id="wo-form-vehicle" vehicles={masters.vehicles} value={f.vehicle_id} onChange={chooseTruck} />
           )}
         </Labelled>
         <Labelled id="wo-form-title" label={t('woTitleCol')}>
@@ -453,7 +474,7 @@ function RecordServiceForm({
   onClose,
   onSaved,
 }: {
-  masters: { vehicles: Row[]; plans: Row[] };
+  masters: Masters;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -486,12 +507,19 @@ function RecordServiceForm({
       <FormError error={error} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Labelled id="wo-rec-vehicle" label={t('woTruck')}>
-          <VehicleSelect id="wo-rec-vehicle" vehicles={masters.vehicles} value={f.vehicle_id} onChange={(v) => set({ vehicle_id: v })} />
+          <VehicleSelect
+            id="wo-rec-vehicle"
+            vehicles={masters.vehicles}
+            value={f.vehicle_id}
+            onChange={(vehicle_id) =>
+              set({ vehicle_id, ...(plansForTruck(masters, vehicle_id).some((p) => p.plan_id === f.plan_id) ? {} : { plan_id: '' }) })
+            }
+          />
         </Labelled>
         <Labelled id="wo-rec-plan" label={t('woPlan')}>
           <select id="wo-rec-plan" className="nf-input nf-select" value={f.plan_id} onChange={(e) => set({ plan_id: e.target.value })}>
             <option value="" />
-            {masters.plans.map((p) => (
+            {plansForTruck(masters, f.vehicle_id).map((p) => (
               <option key={p.plan_id} value={p.plan_id}>
                 {p.plan_name}
               </option>
@@ -539,7 +567,7 @@ function WorkOrderDetail({
 }: {
   id: string;
   canEdit: boolean;
-  masters: { vehicles: Row[]; plans: Row[]; workshops: Row[] };
+  masters: Masters;
   onBack: () => void;
 }) {
   const { t } = useLanguage();

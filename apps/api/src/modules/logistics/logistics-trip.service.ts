@@ -53,6 +53,7 @@ const OVERRIDABLE: TripStatus[] = ['DRAFT', 'PLANNED', 'CONFIRMED'];
 const IN_MAINTENANCE_STATUS = 'Vehicle is In maintenance.';
 const NO_VEHICLE = 'Vehicle is not available in this company.';
 const MOVED_ON = 'This trip has moved on since it was opened; open it again before confirming it.';
+const MOVED_ON_DEPARTURE = 'This trip has moved on since it was opened; open it again before it leaves.';
 const OVERRIDE_CLEARED = { service_override_vehicle_id: null, service_override_reason: null, service_override_by: null, service_override_at: null };
 
 /** What the planner says the load is (Ruling, 12 Nov): the truck type, and the measure its capacity is in. */
@@ -916,9 +917,7 @@ export class LogisticsTripService {
    */
   private async assertFitToConfirm(trip: Row, truck: Row | null | undefined) {
     if (!trip.vehicle_id) return;
-    if (!truck) throw new NotFoundException(NO_VEHICLE);
-    // The trip was given another truck after this one was locked.
-    if (truck.vehicle_id !== trip.vehicle_id) throw new BadRequestException(MOVED_ON);
+    this.assertLockedTruck(trip, truck, MOVED_ON);
     const R = schema.logisticsRoute;
     const [route] = trip.route_id
       ? await this.db.select().from(R).where(and(eq(R.route_id, trip.route_id), eq(R.tenant_id, trip.tenant_id))).for('share')
@@ -930,7 +929,25 @@ export class LogisticsTripService {
     if (reasons.length) throw new BadRequestException(`${truck.registration_no}: ${reasons.join(' ')}`);
   }
 
-  /** Writes one status step. Callers have already decided the step is allowed; to CONFIRMED they pass the locked truck. */
+  /** The trip's truck was locked by the caller; it must still be the trip's truck. */
+  private assertLockedTruck(trip: Row, truck: Row | null | undefined, movedOn: string): asserts truck is Row {
+    if (!truck) throw new NotFoundException(NO_VEHICLE);
+    // The trip was given another truck after this one was locked.
+    if (truck.vehicle_id !== trip.vehicle_id) throw new BadRequestException(movedOn);
+  }
+
+  /**
+   * At departure (by hand or by shipment): a truck in the workshop does not leave, though its trip was confirmed before
+   * the work started. Only a running work order stops it; bookings and overdue service are judged up to Confirm.
+   */
+  private async assertNotInWorkshop(trip: Row, truck: Row | null | undefined) {
+    if (!trip.vehicle_id) return;
+    this.assertLockedTruck(trip, truck, MOVED_ON_DEPARTURE);
+    const running = await this.maintenance.runningWorkOrderOf(truck.vehicle_id, trip.tenant_id);
+    if (running) throw new BadRequestException(`${truck.registration_no}: In maintenance (${running.work_order_no}).`);
+  }
+
+  /** Writes one status step. Callers have already decided the step is allowed; to CONFIRMED and IN_TRANSIT they pass the locked truck. */
   private async applyMove(
     trip: Row, to: TripStatus,
     opts: { at?: string | null; hq?: string; reason?: string; onlyFrom?: TripStatus; truck?: Row | null }, user?: any,
@@ -946,6 +963,10 @@ export class LogisticsTripService {
         throw new BadRequestException('A trip to Colcom needs the HQ approval reference before it is confirmed.');
       if (given) set.hq_approval_ref = given.slice(0, 100);
       await this.assertFitToConfirm(trip, opts.truck);
+    }
+    if (to === 'IN_TRANSIT') await this.assertNotInWorkshop(trip, opts.truck);
+    const checked = to === 'CONFIRMED' || to === 'IN_TRANSIT';
+    if (checked) {
       // Guarded on what was checked: the status, and the truck (assign may have changed it while this waited).
       where.push(eq(T.status, trip.status));
       if (trip.vehicle_id) where.push(eq(T.vehicle_id, trip.vehicle_id));
@@ -955,7 +976,7 @@ export class LogisticsTripService {
     if (to === 'CLOSED') set.closed_at = localNow();
     const [res] = await this.db.update(T).set(set as never).where(and(...where));
     const missed = (res as { affectedRows?: number } | undefined)?.affectedRows === 0;
-    if (to === 'CONFIRMED' && missed) throw new BadRequestException(MOVED_ON);
+    if (checked && missed) throw new BadRequestException(to === 'CONFIRMED' ? MOVED_ON : MOVED_ON_DEPARTURE);
     // A guarded move that found the trip already moved on changes nothing, and logs nothing.
     if (opts.onlyFrom && missed) return trip;
     const after = { ...trip, ...set };
@@ -970,9 +991,10 @@ export class LogisticsTripService {
     if (to === 'CLOSED') throw new BadRequestException("Submit the trip's costs to close it.");
     const at = dto.at ? naive(dto.at) : null;
     if (dto.at && !at) throw new BadRequestException('The time must be a local date and time (YYYY-MM-DDTHH:mm).');
-    // CONFIRMED re-checks the truck's maintenance and RETURNED adds to its odometer: both lock the truck, and it must
-    // be locked before the transaction's first plain read and before the trip row. Its id is read first, outside.
-    const truckId = to === 'CONFIRMED' || to === 'RETURNED' ? (await this.loadTrip(id, tenantId)).vehicle_id ?? null : null;
+    // CONFIRMED and IN_TRANSIT check the truck's maintenance and RETURNED adds to its odometer: all lock the truck, and
+    // it must be locked before the transaction's first plain read and before the trip row. Its id is read first, outside.
+    const locksTruck = to === 'CONFIRMED' || to === 'IN_TRANSIT' || to === 'RETURNED';
+    const truckId = locksTruck ? (await this.loadTrip(id, tenantId)).vehicle_id ?? null : null;
     return withTenantTransaction(this.cls, async () => {
       const truck = truckId ? await this.lockTruck(truckId, tenantId) : null;
       const trip = await this.loadTrip(id, tenantId);
@@ -1128,17 +1150,17 @@ export class LogisticsTripService {
       if (!trip) throw new NotFoundException('Trip not found.');
       this.assertLive(trip);
       if (trip.status === 'DRAFT') throw new BadRequestException('Assign a vehicle and a driver to this trip before it ships.');
-      if (trip.status === 'PLANNED') {
-        // Confirming re-checks maintenance (Phase 5). This runs inside the shipment's transaction, which has made plain
-        // reads already, so its snapshot is older than this point: the truck is locked first (before the trip row),
-        // then the trip is read again with a locking read, and the check itself uses locking reads — all current.
+      if (trip.status === 'PLANNED' || trip.status === 'CONFIRMED') {
+        // Confirming and leaving both check maintenance (Phase 5). This runs inside the shipment's transaction, which
+        // has made plain reads already, so its snapshot is older than this point: the truck is locked first (before the
+        // trip row), then the trip is read again with a locking read, and the checks use locking reads — all current.
         const truck = trip.vehicle_id ? await this.lockTruck(trip.vehicle_id, tenantId) : null;
         trip = await this.tripById(tripId, tenantId, true);
         if (!trip) throw new NotFoundException('Trip not found.');
         this.assertLive(trip);
         if (trip.status === 'PLANNED') trip = await this.applyMove(trip, 'CONFIRMED', { truck }, userPayload);
+        if (trip.status === 'CONFIRMED') trip = await this.applyMove(trip, 'IN_TRANSIT', { truck }, userPayload);
       }
-      if (trip.status === 'CONFIRMED') trip = await this.applyMove(trip, 'IN_TRANSIT', {}, userPayload);
       return trip;
     });
   }

@@ -68,6 +68,18 @@ export class MaintenanceChecksService {
     return vehicle;
   }
 
+  /**
+   * The work order this truck is in the workshop on, or null: the departure check. A locking read, so it sees a work
+   * order started after the caller's snapshot; the caller holds the truck's lock, which a start also takes.
+   */
+  async runningWorkOrderOf(vehicleId: string, tenantId: string): Promise<{ work_order_no: string } | null> {
+    const W = schema.logisticsWorkOrder;
+    const rows = await this.db.select().from(W)
+      .where(and(eq(W.tenant_id, tenantId), eq(W.vehicle_id, vehicleId), eq(W.status, 'IN_PROGRESS'), isNull(W.deleted_at)))
+      .for('share');
+    return (rows as Row[]).find((o) => o.vehicle_id === vehicleId && o.status === 'IN_PROGRESS') as { work_order_no: string } ?? null;
+  }
+
   /** Live plans of these companies, with their decimals as numbers. */
   private async plansOf(companyIds: (string | null)[], tenantId: string, current = false): Promise<(PlanFacts & { company_id: string | null })[]> {
     const P = schema.logisticsServicePlan;

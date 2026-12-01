@@ -310,12 +310,20 @@ describe('Task 5 — (d) a PLANNED or CONFIRMED trip: the TO ships, takes the tr
     expect(updatesOf(schema.logisticsTrip)).toHaveLength(0);
   });
 
-  it('Phase 5: a CONFIRMED trip ships without the maintenance re-check', async () => {
+  it('Phase 5: a CONFIRMED trip does not ship while its truck is in the workshop', async () => {
     const queues = withTrip(shipmentQueues(TRIPPED), { ...TRIP, status: 'CONFIRMED' }, TRIPPED);
     queues.set(schema.logisticsWorkOrder, [[{ work_order_no: 'WO-000001', vehicle_id: 'v-1', status: 'IN_PROGRESS' }]]);
+    const { service, as, updatesOf } = setup(queues);
+    await expect(as(() => service.postShipment('tr-1', shipBody, 'tenant-1', ADMIN))).rejects.toThrow('In maintenance (WO-000001).');
+    expect(updatesOf(schema.logisticsTrip)).toHaveLength(0);
+  });
+
+  it('Phase 5: a CONFIRMED trip with no running work order ships', async () => {
+    const queues = withTrip(shipmentQueues(TRIPPED), { ...TRIP, status: 'CONFIRMED' }, TRIPPED);
+    queues.set(schema.logisticsWorkOrder, [[]]);
     const { service, as, selects, updatesOf } = setup(queues);
     await as(() => service.postShipment('tr-1', shipBody, 'tenant-1', ADMIN));
-    expect(selects(schema.logisticsWorkOrder)).toBe(0);
+    expect(selects(schema.logisticsWorkOrder)).toBe(1);
     expect(updatesOf(schema.logisticsTrip).map((u) => u.status)).toEqual(['IN_TRANSIT']);
   });
 });

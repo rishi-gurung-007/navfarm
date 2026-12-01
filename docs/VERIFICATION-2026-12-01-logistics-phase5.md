@@ -79,3 +79,22 @@ CANCELLED after the checks (so it does not hold the truck on 05/12); TR-000110 D
   account or base currency; two people booking, starting or assigning one truck at once (the rollback and race checks
   are the implementer's scratch-database runs, not repeated here).
 - Km grace, "due soon", and overdue by km beyond a km grace.
+
+## After the final review: four fixes (same day)
+1. A trip does not leave (by hand or by shipment) while its truck has a work order in progress. Only a running order
+   stops departure; bookings and overdue service are judged up to Confirm. This goes beyond the design, which names
+   Confirm; Rishi approved it.
+2. Booking or changing a work order refuses a service plan that is not the truck's.
+3. The forms' pickers come from `GET /logistics/work-order/form-options` (MAINTENANCE view); a refusal is shown.
+4. The vehicle form sends the odometer on edit only when it was changed.
+
+Tests after the fixes: API 419 suites / 5642 tests and web 191 suites / 1610 tests passed; typecheck (4 projects)
+passed after a type error in a new test was fixed (that spec was then re-run: 50 passed). Web lint: 103 errors before
+and after; warnings 1627 → 1628.
+
+Live, API rebuilt, `nf_ccc`, calls that write no business data: `form-options` 200 (VER-T01, "VER 10k Service", no
+service workshops); booking VER-LV02 with VER-T01's plan → 400 "VER 10k Service is not a service plan of VER-LV02.";
+work-order count and last update unchanged.
+
+**Not proven live:** the departure refusal (needs a new confirmed trip and a started work order), the screens, a
+Maintenance-only non-admin using the pickers, and the vehicle form's odometer behaviour in a browser.

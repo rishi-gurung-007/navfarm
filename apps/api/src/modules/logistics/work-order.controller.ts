@@ -41,6 +41,12 @@ export class WorkOrderController {
     return { data: await this.orders.serviceStatus(query, req.user.tenantId) };
   }
 
+  /** The forms' pickers, under the MAINTENANCE grant alone. Declared before ':id', as service-status is. */
+  @Get('form-options') @RequirePermission('LOGISTICS', 'MAINTENANCE', 'view')
+  async formOptions(@Req() req: any) {
+    return { data: await this.orders.formOptions(req.user.tenantId) };
+  }
+
   @Post() @RequirePermission('LOGISTICS', 'MAINTENANCE', 'create')
   async create(@Body() body: Record<string, any>, @Req() req: any) {
     return { data: await this.orders.create(body as never, req.user.tenantId, req.user) };

@@ -972,13 +972,63 @@ describe('LogisticsTripService', () => {
         expect(seen.slice(lock + 1).indexOf('logistics_trip:update')).toBeLessThan(seen.slice(lock + 1).indexOf('logistics_work_order:share'));
         expect(tripUpdates().map((u) => u.set.status)).toEqual(['CONFIRMED', 'IN_TRANSIT']);
       });
+    });
 
-      it('a CONFIRMED trip ships without a re-check', async () => {
-        rows.set(schema.logisticsTrip, [planned({ status: 'CONFIRMED' })]);
-        rows.set(schema.logisticsWorkOrder, [order()]);
+    // Final review (1 Dec; Rishi: "fix all four"): a repair started after Confirm must still keep the truck home.
+    describe('a truck in the workshop does not leave', () => {
+      const confirmed = () => light({ status: 'CONFIRMED', vehicle_id: 'v-1', driver_id: 'dr-1' });
+      const running = () => order({ status: 'IN_PROGRESS' });
+      const refusal = 'ABC 123: In maintenance (WO-000001).';
+
+      it('refuses IN_TRANSIT by hand while a work order is in progress', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        rows.set(schema.logisticsWorkOrder, [running()]);
+        await expect(service.move('trip-1', { to: 'IN_TRANSIT' }, 't1')).rejects.toThrow(refusal);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('refuses a shipment on a CONFIRMED trip the same way', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        rows.set(schema.logisticsWorkOrder, [running()]);
+        await expect(service.onShipped('trip-1', 't1')).rejects.toThrow(refusal);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('only a running order stops departure: a booking or an overdue service was judged at Confirm', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService, order()]);
         await service.onShipped('trip-1', 't1');
         expect(tripUpdates().map((u) => u.set.status)).toEqual(['IN_TRANSIT']);
-        expect(reads.some((r) => r.table === schema.logisticsWorkOrder || r.table === schema.logisticsVehicle)).toBe(false);
+      });
+
+      it('by hand: locks the truck first, reads the work orders with a current read, and guards the update', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        await service.move('trip-1', { to: 'IN_TRANSIT' }, 't1');
+        const seen = inTransaction();
+        expect(seen[0]).toBe('logistics_vehicle:update');
+        expect(seen).toEqual(expect.arrayContaining(['logistics_work_order:share']));
+        const i = db.update.mock.calls.map((c: unknown[]) => c[0]).lastIndexOf(schema.logisticsTrip);
+        const q = render(db.update.mock.results[i].value.set.mock.results[0].value.where.mock.calls[0][0]);
+        expect(q.params).toEqual(expect.arrayContaining(['trip-1', 'v-1', 'CONFIRMED']));
+      });
+
+      it("a shipment locks the truck before it re-reads the trip and the work orders", async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        await service.onShipped('trip-1', 't1');
+        const seen = inTransaction();
+        const lock = seen.indexOf('logistics_vehicle:update');
+        expect(lock).toBeGreaterThanOrEqual(0);
+        const after = seen.slice(lock + 1);
+        expect(after.indexOf('logistics_trip:update')).toBeGreaterThanOrEqual(0);
+        expect(after.indexOf('logistics_work_order:share')).toBeGreaterThan(after.indexOf('logistics_trip:update'));
+      });
+
+      it('refuses departure when the guarded update finds the trip moved on', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        affected.set(schema.logisticsTrip, 0);
+        await expect(service.move('trip-1', { to: 'IN_TRANSIT' }, 't1')).rejects.toThrow(/moved on/);
+        expect(audit.log).not.toHaveBeenCalled();
       });
     });
 

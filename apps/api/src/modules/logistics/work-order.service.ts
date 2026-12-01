@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, count, desc, eq, inArray, isNull, sql, SQL } from 'drizzle-orm';
+import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
@@ -178,6 +179,34 @@ export class WorkOrderService {
     }));
   }
 
+  /**
+   * What the work-order forms pick from: the caller's company's active trucks, service plans and service workshops, with
+   * the picker fields only. Served here so the MAINTENANCE grant is enough; the masters need their own grants.
+   */
+  async formOptions(tenantId: string) {
+    const V = schema.logisticsVehicle;
+    const P = schema.logisticsServicePlan;
+    const S = schema.supplierMaster;
+    const own = (companyId: AnyMySqlColumn) => restrictedScopeConditions(farmScope(this.cls), { companyId });
+    const vehicles: Row[] = await this.db.select().from(V)
+      .where(and(eq(V.tenant_id, tenantId), eq(V.is_active, true), isNull(V.deleted_at), ...own(V.company_id)))
+      .orderBy(asc(V.registration_no));
+    const plans: Row[] = await this.db.select().from(P)
+      .where(and(eq(P.tenant_id, tenantId), eq(P.is_active, true), isNull(P.deleted_at), ...own(P.company_id)))
+      .orderBy(asc(P.plan_name));
+    const workshops: Row[] = await this.db.select().from(S)
+      .where(and(eq(S.tenant_id, tenantId), eq(S.is_active, true), eq(S.vendor_type, 'SERVICES'), isNull(S.deleted_at), ...own(S.company_id)))
+      .orderBy(asc(S.supplier_name));
+    return {
+      vehicles: vehicles.map((v) => ({ vehicle_id: v.vehicle_id, registration_no: v.registration_no, vehicle_type: v.vehicle_type })),
+      plans: plans.map((p) => ({
+        plan_id: p.plan_id, plan_name: p.plan_name, vehicle_id: p.vehicle_id ?? null, vehicle_type: p.vehicle_type ?? null,
+        interval_km: p.interval_km ?? null, interval_days: p.interval_days ?? null,
+      })),
+      workshops: workshops.map((s) => ({ supplier_id: s.supplier_id, supplier_name: s.supplier_name })),
+    };
+  }
+
   // ── Checks ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   private async assertPlan(planId: string, companyId: string | null, tenantId: string): Promise<Row> {
@@ -187,6 +216,12 @@ export class WorkOrderService {
       .limit(1);
     if (!plan) throw new BadRequestException('Service plan is not available in this company.');
     return plan;
+  }
+
+  /** A truck is tracked on its own plans, or its type's: any other would be completed and change nothing for it. */
+  private assertPlanOfTruck(plan: Row, vehicle: Row) {
+    const applies = plan.vehicle_id ? plan.vehicle_id === vehicle.vehicle_id : plan.vehicle_type === vehicle.vehicle_type;
+    if (!applies) throw new BadRequestException(`${plan.plan_name} is not a service plan of ${vehicle.registration_no}.`);
   }
 
   private async assertWorkshop(supplierId: string, companyId: string | null, tenantId: string) {
@@ -271,7 +306,7 @@ export class WorkOrderService {
       // First, before anything is read: a second booking or a trip assign of this truck waits here.
       const vehicle = await this.checks.lockVehicle(vehicleId, tenantId);
       const companyId = vehicle.company_id ?? null;
-      if (planId) await this.assertPlan(planId, companyId, tenantId);
+      if (planId) this.assertPlanOfTruck(await this.assertPlan(planId, companyId, tenantId), vehicle);
       if (workshopId) await this.assertWorkshop(workshopId, companyId, tenantId);
       await this.assertNoTripClash(vehicle, fields.planned_start, fields.planned_end, tenantId);
 
@@ -302,7 +337,8 @@ export class WorkOrderService {
       });
       const planId = has('plan_id') ? optionalId(dto.plan_id) : before.plan_id ?? null;
       const workshopId = has('workshop_supplier_id') ? optionalId(dto.workshop_supplier_id) : before.workshop_supplier_id ?? null;
-      if (planId && planId !== before.plan_id) await this.assertPlan(planId, before.company_id ?? null, tenantId);
+      if (planId && planId !== before.plan_id)
+        this.assertPlanOfTruck(await this.assertPlan(planId, before.company_id ?? null, tenantId), vehicle);
       if (workshopId && workshopId !== before.workshop_supplier_id) await this.assertWorkshop(workshopId, before.company_id ?? null, tenantId);
       // Only a move of the dates is a new booking: a title edit is not refused for a trip planned around it since.
       if (fields.planned_start !== day(before.planned_start) || fields.planned_end !== day(before.planned_end))
@@ -391,9 +427,8 @@ export class WorkOrderService {
       if (!vehicle) throw new NotFoundException('Vehicle is not available in this company.');
       const companyId = vehicle.company_id ?? null;
       const plan = await this.assertPlan(planId, companyId, tenantId);
-      // A starting point only for a plan the truck is tracked on: its own, or its type's.
-      const applies = plan.vehicle_id ? plan.vehicle_id === vehicle.vehicle_id : plan.vehicle_type === vehicle.vehicle_type;
-      if (!applies) throw new BadRequestException(`${plan.plan_name} is not a service plan of ${vehicle.registration_no}.`);
+      // A starting point only for a plan the truck is tracked on.
+      this.assertPlanOfTruck(plan, vehicle);
 
       const id = randomUUID();
       const values = {

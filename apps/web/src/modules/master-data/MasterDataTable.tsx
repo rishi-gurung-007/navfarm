@@ -2729,6 +2729,11 @@ export function MasterDataTable({
         }
         if (v === '' || v === undefined || v === null) continue;
         if (f.type === 'number') v = Number(v);
+        if (f.sendOnlyWhenChanged && editing) {
+          const opened = editing[f.key];
+          const stored = opened !== undefined && opened !== null && opened !== '';
+          if (stored && (f.type === 'number' ? Number(opened) === v : String(opened) === String(v))) continue;
+        }
         if (f.type === 'json') {
           try {
             v = JSON.parse(v);

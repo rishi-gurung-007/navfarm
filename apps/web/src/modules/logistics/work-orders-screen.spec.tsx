@@ -60,11 +60,22 @@ const status = [
     ],
   },
 ];
+const byType = { vehicle_id: null, vehicle_type: 'BULK_FEED' };
 const plans = [
-  { plan_id: 'p-1', plan_name: '10,000 km service', interval_km: '10000.0', interval_days: null },
-  { plan_id: 'p-2', plan_name: 'Annual service', interval_km: null, interval_days: 365 },
-  { plan_id: 'p-3', plan_name: 'Brake check', interval_km: '5000.0', interval_days: 90 },
+  { plan_id: 'p-1', plan_name: '10,000 km service', ...byType, interval_km: '10000.0', interval_days: null },
+  { plan_id: 'p-2', plan_name: 'Annual service', ...byType, interval_km: null, interval_days: 365 },
+  { plan_id: 'p-3', plan_name: 'Brake check', ...byType, interval_km: '5000.0', interval_days: 90 },
+  { plan_id: 'p-4', plan_name: 'Livestock deck check', vehicle_id: null, vehicle_type: 'LIVESTOCK', interval_km: null, interval_days: 30 },
+  { plan_id: 'p-5', plan_name: 'T02 gearbox', vehicle_id: 'v-2', vehicle_type: 'BULK_FEED', interval_km: '1000.0', interval_days: null },
 ];
+const formOptions = {
+  vehicles: [
+    { vehicle_id: 'v-1', registration_no: 'VER-T01', vehicle_type: 'BULK_FEED' },
+    { vehicle_id: 'v-2', registration_no: 'VER-T02', vehicle_type: 'BULK_FEED' },
+  ],
+  plans,
+  workshops: [{ supplier_id: 's-1', supplier_name: 'Porta Motors' }],
+};
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -72,12 +83,10 @@ beforeEach(() => {
   confirmAction.mockResolvedValue(true);
   api.get.mockImplementation((path: string) => {
     if (path.startsWith('/logistics/work-order/service-status')) return Promise.resolve({ data: status });
+    if (path === '/logistics/work-order/form-options') return Promise.resolve({ data: formOptions });
     const one = /^\/logistics\/work-order\/(wo-\d)$/.exec(path);
     if (one) return Promise.resolve({ data: orders.find((o) => o.work_order_id === one[1]) });
     if (path.startsWith('/logistics/work-order')) return Promise.resolve({ data: orders, total: orders.length });
-    if (path.startsWith('/logistics/vehicle')) return Promise.resolve({ data: [{ vehicle_id: 'v-1', registration_no: 'VER-T01' }, { vehicle_id: 'v-2', registration_no: 'VER-T02' }] });
-    if (path.startsWith('/logistics/service-plan')) return Promise.resolve({ data: plans });
-    if (path.startsWith('/supplier')) return Promise.resolve({ data: [{ supplier_id: 's-1', supplier_name: 'Porta Motors' }] });
     return Promise.resolve({ data: [] });
   });
 });
@@ -85,6 +94,39 @@ beforeEach(() => {
 const rowOf = async (no: string) => (await screen.findByText(no)).closest('tr') as HTMLElement;
 
 describe('WorkOrdersScreen', () => {
+  // Final review (1 Dec): the master lists need their own grants; the pickers must not depend on them.
+  it('fills the pickers from the work-order route alone, which the Maintenance grant covers', async () => {
+    render(<WorkOrdersScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New work order' }));
+    await screen.findByRole('option', { name: 'VER-T01' });
+    const paths = api.get.mock.calls.map((c) => String(c[0]));
+    expect(paths).toContain('/logistics/work-order/form-options');
+    expect(paths.filter((p) => /^\/(supplier|logistics\/(vehicle|service-plan))/.test(p))).toEqual([]);
+  });
+
+  it('shows why the pickers are empty when their list is refused', async () => {
+    const answer = api.get.getMockImplementation()!;
+    api.get.mockImplementation((path: string) =>
+      path === '/logistics/work-order/form-options' ? Promise.reject(new Error('Insufficient permissions to execute this request.')) : answer(path));
+    render(<WorkOrdersScreen />);
+    expect(await screen.findByText('Insufficient permissions to execute this request.')).toBeTruthy();
+  });
+
+  it.each(['New work order', 'Record last service'])('%s offers only the chosen truck\u2019s service plans, and drops one that stops applying', async (open) => {
+    render(<WorkOrdersScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: open }));
+    await screen.findByRole('option', { name: 'VER-T02' });
+    expect(screen.queryByRole('option', { name: 'Annual service' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'v-2' } });
+    expect(screen.getByRole('option', { name: 'Annual service' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'T02 gearbox' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'Livestock deck check' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Service plan'), { target: { value: 'p-5' } });
+    fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'v-1' } });
+    expect((screen.getByLabelText('Service plan') as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByRole('option', { name: 'T02 gearbox' })).toBeNull();
+  });
+
   it('lists number, truck, title, status, dates, downtime, cost and voucher state', async () => {
     render(<WorkOrdersScreen />);
     const done = await rowOf('WO-000002');
