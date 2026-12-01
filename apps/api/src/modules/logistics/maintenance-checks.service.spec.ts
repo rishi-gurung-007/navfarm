@@ -163,6 +163,15 @@ describe('MaintenanceChecksService', () => {
       expect([...out.keys()]).toEqual(['v-1', 'v-2']);
       expect(out.get('v-2')).toEqual({ workOrder: [], service: [] });
     });
+
+    it('reads plainly by default, and with locking (current) reads when asked, for a transaction whose snapshot is old', async () => {
+      fakeNow(new Date(2026, 11, 1, 10));
+      await service.reasonsFor([truck()], trip, 't1', company);
+      expect(locked).toEqual([]);
+      const out = await service.reasonsFor([truck()], trip, 't1', company, { current: true });
+      expect(locked).toEqual(expect.arrayContaining([schema.logisticsServicePlan, schema.logisticsWorkOrder, schema.logisticsSetting]));
+      expect(out.get('v-1')).toEqual({ workOrder: [], service: ['10,000 km service overdue by 550 km.'] });
+    });
   });
 
   describe('statusOf', () => {

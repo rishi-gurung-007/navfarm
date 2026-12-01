@@ -71,6 +71,12 @@ export class LogisticsTripController {
     return { data: await this.trips.move(id, body as never, req.user.tenantId, req.user) };
   }
 
+  /** Phase 5: the Fleet Manager's override of an overdue service, for this trip and one truck. Body { vehicle_id, reason }. */
+  @Post(':id/override-service') @RequirePermission('LOGISTICS', 'MAINTENANCE_OVERRIDE', 'approve')
+  async overrideService(@Param('id') id: string, @Body() body: Record<string, any>, @Req() req: any) {
+    return { data: await this.trips.overrideService(id, body as never, req.user.tenantId, req.user) };
+  }
+
   @Post(':id/cancel') @RequirePermission('LOGISTICS', 'TRIP', 'edit')
   async cancel(@Param('id') id: string, @Body() body: Record<string, any>, @Req() req: any) {
     return { data: await this.trips.cancel(id, body ?? {}, req.user.tenantId, req.user) };

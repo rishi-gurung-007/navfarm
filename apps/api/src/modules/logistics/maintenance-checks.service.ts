@@ -69,13 +69,14 @@ export class MaintenanceChecksService {
   }
 
   /** Live plans of these companies, with their decimals as numbers. */
-  private async plansOf(companyIds: (string | null)[], tenantId: string): Promise<(PlanFacts & { company_id: string | null })[]> {
+  private async plansOf(companyIds: (string | null)[], tenantId: string, current = false): Promise<(PlanFacts & { company_id: string | null })[]> {
     const P = schema.logisticsServicePlan;
     const ids = [...new Set(companyIds.filter((c): c is string => !!c))];
     if (!ids.length) return [];
-    const rows = await this.db.select().from(P)
+    const query = this.db.select().from(P)
       .where(and(eq(P.tenant_id, tenantId), inArray(P.company_id, ids), eq(P.is_active, true), isNull(P.deleted_at)))
       .orderBy(asc(P.plan_name));
+    const rows = await (current ? query.for('share') : query);
     return rows.map((p: Row) => ({
       plan_id: p.plan_id, plan_name: p.plan_name, company_id: p.company_id ?? null, vehicle_id: p.vehicle_id ?? null,
       vehicle_type: p.vehicle_type ?? null, interval_km: num(p.interval_km), interval_days: num(p.interval_days),
@@ -84,12 +85,13 @@ export class MaintenanceChecksService {
   }
 
   /** Each truck's own work orders: the rules take one truck's at a time. */
-  private async ordersOf(vehicleIds: string[], tenantId: string): Promise<Map<string, WorkOrderFacts[]>> {
+  private async ordersOf(vehicleIds: string[], tenantId: string, current = false): Promise<Map<string, WorkOrderFacts[]>> {
     const out = new Map<string, WorkOrderFacts[]>(vehicleIds.map((id) => [id, []]));
     if (!vehicleIds.length) return out;
     const W = schema.logisticsWorkOrder;
-    const rows = await this.db.select().from(W)
+    const query = this.db.select().from(W)
       .where(and(eq(W.tenant_id, tenantId), inArray(W.vehicle_id, vehicleIds), inArray(W.status, COUNTED), isNull(W.deleted_at)));
+    const rows = await (current ? query.for('share') : query);
     for (const o of rows as Row[]) {
       out.get(o.vehicle_id)?.push({
         work_order_no: o.work_order_no, status: o.status, plan_id: o.plan_id ?? null, planned_start: day(o.planned_start),
@@ -100,13 +102,14 @@ export class MaintenanceChecksService {
   }
 
   /** Logistics Settings' Service Grace Days per company; 0 for a company with no settings row. */
-  private async graceDaysOf(companyIds: (string | null)[], tenantId: string): Promise<Map<string | null, number>> {
+  private async graceDaysOf(companyIds: (string | null)[], tenantId: string, current = false): Promise<Map<string | null, number>> {
     const S = schema.logisticsSetting;
     const ids = [...new Set(companyIds.filter((c): c is string => !!c))];
     const out = new Map<string | null, number>();
     if (!ids.length) return out;
-    const rows = await this.db.select().from(S)
+    const query = this.db.select().from(S)
       .where(and(eq(S.tenant_id, tenantId), inArray(S.company_id, ids), isNull(S.deleted_at)));
+    const rows = await (current ? query.for('share') : query);
     for (const s of rows as Row[]) out.set(s.company_id ?? null, num(s.service_grace_days) ?? 0);
     return out;
   }
@@ -114,14 +117,21 @@ export class MaintenanceChecksService {
   /**
    * Why each of these trucks cannot take a trip running from `departureDate` to `returnDate` ('YYYY-MM-DD'): booked or
    * running work orders, and service plans beyond their grace by the return date. Every truck given has an entry.
+   *
+   * `current` reads plans, work orders and settings with locking (FOR SHARE) reads, which see the latest committed rows
+   * whatever the transaction's snapshot: for a caller whose transaction made plain reads before it locked the truck
+   * (a shipment confirming its trip). The vehicle rows are the caller's, so a caller wanting a current odometer passes
+   * the row it locked.
    */
   async reasonsFor(
     vehicles: Row[], trip: { departureDate: string; returnDate: string }, tenantId: string, companyId: string | null,
+    opts: { current?: boolean } = {},
   ): Promise<Map<string, { workOrder: string[]; service: string[] }>> {
     const ids = vehicles.map((v) => v.vehicle_id as string);
-    const plans = await this.plansOf([companyId], tenantId);
-    const orders = await this.ordersOf(ids, tenantId);
-    const grace = (await this.graceDaysOf([companyId], tenantId)).get(companyId) ?? 0;
+    const current = Boolean(opts.current);
+    const plans = await this.plansOf([companyId], tenantId, current);
+    const orders = await this.ordersOf(ids, tenantId, current);
+    const grace = (await this.graceDaysOf([companyId], tenantId, current)).get(companyId) ?? 0;
     const departureDate = trip.departureDate.slice(0, 10);
     const returnDate = trip.returnDate.slice(0, 10);
     const today = localToday();
