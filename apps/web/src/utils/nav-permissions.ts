@@ -46,6 +46,7 @@ const ROUTE_GRANTS: Array<[path: string, anyOf: Grant[]]> = [
     [['INVENTORY', 'STOCK_COUNT']],
   ],
   ['/logistics/trips', [['LOGISTICS', 'TRIP']]],
+  ['/logistics/work-orders', [['LOGISTICS', 'MAINTENANCE']]],
   ['/logistics/dispatch', [['LOGISTICS', 'TRIP']]],
   ['/requisitions', [['PROCUREMENT', 'REQUISITION']]],
   ['/finance', [['FINANCE', 'REPORTS']]],

@@ -63,4 +63,13 @@ describe('ApprovalsPageShell rejection reason', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/approval/req-1/reject', { rejection_reason: undefined }));
   });
+
+  it.each([
+    ['LOGISTICS_VOUCHER', 'Logistics cost (Finance)'],
+    ['LOGISTICS_VOUCHER_HOF', 'Logistics cost (Head of Farm)'],
+  ])('%s reads %s: trip and work-order vouchers share it', async (docType, label) => {
+    api.get.mockImplementation(async (url: string) => (url.startsWith('/approval/counts') ? { PENDING: 1 } : [request(docType)]));
+    render(<ApprovalsPageShell activeTab="PENDING" />);
+    expect(await screen.findByText(label)).toBeTruthy();
+  });
 });

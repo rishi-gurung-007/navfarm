@@ -37,6 +37,7 @@ describe('menu by permission (20 Oct)', () => {
       ['MASTER_DATA', 'KPI_METRIC'],
     ]);
     expect(grantsFor('/master-data/stage')).toEqual([['PRODUCTION', 'STAGE']]);
+    expect(grantsFor('/logistics/work-orders')).toEqual([['LOGISTICS', 'MAINTENANCE']]);
     expect(grantsFor('/dashboard')).toBeNull();
     expect(grantsFor('/approvals')).toEqual(
       expect.arrayContaining([

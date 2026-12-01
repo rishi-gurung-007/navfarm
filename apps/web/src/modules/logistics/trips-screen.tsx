@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft, Inbox, Loader2 } from 'lucide-react';
 import { api } from '@/services/api-client';
 import { useLanguage } from '@/hooks/useLanguage';
+import { getStoredUser, hasPermission } from '@/hooks/useAuth';
+import { formatDateTime } from '@/utils/date-short';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -23,6 +25,9 @@ const NEXT: Record<string, { to: string; labelKey: TranslationKeys; timed: boole
   ARRIVED: { to: 'POD_RECEIVED', labelKey: 'trpMovePod', timed: true },
   POD_RECEIVED: { to: 'RETURNED', labelKey: 'trpMoveReturned', timed: true },
 };
+
+/** Phase 5: an overdue service can be overridden until the trip leaves (logistics-trip.service.ts overrideService). */
+const OVERRIDABLE = ['DRAFT', 'PLANNED', 'CONFIRMED'];
 
 /** Trips whose actual costs are shown: from the day the truck leaves. */
 const COSTED = ['IN_TRANSIT', 'ARRIVED', 'POD_RECEIVED', 'RETURNED', 'CLOSED'];
@@ -92,6 +97,7 @@ export function TripsScreen() {
     return (
       <TripDetail
         tripId={selectedId}
+        vehicleNames={names.vehicle}
         onBack={() => {
           setSelectedId(null);
           void load();
@@ -180,8 +186,11 @@ export function TripsScreen() {
   );
 }
 
-function TripDetail({ tripId, onBack }: { tripId: string; onBack: () => void }) {
+function TripDetail({ tripId, vehicleNames, onBack }: { tripId: string; vehicleNames: Record<string, string>; onBack: () => void }) {
   const { t } = useLanguage();
+  const [canOverride] = useState(() => hasPermission(getStoredUser(), 'LOGISTICS', 'MAINTENANCE_OVERRIDE', 'can_approve'));
+  const [overriding, setOverriding] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
   const [trip, setTrip] = useState<Row | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -236,6 +245,31 @@ function TripDetail({ tripId, onBack }: { tripId: string; onBack: () => void }) 
     }
   };
 
+  /** Phase 5: the Fleet Manager's override of an overdue service on the trip's own truck, with a reason. */
+  const override = async () => {
+    if (!trip?.vehicle_id) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = unwrap<Row>(
+        await api.post(`/logistics/trip/${trip.trip_id}/override-service`, { vehicle_id: trip.vehicle_id, reason: overrideReason.trim() }),
+      );
+      setTrip(updated);
+      setOverriding(false);
+      setOverrideReason('');
+      showToast.success(t('trpOverridden', { vehicle: updated.vehicle_no ?? trip.vehicle_no ?? '' }));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const so = trip?.service_override as Row | null | undefined;
+  const overriddenTruck = so
+    ? (so.vehicle_id === trip?.vehicle_id ? trip?.vehicle_no : vehicleNames[so.vehicle_id]) || so.vehicle_id
+    : null;
+
   return (
     <div className="flex flex-col gap-4">
       <div>
@@ -282,7 +316,52 @@ function TripDetail({ tripId, onBack }: { tripId: string; onBack: () => void }) 
             {trip.status === 'CANCELLED' && trip.cancel_reason && (
               <p className="mt-3 text-sm text-[var(--text-secondary)]">{t('trpCancelReasonShown', { reason: trip.cancel_reason })}</p>
             )}
+            {so && (
+              <p className="mt-3 text-sm text-[var(--text-secondary)]">
+                {t('trpOverrideShown', {
+                  vehicle: String(overriddenTruck ?? ''),
+                  by: String(so.by_name ?? '—'),
+                  at: formatDateTime(so.at),
+                  reason: String(so.reason ?? ''),
+                })}
+              </p>
+            )}
           </div>
+
+          {canOverride && trip.vehicle_id && OVERRIDABLE.includes(trip.status) && (
+            <div className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-raised)] p-4 sm:flex-row sm:items-end">
+              {overriding ? (
+                <>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <label className="nf-text-label text-[var(--text-secondary)]" htmlFor="trip-override-reason">
+                      {t('trpOverrideReason')}
+                    </label>
+                    <input
+                      id="trip-override-reason"
+                      type="text"
+                      className="nf-input"
+                      maxLength={500}
+                      value={overrideReason}
+                      onChange={(e) => setOverrideReason(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <Button type="button" onClick={() => void override()} disabled={busy || !overrideReason.trim()}>
+                      {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                      {t('trpOverride')}
+                    </Button>
+                    <Button type="button" variant="ghost" onClick={() => setOverriding(false)} disabled={busy}>
+                      {t('trpClose')}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <Button type="button" variant="outline" onClick={() => setOverriding(true)} disabled={busy}>
+                  {t('trpOverrideService')}
+                </Button>
+              )}
+            </div>
+          )}
 
           {COSTED.includes(trip.status) && <TripCostsPanel tripId={trip.trip_id} onSubmitted={() => void reload()} />}
 
