@@ -169,7 +169,7 @@ export class LogisticsTripService {
     return out;
   }
 
-  private async loadTrip(id: string, tenantId: string): Promise<Row> {
+  async loadTrip(id: string, tenantId: string): Promise<Row> {
     const [trip] = await this.db.select().from(schema.logisticsTrip)
       .where(and(eq(schema.logisticsTrip.trip_id, id), eq(schema.logisticsTrip.tenant_id, tenantId), isNull(schema.logisticsTrip.deleted_at), ...this.scope()))
       .limit(1);

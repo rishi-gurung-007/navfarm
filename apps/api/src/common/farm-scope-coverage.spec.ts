@@ -53,6 +53,7 @@ import { BreedLifecycleStageController } from '../modules/master-data/breed/bree
 import { FarmController } from '../modules/master-data/farm/farm.controller';
 import { LogisticsTripController } from '../modules/logistics/logistics-trip.controller';
 import { LogisticsRateApprovalController } from '../modules/logistics/logistics-rate-approval.controller';
+import { LogisticsCostController } from '../modules/logistics/logistics-cost.controller';
 import { BudgetController } from '../modules/piggery/budget/budget.controller';
 import { FaConversionController } from '../modules/piggery/animal/fa-conversion/fa-conversion.controller';
 import { KillSheetsController } from '../modules/production/kill-sheets/kill-sheets.controller';
@@ -127,6 +128,7 @@ const SCOPED = {
   FarmController,
   LogisticsTripController,
   LogisticsRateApprovalController,
+  LogisticsCostController,
   BudgetController,
   FaConversionController,
   KillSheetsController,

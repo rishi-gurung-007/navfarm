@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ExpenseModule } from '../finance/expense/expense.module';
 import { ApprovalModule } from '../production/approval/approval.module';
 import { LogisticsModule } from './logistics.module';
+import { LogisticsCostController } from './logistics-cost.controller';
+import { LogisticsCostService } from './logistics-cost.service';
 import { LogisticsRateApprovalController } from './logistics-rate-approval.controller';
 import { LogisticsRateApprovalService } from './logistics-rate-approval.service';
 
@@ -11,7 +13,7 @@ import { LogisticsRateApprovalService } from './logistics-rate-approval.service'
  */
 @Module({
   imports: [LogisticsModule, ApprovalModule, ExpenseModule],
-  controllers: [LogisticsRateApprovalController],
-  providers: [LogisticsRateApprovalService],
+  controllers: [LogisticsRateApprovalController, LogisticsCostController],
+  providers: [LogisticsRateApprovalService, LogisticsCostService],
 })
 export class LogisticsCostModule {}
