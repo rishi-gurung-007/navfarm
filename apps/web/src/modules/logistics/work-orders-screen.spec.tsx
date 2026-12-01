@@ -257,6 +257,113 @@ describe('WorkOrdersScreen', () => {
     expect(document.body.textContent).not.toMatch(/NaN/);
   });
 
+  const openEdit = async (no = 'WO-000004') => {
+    render(<WorkOrdersScreen />);
+    fireEvent.click(await screen.findByText(no));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+  };
+  const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  const stored = { ...scheduled, plan_id: 'p-2', plan_name: 'Annual service', workshop_supplier_id: 's-1', workshop_name: 'Porta Motors', remarks: 'Pads worn' };
+  const answerWith = (order: object) => {
+    const base = api.get.getMockImplementation() as (path: string) => Promise<unknown>;
+    api.get.mockImplementation((path: string) => (path === '/logistics/work-order/wo-4' ? Promise.resolve({ data: order }) : base(path)));
+  };
+
+  it('Edit prefills the stored values with the truck read-only, asks, and puts the changes', async () => {
+    answerWith(stored);
+    api.put.mockResolvedValue({ data: { ...stored, title: 'Brakes and pads', planned_start: '2026-12-10', planned_end: '2026-12-11' } });
+    await openEdit();
+    await screen.findByRole('option', { name: 'Porta Motors' });
+    expect(field('Truck').value).toBe('VER-T01');
+    expect(field('Truck').readOnly).toBe(true);
+    expect(field('Title').value).toBe('Brake repair');
+    expect(field('Service plan').value).toBe('p-2');
+    expect(field('Workshop').value).toBe('s-1');
+    expect(field('Planned start').value).toBe('08/12/26');
+    expect(field('Planned end').value).toBe('09/12/26');
+    expect(field('Remarks').value).toBe('Pads worn');
+    fireEvent.change(field('Title'), { target: { value: 'Brakes and pads' } });
+    fireEvent.change(field('Planned start'), { target: { value: '2026-12-10' } });
+    fireEvent.change(field('Planned end'), { target: { value: '2026-12-11' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/logistics/work-order/wo-4', {
+        title: 'Brakes and pads', plan_id: 'p-2', workshop_supplier_id: 's-1',
+        planned_start: '2026-12-10', planned_end: '2026-12-11', remarks: 'Pads worn',
+      }),
+    );
+    expect(confirmAction).toHaveBeenCalled();
+    // The form closes and the detail shows what the server answered.
+    expect(await screen.findByText('10/12/26 – 11/12/26')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('Edit sends null for a cleared plan, workshop and remarks', async () => {
+    answerWith(stored);
+    api.put.mockResolvedValue({ data: scheduled });
+    await openEdit();
+    await screen.findByRole('option', { name: 'Porta Motors' });
+    fireEvent.change(field('Service plan'), { target: { value: '' } });
+    fireEvent.change(field('Workshop'), { target: { value: '' } });
+    fireEvent.change(field('Remarks'), { target: { value: '  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/logistics/work-order/wo-4', {
+        title: 'Brake repair', plan_id: null, workshop_supplier_id: null,
+        planned_start: '2026-12-08', planned_end: '2026-12-09', remarks: null,
+      }),
+    );
+  });
+
+  it('Edit keeps a stored plan and workshop that the pickers no longer list', async () => {
+    answerWith({ ...stored, plan_id: 'p-old', plan_name: 'Retired plan', workshop_supplier_id: 's-old', workshop_name: 'Old Garage' });
+    await openEdit();
+    await screen.findByRole('option', { name: 'Porta Motors' });
+    expect(field('Service plan').value).toBe('p-old');
+    expect(field('Workshop').value).toBe('s-old');
+    expect(screen.getByRole('option', { name: 'Retired plan' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Old Garage' })).toBeTruthy();
+  });
+
+  it('Edit shows a refusal in the server words and keeps the input', async () => {
+    api.put.mockRejectedValue(new Error('VER-T01 is on trip TRP-000001 from 10/12/26 to 10/12/26. Book the work order on other dates, or move the trip first.'));
+    await openEdit();
+    fireEvent.change(field('Planned start'), { target: { value: '2026-12-10' } });
+    fireEvent.change(field('Planned end'), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/is on trip TRP-000001/)).toBeTruthy();
+    expect(field('Planned start').value).toBe('10/12/26');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('Edit does nothing when the confirmation is declined', async () => {
+    confirmAction.mockResolvedValue(false);
+    await openEdit();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(confirmAction).toHaveBeenCalled());
+    expect(api.put).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('Edit is offered only on a scheduled work order', async () => {
+    render(<WorkOrdersScreen />);
+    for (const [no, action] of [['WO-000003', 'Complete'], ['WO-000002', null], ['WO-000004', 'Start']] as const) {
+      fireEvent.click(await screen.findByText(no));
+      await screen.findByText('VER-T0' + (no === 'WO-000003' ? '2' : '1'));
+      if (action) await screen.findByRole('button', { name: action });
+      expect(!!screen.queryByRole('button', { name: 'Edit' })).toBe(no === 'WO-000004');
+      fireEvent.click(screen.getByRole('button', { name: 'Back to work orders' }));
+    }
+  });
+
+  it('Edit needs can_edit', async () => {
+    auth.user = maintenance(true, false);
+    render(<WorkOrdersScreen />);
+    fireEvent.click(await screen.findByText('WO-000004'));
+    await screen.findByText('VER-T01');
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+
   it('hides New, Record last service and the actions without create and edit', async () => {
     auth.user = maintenance(false, false);
     render(<WorkOrdersScreen />);

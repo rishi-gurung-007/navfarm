@@ -101,7 +101,7 @@ export function WorkOrdersScreen() {
   const masters = useMasters();
 
   if (selectedId)
-    return <WorkOrderDetail id={selectedId} canEdit={canEdit} onBack={() => setSelectedId(null)} />;
+    return <WorkOrderDetail id={selectedId} canEdit={canEdit} masters={masters} onBack={() => setSelectedId(null)} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -185,7 +185,7 @@ function OrderList({
       </div>
 
       {form === 'new' && (
-        <NewOrderForm
+        <OrderForm
           masters={masters}
           onClose={() => setForm(null)}
           onSaved={(o) => {
@@ -314,27 +314,54 @@ function VehicleSelect({ id, vehicles, value, onChange }: { id: string; vehicles
   );
 }
 
-function NewOrderForm({
+/** A stored choice the picker no longer lists (an inactive plan, say) stays selectable, so an edit does not hide it. */
+function withStored(rows: Row[], idKey: string, nameKey: string, id: unknown, name: unknown): Row[] {
+  if (!id || rows.some((r) => r[idKey] === id)) return rows;
+  return [...rows, { [idKey]: id, [nameKey]: name || id }];
+}
+
+/** Books a new work order, or with `order` edits a scheduled one; its truck cannot change. */
+function OrderForm({
   masters,
+  order,
   onClose,
   onSaved,
 }: {
   masters: { vehicles: Row[]; plans: Row[]; workshops: Row[] };
+  order?: Row;
   onClose: () => void;
   onSaved: (order: Row) => void;
 }) {
   const { t } = useLanguage();
-  const [f, setF] = useState({ vehicle_id: '', title: '', plan_id: '', workshop_supplier_id: '', planned_start: '', planned_end: '', remarks: '' });
+  const [f, setF] = useState(() => ({
+    vehicle_id: String(order?.vehicle_id ?? ''),
+    title: String(order?.title ?? ''),
+    plan_id: String(order?.plan_id ?? ''),
+    workshop_supplier_id: String(order?.workshop_supplier_id ?? ''),
+    planned_start: String(order?.planned_start ?? '').slice(0, 10),
+    planned_end: String(order?.planned_end ?? '').slice(0, 10),
+    remarks: String(order?.remarks ?? ''),
+  }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (patch: Partial<typeof f>) => setF((prev) => ({ ...prev, ...patch }));
+  const plans = withStored(masters.plans, 'plan_id', 'plan_name', order?.plan_id, order?.plan_name);
+  const workshops = withStored(masters.workshops, 'supplier_id', 'supplier_name', order?.workshop_supplier_id, order?.workshop_name);
 
   const save = async () => {
+    if (order) {
+      const ok = await confirmAction({
+        title: t('woConfirmEditTitle', { no: String(order.work_order_no) }),
+        message: t('woConfirmEdit'),
+        confirmLabel: t('woSave'),
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     setError('');
     try {
-      const body = {
-        vehicle_id: f.vehicle_id,
+      // null, not left out: the API keeps a field it is not sent and clears one sent as null.
+      const fields = {
         title: f.title.trim(),
         plan_id: f.plan_id || null,
         workshop_supplier_id: f.workshop_supplier_id || null,
@@ -342,7 +369,10 @@ function NewOrderForm({
         planned_end: f.planned_end,
         remarks: f.remarks.trim() || null,
       };
-      onSaved(unwrap<Row>(await api.post('/logistics/work-order', body)));
+      const res = order
+        ? await api.put(`/logistics/work-order/${order.work_order_id}`, fields)
+        : await api.post('/logistics/work-order', { vehicle_id: f.vehicle_id, ...fields });
+      onSaved(unwrap<Row>(res));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -354,43 +384,47 @@ function NewOrderForm({
     <div className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-raised)] p-4">
       <FormError error={error} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <Labelled id="wo-new-vehicle" label={t('woTruck')}>
-          <VehicleSelect id="wo-new-vehicle" vehicles={masters.vehicles} value={f.vehicle_id} onChange={(v) => set({ vehicle_id: v })} />
+        <Labelled id="wo-form-vehicle" label={t('woTruck')}>
+          {order ? (
+            <input id="wo-form-vehicle" type="text" className="nf-input" readOnly value={String(order.vehicle_no ?? '')} />
+          ) : (
+            <VehicleSelect id="wo-form-vehicle" vehicles={masters.vehicles} value={f.vehicle_id} onChange={(v) => set({ vehicle_id: v })} />
+          )}
         </Labelled>
-        <Labelled id="wo-new-title" label={t('woTitleCol')}>
-          <input id="wo-new-title" type="text" className="nf-input" maxLength={150} value={f.title} onChange={(e) => set({ title: e.target.value })} />
+        <Labelled id="wo-form-title" label={t('woTitleCol')}>
+          <input id="wo-form-title" type="text" className="nf-input" maxLength={150} value={f.title} onChange={(e) => set({ title: e.target.value })} />
         </Labelled>
-        <Labelled id="wo-new-plan" label={t('woPlan')}>
-          <select id="wo-new-plan" className="nf-input nf-select" value={f.plan_id} onChange={(e) => set({ plan_id: e.target.value })}>
+        <Labelled id="wo-form-plan" label={t('woPlan')}>
+          <select id="wo-form-plan" className="nf-input nf-select" value={f.plan_id} onChange={(e) => set({ plan_id: e.target.value })}>
             <option value="">{t('woNoPlan')}</option>
-            {masters.plans.map((p) => (
+            {plans.map((p) => (
               <option key={p.plan_id} value={p.plan_id}>
                 {p.plan_name}
               </option>
             ))}
           </select>
         </Labelled>
-        <Labelled id="wo-new-workshop" label={t('woWorkshop')}>
+        <Labelled id="wo-form-workshop" label={t('woWorkshop')}>
           <select
-            id="wo-new-workshop"
+            id="wo-form-workshop"
             className="nf-input nf-select"
             value={f.workshop_supplier_id}
             onChange={(e) => set({ workshop_supplier_id: e.target.value })}
           >
             <option value="">{t('woNoWorkshop')}</option>
-            {masters.workshops.map((s) => (
+            {workshops.map((s) => (
               <option key={s.supplier_id} value={s.supplier_id}>
                 {s.supplier_name}
               </option>
             ))}
           </select>
         </Labelled>
-        <Labelled id="wo-new-start" label={t('woPlannedStart')}>
-          <DateInput id="wo-new-start" className="nf-input" value={f.planned_start} onChange={(e) => set({ planned_start: e.target.value })} />
+        <Labelled id="wo-form-start" label={t('woPlannedStart')}>
+          <DateInput id="wo-form-start" className="nf-input" value={f.planned_start} onChange={(e) => set({ planned_start: e.target.value })} />
         </Labelled>
-        <Labelled id="wo-new-end" label={t('woPlannedEnd')}>
+        <Labelled id="wo-form-end" label={t('woPlannedEnd')}>
           <DateInput
-            id="wo-new-end"
+            id="wo-form-end"
             className="nf-input"
             value={f.planned_end}
             min={f.planned_start || undefined}
@@ -398,13 +432,13 @@ function NewOrderForm({
           />
         </Labelled>
       </div>
-      <Labelled id="wo-new-remarks" label={t('woRemarks')}>
-        <input id="wo-new-remarks" type="text" className="nf-input" maxLength={500} value={f.remarks} onChange={(e) => set({ remarks: e.target.value })} />
+      <Labelled id="wo-form-remarks" label={t('woRemarks')}>
+        <input id="wo-form-remarks" type="text" className="nf-input" maxLength={500} value={f.remarks} onChange={(e) => set({ remarks: e.target.value })} />
       </Labelled>
       <div className="flex gap-2">
         <Button type="button" onClick={() => void save()} disabled={busy}>
           {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-          {t('woBook')}
+          {t(order ? 'woSave' : 'woBook')}
         </Button>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
           {t('woClose')}
@@ -497,13 +531,23 @@ function RecordServiceForm({
   );
 }
 
-function WorkOrderDetail({ id, canEdit, onBack }: { id: string; canEdit: boolean; onBack: () => void }) {
+function WorkOrderDetail({
+  id,
+  canEdit,
+  masters,
+  onBack,
+}: {
+  id: string;
+  canEdit: boolean;
+  masters: { vehicles: Row[]; plans: Row[]; workshops: Row[] };
+  onBack: () => void;
+}) {
   const { t } = useLanguage();
   const { formatMoney } = useCompanyCurrency();
   const [order, setOrder] = useState<Row | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<'cancel' | 'complete' | null>(null);
+  const [panel, setPanel] = useState<'edit' | 'cancel' | 'complete' | null>(null);
   const [reason, setReason] = useState('');
   const [done, setDone] = useState({ completion_date: '', cost: '', odometer_km: '', remarks: '' });
   const [fix, setFix] = useState<{ expenseId: string; amount: string; remarks: string } | null>(null);
@@ -650,6 +694,19 @@ function WorkOrderDetail({ id, canEdit, onBack }: { id: string; canEdit: boolean
                   {t('woStart')}
                 </Button>
               )}
+              {order.status === 'SCHEDULED' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setError('');
+                    setPanel('edit');
+                  }}
+                  disabled={busy}
+                >
+                  {t('woEdit')}
+                </Button>
+              )}
               {order.status === 'IN_PROGRESS' && (
                 <Button type="button" onClick={() => setPanel('complete')} disabled={busy}>
                   {t('woComplete')}
@@ -659,6 +716,19 @@ function WorkOrderDetail({ id, canEdit, onBack }: { id: string; canEdit: boolean
                 {t('woCancelOrder')}
               </Button>
             </div>
+          )}
+
+          {canEdit && order.status === 'SCHEDULED' && panel === 'edit' && (
+            <OrderForm
+              masters={masters}
+              order={order}
+              onClose={() => setPanel(null)}
+              onSaved={(updated) => {
+                setOrder(updated);
+                setPanel(null);
+                showToast.success(t('woUpdated', { no }));
+              }}
+            />
           )}
 
           {canEdit && open && panel === 'cancel' && (
