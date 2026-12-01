@@ -52,6 +52,7 @@ import { BinDietAssignmentController } from '../modules/master-data/bin-diet-ass
 import { BreedLifecycleStageController } from '../modules/master-data/breed/breed-lifecycle-stage.controller';
 import { FarmController } from '../modules/master-data/farm/farm.controller';
 import { LogisticsTripController } from '../modules/logistics/logistics-trip.controller';
+import { WorkOrderController } from '../modules/logistics/work-order.controller';
 import { LogisticsRateApprovalController } from '../modules/logistics/logistics-rate-approval.controller';
 import { LogisticsCostController, LogisticsVoucherController } from '../modules/logistics/logistics-cost.controller';
 import { BudgetController } from '../modules/piggery/budget/budget.controller';
@@ -127,6 +128,7 @@ const SCOPED = {
   BreedLifecycleStageController,
   FarmController,
   LogisticsTripController,
+  WorkOrderController,
   LogisticsRateApprovalController,
   LogisticsCostController,
   LogisticsVoucherController,

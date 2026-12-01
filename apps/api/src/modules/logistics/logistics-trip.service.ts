@@ -12,7 +12,7 @@ import { UomService } from '../master-data/uom/uom.service';
 import { quantityInKilograms } from '../inventory/stock-transfer/kilograms';
 import { CAPACITY_BY_VEHICLE_TYPE, VEHICLE_TYPES } from './logistics.rules';
 import {
-  baseFreight, canMove, capacityCheck, estimateArrival, pickRate, shareByWeight, TRIP_STATUSES, type RateRow, type TripStatus,
+  baseFreight, canMove, capacityCheck, estimateArrival, pickRate, shareByWeight, TRIP_STATUSES, tripWindowEnd, type RateRow, type TripStatus,
 } from './trip.rules';
 import { driverExclusions, vehicleExclusions, type DriverFacts, type Interval, type VehicleFacts, type VehicleType } from './trip-eligibility';
 
@@ -68,7 +68,6 @@ const fromDb = (v: unknown): string | null => (v ? naive(String(v).slice(0, 19))
 const toDb = (v: string) => v.replace('T', ' ');
 const asDate = (v: string) => new Date(Date.parse(`${v}Z`));
 const fromDate = (d: Date) => d.toISOString().slice(0, 19);
-const addMinutes = (v: string, minutes: number) => fromDate(new Date(asDate(v).getTime() + Math.round(minutes * 60000)));
 const day = (v: unknown) => String(v ?? '').slice(0, 10);
 /** Audit columns, written the way the Phase 1 masters write them. */
 const nowTs = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -651,20 +650,10 @@ export class LogisticsTripService {
 
   // ── Find vehicle / assign ─────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The trip's time window: departure to arrival plus the drive back empty (Ruling, 12 Nov). */
-  private windowEnd(trip: Row, route: RouteRow | undefined): string | null {
-    const departure = fromDb(trip.planned_departure);
-    if (!departure) return null;
-    const arrival = fromDb(trip.estimated_arrival) ?? (route ? fromDate(estimateArrival(asDate(departure), route)) : departure);
-    const speed = Number(route?.speed_kmh ?? 0);
-    const back = speed > 0 ? (Number(route?.distance_km ?? 0) / speed) * 60 : 0;
-    return addMinutes(arrival, back);
-  }
-
   private async context(trip: Row, route: RouteRow, tenantId: string) {
     const type = TYPE_OF_UNIT[String(trip.load_unit)];
     const departure = fromDb(trip.planned_departure);
-    const end = this.windowEnd(trip, route);
+    const end = tripWindowEnd(trip, route);
     if (!type || !departure || !end) throw new BadRequestException('This trip has no load type or departure time.');
     const [setting] = await this.db.select({ pct: schema.logisticsSetting.capacity_warning_pct }).from(schema.logisticsSetting)
       .where(and(
@@ -693,7 +682,7 @@ export class LogisticsTripService {
       : [];
     for (const o of others) {
       const start = fromDb(o.planned_departure);
-      const end = this.windowEnd(o, routes.find((r) => r.route_id === o.route_id));
+      const end = tripWindowEnd(o, routes.find((r) => r.route_id === o.route_id));
       if (!start || !end) continue;
       const key = o[column] as string;
       out.set(key, [...(out.get(key) ?? []), { trip_no: o.trip_no, start, end }]);
