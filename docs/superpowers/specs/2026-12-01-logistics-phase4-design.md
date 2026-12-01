@@ -1,12 +1,20 @@
 # Logistics Phase 4: trip costs, approval and close (design, 1 Dec 2026)
 
-Status: **draft, waiting for Rishi's approval.** Branch `feat/logistics-phase4`.
+Status: **approved by Rishi, 1 Dec.** Corrected while planning (see Correction). Branch `feat/logistics-phase4`.
 
 ## Intent
 
 Get what a trip really cost into NAVFarm's ledger, per farm, after the right people approve it, and lock the trip.
 Sources: BBP-1 section 13.1 and its approval matrix; `docs/superpowers/plans/2026-11-02-logistics.md` Phase 4;
 `docs/decisions.md` 12 Nov.
+
+## Correction (found while planning)
+
+The first draft said today's Expense Voucher only records and never reaches the ledger. That is out of date. The screen
+called **Expense Voucher** (`/expenses/expense`) saves `expense_document` rows of type `EXPENSE`, numbered `EXP`, and
+**posts a journal on save**. The record-only `EXPENSE_VOUCHER` type has no screen or route. So trip vouchers are
+`EXPENSE` rows that wait for approval before posting, and appear on that same screen. Also: Logistics Settings has a
+paid-from column that no screen or API can set, so this phase adds the field.
 
 ## Decided by Rishi
 
@@ -22,25 +30,25 @@ Sources: BBP-1 section 13.1 and its approval matrix; `docs/superpowers/plans/202
 
 | | Approach | Trade-off |
 |---|---|---|
-| **A (proposed)** | One voucher per farm in Finance's existing `expense_document`; each voucher approved on its own | Follows the BBP (the voucher is what is approved). A trip can be part-posted for a while |
+| **A (chosen)** | One voucher per farm in Finance's existing `expense_document`; each voucher approved on its own | Follows the BBP (the voucher is what is approved). A trip can be part-posted for a while |
 | B | One approval for the whole trip, which then posts all farm vouchers together | Simpler states, but the approval and the USD 500 test are no longer per voucher, as the BBP has them |
 | C | A separate logistics voucher table and screen | Leaves manual vouchers untouched, but Finance gets a second place to look |
 
 ## Flow
 
 1. **Freight rate approval.** A DRAFT rate is submitted (PENDING), then approved or rejected in Approvals. Only an
-   APPROVED rate prices an estimate. Editing an approved or rejected rate returns it to DRAFT.
+   APPROVED rate prices an estimate. A PENDING rate cannot be edited. Editing an approved or rejected rate returns it to DRAFT.
 2. **Actual costs.** From IN_TRANSIT to RETURNED, users add cost lines to the trip: type (Freight, Fuel, Toll,
    Waiting, Loading, Other), amount above zero, remarks. Lines can be edited or removed until step 3.
 3. **Submit for close** (trip must be RETURNED). The costs lock. Actual total is compared with the estimate; if it is
    over or under by more than the company's Cost Variance % (Logistics Settings, default 10), a written reason is
    required. No estimate means no variance check.
 4. **Vouchers.** The actual total is split across destination farms by each trip line's load share, exact to the cent.
-   One `EXV` voucher per farm, status SUBMITTED, linked to the trip.
+   One `EXP` voucher per farm, status SUBMITTED, linked to the trip. A farm whose share is 0.00 gets none.
 5. **Approval.** Finance approves or rejects. For a voucher over 500 (base currency), Finance's approval raises a second request for
    Head of Farm; the voucher posts only after both. One person cannot give both.
 6. **Posting.** Debit the freight expense account, credit the paid-from account (both from Logistics Settings), cost
-   centre of the voucher's farm, dated the day of final approval. Voucher becomes POSTED.
+   centre of the voucher's farm when the farm has one, dated the day of final approval. Voucher becomes POSTED.
 7. **Rejection.** At either step, with a reason. The voucher's amount and remarks can be corrected and it is submitted
    again, starting from Finance. Other farms' vouchers are not affected.
 8. **Close.** The trip becomes CLOSED when its last voucher posts. A trip with no actual costs closes at step 3.
@@ -56,8 +64,8 @@ Costs   Fuel 380.00 | Toll 40.00 | Freight 200.00          [Add cost]
 Variance reason: [______________________________]    [Submit for close]
 
 After submit
-EXV-000031  Porta      406.00  Waiting: Finance
-EXV-000032  Grasmere   214.00  Posted  JV-000...
+EXP000031  Porta      406.00  Waiting: Finance
+EXP000032  Grasmere   214.00  Posted  JV-000...
 ```
 
 Freight Rates gets a Submit for approval action. Approvals lists rate and voucher requests. Expense Vouchers lists
@@ -66,7 +74,7 @@ trip vouchers with their status; their trip link and farm cannot be edited there
 ## Permissions
 
 - `LOGISTICS / COST_APPROVAL / approve`: Finance. Granted to the Accountant role. Covers rates and vouchers, company
-  wide.
+  wide: Finance requests are company-level, so the approver must not be restricted to particular farms.
 - `LOGISTICS / HOF_APPROVAL / approve`: Head of Farm. Granted to no role by default; the admin assigns it. Limited to
   that user's farms.
 - Tenant and company admins can decide either, but still not both on one voucher.
@@ -76,9 +84,9 @@ trip vouchers with their status; their trip link and farm cannot be edited there
 
 - Submit for close is refused when costs exist and the freight expense or paid-from account is not set, or a
   destination farm cannot be worked out.
-- Approval that would post is refused, with nothing written, if the journal rules refuse it (closed period, missing
-  account or cost centre).
-- Manual Expense Vouchers behave as today: recorded only, never posted.
+- Approval that would post is refused, with nothing written, if the journal rules refuse it (missing or inactive
+  account).
+- Expense Vouchers entered by hand behave as today: they post on save.
 - Submit for close and freight rate approval are refused if the company has no base currency set.
 - A voucher amount is stored negative (a payment), matching `expense_document`'s signed amount.
 
