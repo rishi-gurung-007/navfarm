@@ -4,6 +4,8 @@ import { ClsService } from 'nestjs-cls';
 import { and } from 'drizzle-orm';
 import { MySqlDialect } from 'drizzle-orm/mysql-core';
 import { ApprovalService } from './approval.service';
+import { ApprovalController } from './approval.controller';
+import { REQUIRE_ANY_PERMISSION_KEY } from '../../../common/decorators/require-permission.decorator';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
 import { BatchService } from '../batch/batch.service';
 import { transactionCls, useFarmScope } from '../../../test-utils/transaction-cls';
@@ -448,7 +450,7 @@ describe('ApprovalService farm documents (D25)', () => {
         const entry = { table: undefined as unknown };
         const self: any = {
           from: (t: unknown) => { entry.table = t; return self; },
-          leftJoin: () => self, where: () => self, orderBy: () => self, limit: () => self, for: () => self,
+          leftJoin: () => self, innerJoin: () => self, where: () => self, orderBy: () => self, limit: () => self, for: () => self,
           then: (ok: any, err: any) => Promise.resolve().then(() => queues.get(entry.table)?.shift() ?? []).then(ok, err),
         };
         return self;
@@ -768,5 +770,129 @@ describe('common requisitions in Approvals and the shared waiting predicate', ()
     // still names both kinds, the final kind filter names only the common one.
     expect(q.sql.match(/`doc_type` in \(\?\)/g)).toHaveLength(1);
     expect(q.params.slice(-1)).toEqual(['REQUISITION']);
+  });
+});
+
+/**
+ * Logistics Phase 4: a logistics approval permission lets its holder into the approvals routes, so the service must
+ * keep a holder of nothing else to the logistics document types — to decide, and to see.
+ */
+describe('ApprovalService and logistics-only approvers', () => {
+  const dialect = new MySqlDialect();
+  const grant = (moduleCode: string, resource: string) => ({ moduleCode, resource, canView: true, canApprove: true });
+  const LOGISTICS = [grant('LOGISTICS', 'COST_APPROVAL')];
+  const HOF = [{ moduleCode: 'LOGISTICS', resource: 'HOF_APPROVAL', canView: false, canApprove: true }];
+  const PRODUCTION = [grant('PRODUCTION', 'APPROVAL')];
+  const user = { userId: 'u-1', userType: 'STANDARD_USER' };
+
+  function setup(grants: unknown[], docType = 'STAGE_CLOSE') {
+    const writes: { table: unknown; values: any }[] = [];
+    const wheres: unknown[] = [];
+    const request = {
+      request_id: 'ar-1', tenant_id: 't1', company_id: 'co-1', doc_type: docType, status: 'PENDING', batch_id: null,
+      farm_id: null, document_id: docType.startsWith('LOGISTICS') ? 'doc-1' : null,
+    };
+    const db: any = {
+      select: jest.fn(() => {
+        let table: unknown;
+        const self: any = {
+          from: (t: unknown) => { table = t; return self; },
+          where: (c: unknown) => { if (table === schema.approvalRequest) wheres.push(c); return self; },
+          innerJoin: () => self, leftJoin: () => self, orderBy: () => self, limit: () => self, offset: () => self,
+          for: () => self, groupBy: () => self,
+          then: (ok: any, err: any) =>
+            Promise.resolve(table === schema.userRoleAssignment ? grants : table === schema.approvalRequest ? [request] : []).then(ok, err),
+        };
+        return self;
+      }),
+      insert: jest.fn((table: unknown) => ({ values: jest.fn(async (values: unknown) => { writes.push({ table, values }); }) })),
+      update: jest.fn((table: unknown) => ({ set: (values: unknown) => ({ where: async () => { writes.push({ table, values }); } }) })),
+    };
+    const cls = transactionCls(db);
+    const service = new ApprovalService(cls, new AuditLogService(cls), {} as any);
+    const handler = { decide: jest.fn(), withdraw: jest.fn() };
+    service.registerDocumentHandler('LOGISTICS_FREIGHT_RATE', handler);
+    const params = () => wheres.map((w) => dialect.sqlToQuery(w as any).params);
+    return { service, writes, handler, params };
+  }
+
+  it.each(['UNSCHEDULED_HEALTH', 'STAGE_CLOSE', 'REQUISITION'])('refuses a logistics-only user on %s and writes nothing', async (docType) => {
+    for (const grants of [LOGISTICS, HOF]) {
+      const { service, writes } = setup(grants, docType);
+
+      await expect(service.approve('ar-1', 't1', user)).rejects.toThrow(ForbiddenException);
+      await expect(service.reject('ar-1', { rejection_reason: 'no' }, 't1', user)).rejects.toThrow(ForbiddenException);
+      expect(writes).toEqual([]);
+    }
+  });
+
+  it('lets a logistics-only user decide a freight rate request', async () => {
+    const { service, writes, handler } = setup(LOGISTICS, 'LOGISTICS_FREIGHT_RATE');
+
+    await service.approve('ar-1', 't1', user);
+
+    expect(handler.decide).toHaveBeenCalled();
+    expect(writes.find((w) => w.table === schema.approvalRequest)!.values.status).toBe('APPROVED');
+  });
+
+  it.each([
+    ['a production approver', PRODUCTION, user],
+    ['a requisition approver who also approves logistics costs', [grant('PROCUREMENT', 'REQUISITION'), ...LOGISTICS], user],
+    ['a company admin', [], { userId: 'u-admin', userType: 'COMPANY_ADMIN' }],
+  ])('leaves %s able to decide a stage close', async (_who, grants, actor) => {
+    const { service, writes } = setup(grants as unknown[]);
+
+    await service.approve('ar-1', 't1', actor);
+
+    expect(writes.find((w) => w.table === schema.approvalRequest)!.values.status).toBe('APPROVED');
+  });
+
+  const reads: [string, (s: ApprovalService, type: string, id: string) => Promise<unknown>][] = [
+    ['list', (s, type, id) => s.findAll({} as any, 't1', type, id)],
+    ['counts', (s, type, id) => s.counts({} as any, 't1', type, id)],
+    ['requisition counts', (s, type, id) => s.countsRequisitions({} as any, 't1', type, id)],
+    ['get by id', (s, type, id) => s.findOne('ar-1', 't1', type, id)],
+  ];
+  const TYPES = ['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER', 'LOGISTICS_VOUCHER_HOF'];
+
+  it.each(reads)('narrows the %s of a logistics-only user to logistics documents', async (_name, read) => {
+    const { service, params } = setup(HOF);
+
+    await read(service, 'STANDARD_USER', 'u-1');
+
+    expect(params()[0]).toEqual(expect.arrayContaining(TYPES));
+  });
+
+  it.each(reads)('leaves the %s of other users as it was', async (_name, read) => {
+    for (const [grants, type] of [[[...PRODUCTION, ...LOGISTICS], 'STANDARD_USER'], [[], 'COMPANY_ADMIN']] as const) {
+      const { service, params } = setup([...grants]);
+      await read(service, type, 'u-1');
+
+      expect(params()[0]).not.toContain('LOGISTICS_VOUCHER');
+    }
+  });
+});
+
+describe('ApprovalController admits logistics approvers', () => {
+  const logistics = ['COST_APPROVAL', 'HOF_APPROVAL'].map((resource) => ({ moduleCode: 'LOGISTICS', resource, action: 'approve' }));
+
+  it.each(['findAll', 'counts', 'countsRequisitions', 'findOne', 'approve', 'reject'] as const)('%s', (method) => {
+    expect(Reflect.getMetadata(REQUIRE_ANY_PERMISSION_KEY, ApprovalController.prototype[method])).toEqual(expect.arrayContaining(logistics));
+  });
+
+  it('tells the service who is reading, so it can narrow', async () => {
+    const service = { findAll: jest.fn(), counts: jest.fn(), countsRequisitions: jest.fn(), findOne: jest.fn() };
+    const controller = new ApprovalController(service as any);
+    const req = { user: { tenantId: 't1', userId: 'u-1', userType: 'STANDARD_USER' } };
+
+    await controller.findAll({} as any, req);
+    await controller.counts({} as any, req);
+    await controller.countsRequisitions({} as any, req);
+    await controller.findOne('ar-1', req);
+
+    expect(service.findAll).toHaveBeenCalledWith({}, 't1', 'STANDARD_USER', 'u-1');
+    expect(service.counts).toHaveBeenCalledWith({}, 't1', 'STANDARD_USER', 'u-1');
+    expect(service.countsRequisitions).toHaveBeenCalledWith({}, 't1', 'STANDARD_USER', 'u-1');
+    expect(service.findOne).toHaveBeenCalledWith('ar-1', 't1', 'STANDARD_USER', 'u-1');
   });
 });

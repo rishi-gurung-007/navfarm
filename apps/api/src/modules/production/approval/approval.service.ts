@@ -10,6 +10,8 @@ import { BatchService } from '../batch/batch.service';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
 import { assertCompanyInScope, batchReferenceScopeConditions, batchScopeConditions, farmScope, locationReferenceScopeConditions, restrictedScopeConditions } from '../../../common/farm-scope';
 import { mayDecideAnyRequisition } from '../../procurement/requisition/requisition.rules';
+import { grantsAny, isAdminUserType, loadUserPermissions } from '../../../common/permissions';
+import type { RequiredPermission } from '../../../common/decorators/require-permission.decorator';
 
 /**
  * The approval_request.doc_type values a requisition writes (REQUISITION for
@@ -22,6 +24,16 @@ import { mayDecideAnyRequisition } from '../../procurement/requisition/requisiti
  */
 /** The approval-engine document types that ARE requisitions (common and feed). */
 export const REQUISITION_APPROVAL_DOC_TYPES = ['REQUISITION', 'FEED_REQUISITION'] as const;
+
+/**
+ * Logistics Phase 4: Finance and Head of Farm reach the approvals routes on these permissions. Holding one of them and
+ * nothing that opened the route before limits a user to the logistics document types (isLogisticsOnly).
+ */
+export const LOGISTICS_APPROVE_PERMISSIONS: RequiredPermission[] = [
+  { moduleCode: 'LOGISTICS', resource: 'COST_APPROVAL', action: 'approve' },
+  { moduleCode: 'LOGISTICS', resource: 'HOF_APPROVAL', action: 'approve' },
+];
+export const LOGISTICS_APPROVAL_DOC_TYPES = ['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER', 'LOGISTICS_VOUCHER_HOF'];
 
 const toMysqlTimestamp = (date: Date = new Date()) => {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -98,6 +110,24 @@ export class ApprovalService {
     const tenantDb = this.cls.get<MySql2Database<typeof schema>>('tenantDb');
     if (!tenantDb) throw new Error('Tenant database connection context not established.');
     return tenantDb;
+  }
+
+  /** True when a logistics approval permission is the user's only way into these routes. */
+  private async isLogisticsOnly(user: { userId?: string; userType?: string } | undefined, action: 'view' | 'approve'): Promise<boolean> {
+    if (!user?.userId || isAdminUserType(user.userType)) return false;
+    const grants = await loadUserPermissions(this.db, user.userId);
+    const before: RequiredPermission[] = [
+      { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action },
+      { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action },
+    ];
+    return !grantsAny(grants, before) && grantsAny(grants, LOGISTICS_APPROVE_PERMISSIONS);
+  }
+
+  /** What the inbox adds to farmConditions for a logistics-only reader; nothing for everyone else. */
+  private async readerConditions(userType?: string, userId?: string): Promise<SQL[]> {
+    return (await this.isLogisticsOnly({ userId, userType }, 'view'))
+      ? [inArray(schema.approvalRequest.doc_type, LOGISTICS_APPROVAL_DOC_TYPES)]
+      : [];
   }
 
   private async generateDocNo(tenantId: string, companyId: string, docType: string): Promise<string> {
@@ -290,7 +320,7 @@ export class ApprovalService {
     return [...this.farmConditions(userType), inArray(schema.approvalRequest.doc_type, [...docTypes])];
   }
 
-  async findAll(query: QueryApprovalDto, tenantId: string, userType?: string) {
+  async findAll(query: QueryApprovalDto, tenantId: string, userType?: string, userId?: string) {
     const conditions: SQL[] = [
       eq(schema.approvalRequest.tenant_id, tenantId),
       isNull(schema.approvalRequest.deleted_at),
@@ -298,6 +328,7 @@ export class ApprovalService {
       // Rishi, 7 Oct: common requisitions are visible and actionable here as
       // well as on Requisition. Feed requisitions remain on Feed Forecast.
       notInArray(schema.approvalRequest.doc_type, ['FEED_REQUISITION']),
+      ...(await this.readerConditions(userType, userId)),
     ];
     if (query.company_id) conditions.push(eq(schema.approvalRequest.company_id, query.company_id));
     // An area filter keeps rows of that area AND rows that carry no area yet:
@@ -344,13 +375,14 @@ export class ApprovalService {
   }
 
   /** Pending/approved/rejected counts in one query, so the tab badges don't need three round trips. */
-  async counts(query: QueryApprovalDto, tenantId: string, userType?: string) {
+  async counts(query: QueryApprovalDto, tenantId: string, userType?: string, userId?: string) {
     const conditions: SQL[] = [
       eq(schema.approvalRequest.tenant_id, tenantId),
       isNull(schema.approvalRequest.deleted_at),
       ...this.farmConditions(userType),
       // Keep badges identical to the visible inbox: include common, exclude feed.
       notInArray(schema.approvalRequest.doc_type, ['FEED_REQUISITION']),
+      ...(await this.readerConditions(userType, userId)),
     ];
     if (query.company_id) conditions.push(eq(schema.approvalRequest.company_id, query.company_id));
     // An area filter keeps rows of that area AND rows that carry no area yet:
@@ -380,7 +412,7 @@ export class ApprovalService {
    * count: the common requisition kind the inbox no longer lists, under the same
    * waiting predicate the hub's filter uses (requisitionRequestConditions).
    */
-  async countsRequisitions(query: QueryApprovalDto, tenantId: string, userType?: string) {
+  async countsRequisitions(query: QueryApprovalDto, tenantId: string, userType?: string, userId?: string) {
     const conditions: SQL[] = [
       eq(schema.approvalRequest.tenant_id, tenantId),
       isNull(schema.approvalRequest.deleted_at),
@@ -390,6 +422,7 @@ export class ApprovalService {
       // Counting FEED_REQUISITION made the card promise rows the page never shows.
       // The kind is an argument to the shared predicate, not a second condition.
       ...this.requisitionRequestConditions(userType, ['REQUISITION']),
+      ...(await this.readerConditions(userType, userId)),
     ];
     if (query.company_id) conditions.push(eq(schema.approvalRequest.company_id, query.company_id));
     if (query.operational_area_id) {
@@ -405,12 +438,14 @@ export class ApprovalService {
     return { PENDING: Number(row?.n ?? 0) };
   }
 
-  async findOne(requestId: string, tenantId: string, userType?: string) {
+  /** `userId` is passed by the route only: the service's own read-backs are not a reader to narrow. */
+  async findOne(requestId: string, tenantId: string, userType?: string, userId?: string) {
+    const narrowed = await this.readerConditions(userType, userId);
     const [row] = await this.db
       .select(this.listShape())
       .from(schema.approvalRequest)
       .leftJoin(schema.batchHeader, eq(schema.batchHeader.batch_id, schema.approvalRequest.batch_id))
-      .where(and(eq(schema.approvalRequest.request_id, requestId), eq(schema.approvalRequest.tenant_id, tenantId), isNull(schema.approvalRequest.deleted_at), ...this.farmConditions(userType)))
+      .where(and(eq(schema.approvalRequest.request_id, requestId), eq(schema.approvalRequest.tenant_id, tenantId), isNull(schema.approvalRequest.deleted_at), ...this.farmConditions(userType), ...narrowed))
       .limit(1);
     if (!row) throw new NotFoundException('Approval request not found.');
     return row;
@@ -432,6 +467,8 @@ export class ApprovalService {
     // Set inside the transaction, run after it commits (D25): a document's
     // follow-up work, such as re-evaluating feed alerts, must read committed rows.
     const after: { run?: () => Promise<void> } = {};
+    // Read before the transaction: a plain read inside it would fix the snapshot before health posting locks its batch.
+    const logisticsOnly = await this.isLogisticsOnly(userPayload, 'approve');
     const result = await withTenantTransaction(this.cls, async () => {
     // A locking read does not establish a repeatable-read snapshot. Every
     // decision locks the request first; health posting then locks its batch.
@@ -444,6 +481,9 @@ export class ApprovalService {
       ))
       .for('update');
     if (!current) throw new NotFoundException('Approval request not found.');
+    if (logisticsOnly && !LOGISTICS_APPROVAL_DOC_TYPES.includes(current.doc_type)) {
+      throw new ForbiddenException('You do not have permission to decide this approval request.');
+    }
     if (expectedHealthBatchId && (current.doc_type !== 'UNSCHEDULED_HEALTH' || current.batch_id !== expectedHealthBatchId)) {
       throw new BadRequestException('That request is not an unscheduled health event on this batch.');
     }
