@@ -405,7 +405,7 @@ describe('FeedLoadingPanel Send the rest', () => {
     const buttons = screen.getAllByRole('button', { name: 'flsSendRest' });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
-    expect((screen.getByLabelText('flsSendRestDate') as HTMLInputElement).value).toBe('2099-01-06');
+    expect((screen.getByLabelText('flsSendRestDate') as HTMLInputElement).value).toBe('06/01/99');
   });
 
   it('hides Send the rest when nothing is owed', async () => {

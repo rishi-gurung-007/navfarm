@@ -13,6 +13,7 @@ import { LOADING_STATUS_LABEL, labelOf } from './requisition-labels';
 import { formatDateShort, formatStampShort } from '@/utils/date-short';
 import { requisitionHref } from './transfer-source-links';
 import { Dialog } from '@/components/ui/dialog';
+import { DateInput } from '@/components/ui/date-input';
 
 type LoadingSheet = {
   loading_sheet_id: string;
@@ -749,16 +750,18 @@ export function FeedLoadingPanel() {
             </>
           }
         >
-          <label className="text-xs text-(--text-secondary)">
+          <label
+            htmlFor="fls-rest-date"
+            className="text-xs text-(--text-secondary)"
+          >
             {t('flsSendRestDate')}
-            <input
-              aria-label={t('flsSendRestDate')}
-              type="date"
-              className="nf-input-sm mt-1 h-9 w-full"
-              value={restDate}
-              onChange={(event) => setRestDate(event.target.value)}
-            />
           </label>
+          <DateInput
+            id="fls-rest-date"
+            className="nf-input-sm mt-1 h-9 w-full"
+            value={restDate}
+            onChange={(event) => setRestDate(event.target.value)}
+          />
         </Dialog>
       )}
     </div>
