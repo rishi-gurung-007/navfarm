@@ -38,6 +38,12 @@ describe('Tenant migration 0272 — Logistics Phase 5 maintenance', () => {
     expect(sql()).toMatch(/CREATE INDEX `idx_expense_document_work_order` ON `expense_document` \(`tenant_id`,`work_order_id`\)/);
   });
 
+  it("indexes a truck's trips by status, so the maintenance locking read locks that truck's rows only", () => {
+    expect(sql()).toMatch(/CREATE INDEX `idx_logistics_trip_vehicle` ON `logistics_trip` \(`tenant_id`,`vehicle_id`,`status`\);/);
+    const names = [...sql().matchAll(/CREATE INDEX `([^`]+)`/g)].map((m) => m[1]);
+    expect(names.every((n) => n.length < 64)).toBe(true);
+  });
+
   it('ties the work order to its company like the other logistics tables', () => {
     expect(sql()).toMatch(
       /ALTER TABLE `logistics_work_order` ADD CONSTRAINT `logistics_work_order_company_fk` FOREIGN KEY \(`company_id`\) REFERENCES `company_master`\(`company_id`\) ON DELETE cascade;/,

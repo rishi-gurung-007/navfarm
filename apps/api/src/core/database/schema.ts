@@ -9931,6 +9931,8 @@ export const logisticsTrip = mysqlTable(
   (t) => ({
     uqNo: uniqueIndex('uq_logistics_trip_no').on(t.tenant_id, t.company_id, t.trip_no),
     idxStatus: index('idx_logistics_trip_status').on(t.tenant_id, t.company_id, t.status),
+    // 0272: a truck's trips, so the work-order locking read (FOR SHARE) locks that truck's rows only.
+    idxVehicle: index('idx_logistics_trip_vehicle').on(t.tenant_id, t.vehicle_id, t.status),
   }),
 );
 

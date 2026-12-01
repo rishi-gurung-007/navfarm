@@ -45,6 +45,8 @@ ALTER TABLE `logistics_trip` ADD `service_override_by` varchar(36) NULL;
 --> statement-breakpoint
 ALTER TABLE `logistics_trip` ADD `service_override_at` datetime NULL;
 --> statement-breakpoint
+CREATE INDEX `idx_logistics_trip_vehicle` ON `logistics_trip` (`tenant_id`,`vehicle_id`,`status`);
+--> statement-breakpoint
 ALTER TABLE `expense_document` ADD `work_order_id` varchar(36) NULL;
 --> statement-breakpoint
 CREATE INDEX `idx_expense_document_work_order` ON `expense_document` (`tenant_id`,`work_order_id`);
