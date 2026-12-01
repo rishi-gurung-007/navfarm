@@ -448,6 +448,13 @@ describe('LogisticsCostService', () => {
       expect(view).toMatchObject({ status: 'CLOSED', locked: true, actual: '0.00', variance_pct: null });
     });
 
+    it('reads the cost lines and the trip with locking reads after the claim', async () => {
+      await service.submitCosts('trip-1', reason, 't1', user);
+      // Every table read under the lock after the claim: the trip row and the cost lines.
+      expect(locked.filter((t) => t === schema.logisticsTripCost)).toHaveLength(1);
+      expect(locked).toContain(schema.logisticsTrip);
+    });
+
     it('a second submit is refused and creates nothing', async () => {
       await service.submitCosts('trip-1', reason, 't1', user);
       expenses.createPendingTripVoucher.mockClear();

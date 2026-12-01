@@ -70,11 +70,13 @@ export class LogisticsCostService {
     return this.cls.get<MySql2Database<typeof schema>>('tenantDb');
   }
 
-  private linesOf(tripId: string, tenantId: string): Promise<CostLine[]> {
+  /** `lock` makes it a locking read, which sees the latest committed lines, not the transaction's older snapshot. */
+  private linesOf(tripId: string, tenantId: string, lock = false): Promise<CostLine[]> {
     const C = schema.logisticsTripCost;
-    return this.db.select().from(C)
+    const q = this.db.select().from(C)
       .where(and(eq(C.tenant_id, tenantId), eq(C.trip_id, tripId), isNull(C.deleted_at)))
       .orderBy(asc(C.created_at), asc(C.cost_id));
+    return lock ? q.for('update') : q;
   }
 
   private async settingOf(companyId: string, tenantId: string) {
@@ -272,7 +274,9 @@ export class LogisticsCostService {
         .where(and(eq(T.trip_id, tripId), eq(T.tenant_id, tenantId), eq(T.status, 'RETURNED'), isNull(T.costs_submitted_at)));
       if ((claim as { affectedRows?: number } | undefined)?.affectedRows === 0) throw new BadRequestException(SUBMITTED);
 
-      const lines = (await this.linesOf(tripId, tenantId)).filter((l) => !l.is_estimate);
+      const [locked] = await this.db.select().from(T).where(and(eq(T.trip_id, tripId), eq(T.tenant_id, tenantId))).for('update');
+      // Locking reads: the claim waited for any in-flight edit, and a plain read would still use the older snapshot.
+      const lines = (await this.linesOf(tripId, tenantId, true)).filter((l) => !l.is_estimate);
       if (!lines.length) {
         // Nothing was spent, so there is nothing to approve or post.
         const closed = { status: 'CLOSED', closed_at: localNow(), updated_by: user?.userId, updated_at: nowTs() };
@@ -287,7 +291,7 @@ export class LogisticsCostService {
       const actual = cents / 100;
       const setting = await this.settingOf(seen.company_id, tenantId);
       const limit = Number(setting?.cost_variance_pct ?? DEFAULT_VARIANCE_PCT);
-      const pct = variancePct(seen.estimated_cost == null ? null : Number(seen.estimated_cost), actual);
+      const pct = variancePct(locked.estimated_cost == null ? null : Number(locked.estimated_cost), actual);
       if (needsVarianceReason(pct, limit) && !reason)
         throw new BadRequestException(
           `The actual cost is ${Math.abs(pct as number)}% ${(pct as number) > 0 ? 'over' : 'under'} the estimate, past the ${limit}% limit; give the reason.`,
