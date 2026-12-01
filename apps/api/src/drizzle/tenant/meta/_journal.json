@@ -1877,6 +1877,13 @@
       "when": 1795564800000,
       "tag": "0270_fair_value_adjustment_account",
       "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "5",
+      "when": 1795651200000,
+      "tag": "0271_logistics_costs",
+      "breakpoints": true
     }
   ]
 }

@@ -162,17 +162,19 @@ export const LOGISTICS_MASTERS: LogisticsMaster[] = [
     path: 'setting', permission: { moduleCode: 'LOGISTICS', resource: 'SETTINGS' }, label: 'Logistics Settings', table: S.logisticsSetting, idKey: 'setting_id',
     fields: {
       capacity_warning_pct: 'decimal', cost_variance_pct: 'decimal', service_grace_days: 'int', pod_reminder_hours: 'int',
-      freight_expense_account_id: 'id', maintenance_expense_account_id: 'id', trip_required_to_ship: 'bool',
+      freight_expense_account_id: 'id', maintenance_expense_account_id: 'id', paid_from_account_id: 'id', trip_required_to_ship: 'bool',
     },
     problems: settingProblems,
     unique: { columns: [], message: 'This company already has its Logistics Settings; edit them instead.' },
     references: [
       { field: 'freight_expense_account_id', table: S.glAccountMaster, idColumn: 'gl_account_id', label: 'Freight Expense Account' },
       { field: 'maintenance_expense_account_id', table: S.glAccountMaster, idColumn: 'gl_account_id', label: 'Maintenance Expense Account' },
+      { field: 'paid_from_account_id', table: S.glAccountMaster, idColumn: 'gl_account_id', label: 'Paid From Account' },
     ],
     display: [
       { field: 'freight_expense_account_id', table: S.glAccountMaster, idColumn: 'gl_account_id', columns: { freight_expense_account: 'account_name' } },
       { field: 'maintenance_expense_account_id', table: S.glAccountMaster, idColumn: 'gl_account_id', columns: { maintenance_expense_account: 'account_name' } },
+      { field: 'paid_from_account_id', table: S.glAccountMaster, idColumn: 'gl_account_id', columns: { paid_from_account: 'account_name' } },
     ],
     defaultSort: 'created_at',
   },

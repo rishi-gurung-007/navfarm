@@ -1594,6 +1594,8 @@ export const translations = {
     rolLogSettings: 'Logistics Settings',
     rolBudget: 'Budget',
     rolLogTrips: 'Trips',
+    rolLogCostApproval: 'Logistics cost approval (Finance)',
+    rolLogHofApproval: 'Logistics approval (Head of Farm)',
     rqFarm: 'Farm',
     rhFarm: 'Farm',
     rhAllFarms: 'All farms',
