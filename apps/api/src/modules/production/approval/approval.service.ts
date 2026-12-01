@@ -10,7 +10,7 @@ import { BatchService } from '../batch/batch.service';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
 import { assertCompanyInScope, batchReferenceScopeConditions, batchScopeConditions, farmScope, locationReferenceScopeConditions, restrictedScopeConditions } from '../../../common/farm-scope';
 import { mayDecideAnyRequisition } from '../../procurement/requisition/requisition.rules';
-import { grantsAny, isAdminUserType, loadUserPermissions } from '../../../common/permissions';
+import { grantsAny, grantsPermission, isAdminUserType, loadUserPermissions } from '../../../common/permissions';
 import type { RequiredPermission } from '../../../common/decorators/require-permission.decorator';
 
 /**
@@ -34,6 +34,8 @@ export const LOGISTICS_APPROVE_PERMISSIONS: RequiredPermission[] = [
   { moduleCode: 'LOGISTICS', resource: 'HOF_APPROVAL', action: 'approve' },
 ];
 export const LOGISTICS_APPROVAL_DOC_TYPES = ['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER', 'LOGISTICS_VOUCHER_HOF'];
+/** The no-farm requests Finance decides company wide. The Head of Farm step carries a farm and stays farm-scoped. */
+const COMPANY_FINANCE_DOC_TYPES = ['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER'];
 
 const toMysqlTimestamp = (date: Date = new Date()) => {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -112,22 +114,30 @@ export class ApprovalService {
     return tenantDb;
   }
 
-  /** True when a logistics approval permission is the user's only way into these routes. */
-  private async isLogisticsOnly(user: { userId?: string; userType?: string } | undefined, action: 'view' | 'approve'): Promise<boolean> {
-    if (!user?.userId || isAdminUserType(user.userType)) return false;
+  /**
+   * What the user's grants change about the approvals routes. `logisticsOnly`: a logistics approval permission is the
+   * only way in for this action. `companyFinance`: holds COST_APPROVAL (farmConditions). Admins need neither.
+   */
+  private async approvalAccess(user: { userId?: string; userType?: string } | undefined, action: 'view' | 'approve') {
+    if (!user?.userId || isAdminUserType(user.userType)) return { logisticsOnly: false, companyFinance: false };
     const grants = await loadUserPermissions(this.db, user.userId);
     const before: RequiredPermission[] = [
       { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action },
       { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action },
     ];
-    return !grantsAny(grants, before) && grantsAny(grants, LOGISTICS_APPROVE_PERMISSIONS);
+    return {
+      logisticsOnly: !grantsAny(grants, before) && grantsAny(grants, LOGISTICS_APPROVE_PERMISSIONS),
+      companyFinance: grantsPermission(grants, { moduleCode: 'LOGISTICS', resource: 'COST_APPROVAL', action: 'approve' }),
+    };
   }
 
-  /** What the inbox adds to farmConditions for a logistics-only reader; nothing for everyone else. */
-  private async readerConditions(userType?: string, userId?: string): Promise<SQL[]> {
-    return (await this.isLogisticsOnly({ userId, userType }, 'view'))
-      ? [inArray(schema.approvalRequest.doc_type, LOGISTICS_APPROVAL_DOC_TYPES)]
-      : [];
+  /** The inbox's visibility for one reader: farmConditions, plus the narrowing of a logistics-only one. */
+  private async readerConditions(userType?: string, userId?: string, companyFinance?: boolean): Promise<SQL[]> {
+    const access = await this.approvalAccess({ userId, userType }, 'view');
+    return [
+      ...this.farmConditions(userType, companyFinance ?? access.companyFinance),
+      ...(access.logisticsOnly ? [inArray(schema.approvalRequest.doc_type, LOGISTICS_APPROVAL_DOC_TYPES)] : []),
+    ];
   }
 
   private async generateDocNo(tenantId: string, companyId: string, docType: string): Promise<string> {
@@ -179,6 +189,10 @@ export class ApprovalService {
   }
 
   async create(dto: CreateApprovalRequestDto, tenantId: string, userPayload?: any) {
+    // Only submitFarmDocument raises these, with the document they decide.
+    if (LOGISTICS_APPROVAL_DOC_TYPES.includes(String(dto.doc_type ?? '').trim().toUpperCase())) {
+      throw new BadRequestException('Freight rate and trip voucher approvals are raised by Logistics, not by hand.');
+    }
     const scope = farmScope(this.cls);
     // A selected company is a boundary for every caller, not only restricted
     // ones: a company admin's batchless request used to land in another
@@ -284,6 +298,11 @@ export class ApprovalService {
    * condition below still bounds this branch like every other, and
    * `userType` defaults to undefined (not exempt) so every pre-existing
    * caller that has not threaded it through is unaffected.
+   *
+   * Logistics Phase 4: `companyFinance` (the caller holds LOGISTICS/COST_APPROVAL)
+   * lets a farm-restricted user also reach the no-farm freight rate and voucher
+   * requests of their company. It needs a company to be bounded by, and the
+   * trailing company condition applies to it like every other branch.
    */
   /**
    * Public since WP1b (decisions.md 2026-10-04, "one Requisitions page"): the
@@ -291,7 +310,7 @@ export class ApprovalService {
    * the inbox's own visibility rule plus the WP1 admin rule — so the two
    * surfaces can never disagree about what the current user may decide.
    */
-  farmConditions(userType?: string): SQL[] {
+  farmConditions(userType?: string, companyFinance = false): SQL[] {
     const scope = farmScope(this.cls);
     const R = schema.approvalRequest;
     const paths: SQL[] = [
@@ -303,6 +322,9 @@ export class ApprovalService {
     }
     if (mayDecideAnyRequisition(userType)) {
       paths.push(inArray(R.doc_type, [...REQUISITION_APPROVAL_DOC_TYPES]));
+    }
+    if (companyFinance && scope.restricted && scope.companyId) {
+      paths.push(and(isNull(R.batch_id), isNull(R.farm_id), inArray(R.doc_type, COMPANY_FINANCE_DOC_TYPES))!);
     }
     return [or(...paths)!, ...restrictedScopeConditions(scope, { companyId: R.company_id })];
   }
@@ -324,11 +346,10 @@ export class ApprovalService {
     const conditions: SQL[] = [
       eq(schema.approvalRequest.tenant_id, tenantId),
       isNull(schema.approvalRequest.deleted_at),
-      ...this.farmConditions(userType),
+      ...(await this.readerConditions(userType, userId)),
       // Rishi, 7 Oct: common requisitions are visible and actionable here as
       // well as on Requisition. Feed requisitions remain on Feed Forecast.
       notInArray(schema.approvalRequest.doc_type, ['FEED_REQUISITION']),
-      ...(await this.readerConditions(userType, userId)),
     ];
     if (query.company_id) conditions.push(eq(schema.approvalRequest.company_id, query.company_id));
     // An area filter keeps rows of that area AND rows that carry no area yet:
@@ -379,10 +400,9 @@ export class ApprovalService {
     const conditions: SQL[] = [
       eq(schema.approvalRequest.tenant_id, tenantId),
       isNull(schema.approvalRequest.deleted_at),
-      ...this.farmConditions(userType),
+      ...(await this.readerConditions(userType, userId)),
       // Keep badges identical to the visible inbox: include common, exclude feed.
       notInArray(schema.approvalRequest.doc_type, ['FEED_REQUISITION']),
-      ...(await this.readerConditions(userType, userId)),
     ];
     if (query.company_id) conditions.push(eq(schema.approvalRequest.company_id, query.company_id));
     // An area filter keeps rows of that area AND rows that carry no area yet:
@@ -422,7 +442,9 @@ export class ApprovalService {
       // Counting FEED_REQUISITION made the card promise rows the page never shows.
       // The kind is an argument to the shared predicate, not a second condition.
       ...this.requisitionRequestConditions(userType, ['REQUISITION']),
-      ...(await this.readerConditions(userType, userId)),
+      ...((await this.approvalAccess({ userId, userType }, 'view')).logisticsOnly
+        ? [inArray(schema.approvalRequest.doc_type, LOGISTICS_APPROVAL_DOC_TYPES)]
+        : []),
     ];
     if (query.company_id) conditions.push(eq(schema.approvalRequest.company_id, query.company_id));
     if (query.operational_area_id) {
@@ -438,14 +460,17 @@ export class ApprovalService {
     return { PENDING: Number(row?.n ?? 0) };
   }
 
-  /** `userId` is passed by the route only: the service's own read-backs are not a reader to narrow. */
-  async findOne(requestId: string, tenantId: string, userType?: string, userId?: string) {
-    const narrowed = await this.readerConditions(userType, userId);
+  /**
+   * `userId` is passed by the route only: the service's own read-backs are not a reader to narrow. decide()'s read-back
+   * passes `companyFinance` instead, so it reaches the row its own lock reached.
+   */
+  async findOne(requestId: string, tenantId: string, userType?: string, userId?: string, companyFinance?: boolean) {
+    const visible = await this.readerConditions(userType, userId, companyFinance);
     const [row] = await this.db
       .select(this.listShape())
       .from(schema.approvalRequest)
       .leftJoin(schema.batchHeader, eq(schema.batchHeader.batch_id, schema.approvalRequest.batch_id))
-      .where(and(eq(schema.approvalRequest.request_id, requestId), eq(schema.approvalRequest.tenant_id, tenantId), isNull(schema.approvalRequest.deleted_at), ...this.farmConditions(userType), ...narrowed))
+      .where(and(eq(schema.approvalRequest.request_id, requestId), eq(schema.approvalRequest.tenant_id, tenantId), isNull(schema.approvalRequest.deleted_at), ...visible))
       .limit(1);
     if (!row) throw new NotFoundException('Approval request not found.');
     return row;
@@ -468,7 +493,7 @@ export class ApprovalService {
     // follow-up work, such as re-evaluating feed alerts, must read committed rows.
     const after: { run?: () => Promise<void> } = {};
     // Read before the transaction: a plain read inside it would fix the snapshot before health posting locks its batch.
-    const logisticsOnly = await this.isLogisticsOnly(userPayload, 'approve');
+    const access = await this.approvalAccess(userPayload, 'approve');
     const result = await withTenantTransaction(this.cls, async () => {
     // A locking read does not establish a repeatable-read snapshot. Every
     // decision locks the request first; health posting then locks its batch.
@@ -477,11 +502,11 @@ export class ApprovalService {
         eq(schema.approvalRequest.request_id, requestId),
         eq(schema.approvalRequest.tenant_id, tenantId),
         isNull(schema.approvalRequest.deleted_at),
-        ...this.farmConditions(userPayload?.userType),
+        ...this.farmConditions(userPayload?.userType, access.companyFinance),
       ))
       .for('update');
     if (!current) throw new NotFoundException('Approval request not found.');
-    if (logisticsOnly && !LOGISTICS_APPROVAL_DOC_TYPES.includes(current.doc_type)) {
+    if (access.logisticsOnly && !LOGISTICS_APPROVAL_DOC_TYPES.includes(current.doc_type)) {
       throw new ForbiddenException('You do not have permission to decide this approval request.');
     }
     if (expectedHealthBatchId && (current.doc_type !== 'UNSCHEDULED_HEALTH' || current.batch_id !== expectedHealthBatchId)) {
@@ -537,7 +562,7 @@ export class ApprovalService {
     // very fix above that let an admin reach another farm's request would
     // then throw "Approval request not found." on its own read-back and roll
     // the whole decision back. Thread it through like every other call.
-    return this.findOne(requestId, tenantId, userPayload?.userType);
+    return this.findOne(requestId, tenantId, userPayload?.userType, undefined, access.companyFinance);
     });
     await after.run?.();
     return result;
@@ -612,9 +637,12 @@ export class ApprovalService {
       // operational area sees it. With no active area (an admin in the company
       // workspace) the company's own area is used when there is exactly one;
       // several is ambiguous, and null still lists under the rule above.
+      // Finance's company-level requests carry no area: Finance is company wide, and an area stamp would hide them
+      // from an approver working in another area (findAll's area filter).
+      const companyWide = !doc.farmId && COMPANY_FINANCE_DOC_TYPES.includes(doc.documentType);
       const active = this.cls.get<{ area_id?: string } | undefined>('activeOperationalArea');
-      let areaId: string | null = active?.area_id ?? null;
-      if (!areaId) {
+      let areaId: string | null = companyWide ? null : (active?.area_id ?? null);
+      if (!areaId && !companyWide) {
         const areas = await this.db
           .select({ area_id: schema.operationalAreaMaster.area_id })
           .from(schema.operationalAreaMaster)

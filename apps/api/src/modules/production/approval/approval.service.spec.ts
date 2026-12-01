@@ -813,7 +813,8 @@ describe('ApprovalService and logistics-only approvers', () => {
     const handler = { decide: jest.fn(), withdraw: jest.fn() };
     service.registerDocumentHandler('LOGISTICS_FREIGHT_RATE', handler);
     const params = () => wheres.map((w) => dialect.sqlToQuery(w as any).params);
-    return { service, writes, handler, params };
+    const sqls = () => wheres.map((w) => dialect.sqlToQuery(w as any));
+    return { service, writes, handler, params, cls, sqls };
   }
 
   it.each(['UNSCHEDULED_HEALTH', 'STAGE_CLOSE', 'REQUISITION'])('refuses a logistics-only user on %s and writes nothing', async (docType) => {
@@ -870,6 +871,94 @@ describe('ApprovalService and logistics-only approvers', () => {
 
       expect(params()[0]).not.toContain('LOGISTICS_VOUCHER');
     }
+  });
+
+  /**
+   * Finance is company wide: a farm-restricted holder of COST_APPROVAL also reaches their own company's no-farm freight
+   * rate and voucher requests. The double cannot filter rows, so these read the predicate each query was given.
+   */
+  describe('a farm-restricted Finance approver', () => {
+    const restricted = { farmId: 'farm-g', restricted: true, farmBound: true, companyId: 'co-1', lobId: 'lob-pig' };
+    /** The extra branch, inside the OR; the company condition follows it, ANDed to every branch. */
+    const FINANCE_BRANCH =
+      /`batch_id` is null and `approval_request`\.`farm_id` is null and `approval_request`\.`doc_type` in \(\?, \?\)\)\) and `approval_request`\.`company_id` = \?/;
+    const withScope = (grants: unknown[], scope = restricted) => {
+      const made = setup(grants, 'LOGISTICS_FREIGHT_RATE');
+      useFarmScope(made.cls, scope);
+      return made;
+    };
+
+    it.each(reads.filter(([name]) => name !== 'requisition counts'))('sees company-level finance requests in the %s', async (_name, read) => {
+      const { service, sqls } = withScope(LOGISTICS);
+
+      await read(service, 'STANDARD_USER', 'u-1');
+
+      const where = sqls()[0];
+      expect(where.sql).toMatch(FINANCE_BRANCH);
+      expect(where.params).toEqual(expect.arrayContaining(['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER', 'co-1']));
+    });
+
+    it('keeps the finance branch to rates and vouchers: never the Head of Farm step or another company', async () => {
+      const { service, sqls } = withScope([...LOGISTICS, ...PRODUCTION]);
+
+      await service.findAll({} as any, 't1', 'STANDARD_USER', 'u-1');
+
+      // A production approver too, so nothing narrows: the only logistics types named are the finance branch's.
+      expect(sqls()[0].params.filter((p) => String(p).startsWith('LOGISTICS'))).toEqual(['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER']);
+      expect(sqls()[0].params).toContain('co-1');
+    });
+
+    it('decides one, and the read-back after deciding reaches it too', async () => {
+      const { service, sqls, writes } = withScope(LOGISTICS);
+
+      await service.approve('ar-1', 't1', user);
+
+      expect(writes.find((w) => w.table === schema.approvalRequest)!.values.status).toBe('APPROVED');
+      expect(sqls()).toHaveLength(2);
+      for (const where of sqls()) expect(where.sql).toMatch(FINANCE_BRANCH);
+    });
+
+    it.each([
+      ['without COST_APPROVAL', PRODUCTION, restricted],
+      ['holding only HOF_APPROVAL', HOF, restricted],
+      ['with no company to bound it', LOGISTICS, { ...restricted, companyId: null }],
+    ])('adds nothing for a restricted user %s', async (_who, grants, scope) => {
+      const { service, sqls } = withScope(grants as unknown[], scope as typeof restricted);
+
+      await service.findAll({} as any, 't1', 'STANDARD_USER', 'u-1');
+      await service.findOne('ar-1', 't1', 'STANDARD_USER', 'u-1');
+      await service.approve('ar-1', 't1', user);
+
+      expect(sqls().length).toBeGreaterThanOrEqual(4);
+      for (const where of sqls()) expect(where.sql).not.toMatch(/`farm_id` is null and `approval_request`\.`doc_type` in/);
+    });
+  });
+
+  it.each(['LOGISTICS_FREIGHT_RATE', 'LOGISTICS_VOUCHER', 'LOGISTICS_VOUCHER_HOF', 'logistics_voucher'])(
+    'refuses a hand-raised %s request and writes nothing',
+    async (docType) => {
+      const { service, writes } = setup(PRODUCTION);
+
+      await expect(service.create({ company_id: 'co-1', doc_type: docType, title: 'x' } as any, 't1'))
+        .rejects.toThrow('raised by Logistics');
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['LOGISTICS_FREIGHT_RATE', null],
+    ['LOGISTICS_VOUCHER', null],
+    ['STOCK_TRANSFER', 'area-pig'],
+  ])('a company-level %s request is stamped with area %s', async (documentType, area) => {
+    const { service, writes, cls } = setup([]);
+    const get = cls.get.bind(cls);
+    (cls as any).get = (key?: string) => (key === 'activeOperationalArea' ? { area_id: 'area-pig' } : get(key as any));
+    // The double answers every approval_request read with a row; here there is no open request.
+    jest.spyOn(cls.get('tenantDb') as any, 'select').mockImplementation(() => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }));
+
+    await service.submitFarmDocument({ documentType, documentId: 'doc-1', documentNo: 'N-1', companyId: 'co-1', title: 't' }, 't1');
+
+    expect(writes.find((w) => w.table === schema.approvalRequest)!.values.operational_area_id).toBe(area);
   });
 });
 
