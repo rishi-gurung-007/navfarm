@@ -9,6 +9,7 @@ jest.mock('@/hooks/useLanguage', () => {
   return { useLanguage: () => ({ t }) };
 });
 jest.mock('@/services/api-client', () => ({ api: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() } }));
+jest.mock('@/components/ui/confirm-dialog', () => ({ confirmAction: jest.fn() }));
 jest.mock('@/components/ui/toast', () => ({ showToast: { success: jest.fn(), error: jest.fn() } }));
 // A company whose base currency is not the dollar: the panel must print this one.
 jest.mock('@/hooks/useCompanyCurrency', () => {
@@ -17,6 +18,7 @@ jest.mock('@/hooks/useCompanyCurrency', () => {
   return { ...actual, useCompanyCurrency: () => ({ currency, ready: true, formatMoney: (a: unknown) => actual.formatMoney(a, currency) }) };
 });
 
+const { confirmAction } = jest.requireMock('@/components/ui/confirm-dialog') as { confirmAction: jest.Mock };
 const { api } = jest.requireMock('@/services/api-client') as { api: Record<'get' | 'post' | 'put' | 'delete', jest.Mock> };
 
 const view = (over: Record<string, unknown> = {}) => ({
@@ -38,6 +40,7 @@ const voucher = (over: Record<string, unknown>) => ({
 beforeEach(() => {
   jest.resetAllMocks();
   api.get.mockResolvedValue({ data: view() });
+  confirmAction.mockResolvedValue(true);
 });
 
 describe('TripCostsPanel', () => {
@@ -137,5 +140,49 @@ describe('TripCostsPanel', () => {
     fireEvent.change(screen.getByLabelText('Remarks'), { target: { value: 'Corrected' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send to Finance' }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/logistics/voucher/e-1/resubmit', { amount: '350.00', remarks: 'Corrected' }));
+  });
+
+  describe('Submit for close', () => {
+    it('posts nothing when the confirmation is cancelled', async () => {
+      confirmAction.mockResolvedValue(false);
+      api.get.mockResolvedValue({ data: view({ variance_pct: 10 }) });
+      render(<TripCostsPanel tripId="trip-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Submit for close' }));
+      await waitFor(() => expect(confirmAction).toHaveBeenCalledTimes(1));
+      expect(confirmAction.mock.calls[0][0].message).toContain('locked');
+      expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it('posts once confirmed', async () => {
+      api.get.mockResolvedValue({ data: view({ variance_pct: 10 }) });
+      api.post.mockResolvedValue({ data: view({ locked: true }) });
+      render(<TripCostsPanel tripId="trip-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Submit for close' }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/logistics/trip/trip-1/submit-costs', {}));
+    });
+
+    it('says plainly that a trip with no cost lines closes', async () => {
+      api.get.mockResolvedValue({ data: view({ variance_pct: null, lines: [], actual: '0.00' }) });
+      render(<TripCostsPanel tripId="trip-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Submit for close' }));
+      await waitFor(() => expect(confirmAction).toHaveBeenCalledTimes(1));
+      expect(confirmAction.mock.calls[0][0].message).toBe('No costs recorded — this closes the trip.');
+    });
+  });
+
+  it('shows the vouchers total next to Actual when the trip has vouchers', async () => {
+    api.get.mockResolvedValue({
+      data: view({ actual: '1000.00', vouchers: [voucher({ expense_id: 'e-1', amount: '750.00' }), voucher({ expense_id: 'e-2', amount: '500.00' })] }),
+    });
+    render(<TripCostsPanel tripId="trip-1" />);
+    expect(await screen.findByText('Vouchers total')).toBeTruthy();
+    expect(screen.getByText('ZiG 1,250.00')).toBeTruthy();
+    expect(screen.getByText('ZiG 1,000.00')).toBeTruthy();
+  });
+
+  it('shows no vouchers total when there are no vouchers', async () => {
+    render(<TripCostsPanel tripId="trip-1" />);
+    await screen.findByText('ZiG 620.00');
+    expect(screen.queryByText('Vouchers total')).toBeNull();
   });
 });

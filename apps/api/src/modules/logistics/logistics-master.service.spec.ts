@@ -53,6 +53,17 @@ describe('LogisticsMasterService freight rate edits', () => {
     expect(updates).toEqual([expect.objectContaining({ rate: '12', approval_status: 'DRAFT' })]);
   });
 
+  it('saving an APPROVED rate with nothing changed keeps it APPROVED', async () => {
+    stored('APPROVED');
+
+    await service.update(master, 'r-1', {
+      carrier_supplier_id: 'sup-1', route_id: '', rate_basis: 'KM', rate: '10', minimum_charge: null,
+      valid_from: '2026-01-01', valid_to: '',
+    }, 't1');
+
+    expect(updates[0]).not.toHaveProperty('approval_status');
+  });
+
   it('editing a DRAFT rate leaves its status alone', async () => {
     stored('DRAFT');
 

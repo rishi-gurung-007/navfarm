@@ -52,6 +52,15 @@ export class LogisticsMasterService {
     return out;
   }
 
+  /** Does saving `value` change what is stored? Compared as stored: "380" and "380.0000" are the same decimal. */
+  private differs(kind: string, stored: unknown, value: unknown): boolean {
+    if (stored == null || value == null) return (stored ?? null) !== (value ?? null);
+    if (kind === 'decimal' || kind === 'int') return Number(stored) !== Number(value);
+    if (kind === 'bool') return Boolean(stored) !== Boolean(value);
+    if (kind === 'date') return (stored instanceof Date ? stored.toISOString() : String(stored)).slice(0, 10) !== String(value).slice(0, 10);
+    return String(stored) !== String(value);
+  }
+
   private async assertReferences(m: LogisticsMaster, values: Row, companyId: string | null, tenantId: string) {
     for (const ref of m.references ?? []) {
       const id = values[ref.field];
@@ -160,7 +169,9 @@ export class LogisticsMasterService {
     await this.assertReferences(m, changes, before.company_id, tenantId);
     await this.assertUnique(m, merged, before.company_id, tenantId, id);
     await this.assertNoRateOverlap(m, merged, before.company_id, tenantId, id);
-    const reopened = isRate && ['APPROVED', 'REJECTED'].includes(before.approval_status) ? { approval_status: 'DRAFT' } : {};
+    // A save that changes nothing leaves an approved rate approved; the form sends every field, changed or not.
+    const changed = Object.keys(changes).some((k) => this.differs(m.fields[k], before[k], changes[k]));
+    const reopened = isRate && changed && ['APPROVED', 'REJECTED'].includes(before.approval_status) ? { approval_status: 'DRAFT' } : {};
     const unmoved = isRate ? [eq(col(m, 'approval_status'), before.approval_status)] : [];
     const [result] = await this.db.update(m.table).set({ ...changes, ...reopened, updated_by: user?.userId, updated_at: nowTs() } as never)
       .where(and(eq(col(m, m.idKey), id), ...unmoved));

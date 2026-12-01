@@ -7,6 +7,7 @@ import { useLanguage } from '@/hooks/useLanguage';
 import { useCompanyCurrency } from '@/hooks/useCompanyCurrency';
 import { Button } from '@/components/ui/button';
 import { showToast } from '@/components/ui/toast';
+import { confirmAction } from '@/components/ui/confirm-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { TranslationKeys } from '@/utils/translations';
 import { errorText, unwrap, type Row } from './trip-shared';
@@ -76,6 +77,8 @@ export function TripCostsPanel({ tripId, onSubmitted }: { tripId: string; onSubm
   const limit = Number(view.variance_limit_pct);
   // Exactly at the limit needs no reason; so does a trip with no cost lines (no variance).
   const needsReason = open && view.status === 'RETURNED' && pct !== null && Math.abs(pct) > limit;
+  // Summed in cents so 750.00 + 500.00 is exactly 1250.00.
+  const vouchersTotal = (vouchers.reduce((sum, v) => sum + Math.round(Number(v.amount) * 100), 0) / 100).toFixed(2);
   const money = (v: unknown) => (v === null || v === undefined || v === '' ? '—' : formatMoney(v as string));
 
   const saveLine = () => {
@@ -87,14 +90,22 @@ export function TripCostsPanel({ tripId, onSubmitted }: { tripId: string; onSubm
     );
   };
 
-  const submit = () =>
-    void run(
+  const submit = async () => {
+    const confirmed = await confirmAction({
+      title: t('tcConfirmSubmitTitle'),
+      message: lines.length === 0 ? t('tcConfirmSubmitNoLines') : t('tcConfirmSubmit'),
+      confirmLabel: t('tcSubmitForClose'),
+      cancelLabel: t('tcCancel'),
+    });
+    if (!confirmed) return;
+    await run(
       () => api.post(`/logistics/trip/${tripId}/submit-costs`, needsReason ? { variance_reason: reason.trim() } : {}),
       () => {
         showToast.success(t('tcSubmitted'));
         onSubmitted?.();
       },
     );
+  };
 
   const resubmit = () => {
     if (!fix) return;
@@ -121,9 +132,10 @@ export function TripCostsPanel({ tripId, onSubmitted }: { tripId: string; onSubm
         </p>
       )}
 
-      <dl className="grid grid-cols-3 gap-x-4 text-sm">
+      <dl className={`grid ${vouchers.length ? 'grid-cols-4' : 'grid-cols-3'} gap-x-4 text-sm`}>
         <Stat label={t('tcEstimate')}>{money(view.estimate)}</Stat>
         <Stat label={t('tcActual')}>{money(view.actual)}</Stat>
+        {vouchers.length > 0 && <Stat label={t('tcVouchersTotal')}>{money(vouchersTotal)}</Stat>}
         <Stat label={t('tcVariance')}>{pct === null ? '—' : `${pct > 0 ? '+' : ''}${pct.toFixed(2)} %`}</Stat>
       </dl>
 
