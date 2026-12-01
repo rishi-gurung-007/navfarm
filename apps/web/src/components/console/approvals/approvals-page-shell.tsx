@@ -255,8 +255,12 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
     }
   };
 
+  // A trip voucher cannot be rejected without saying why; the API refuses it too.
+  const rejectNeedsReason = rejectItem?.doc_type === "LOGISTICS_VOUCHER" || rejectItem?.doc_type === "LOGISTICS_VOUCHER_HOF";
+  const rejectReasonMissing = rejectNeedsReason && !rejectReason.trim();
+
   const handleRejectConfirm = async () => {
-    if (!rejectItem) return;
+    if (!rejectItem || rejectReasonMissing) return;
     setBusy(true);
     try {
       await api.post(`/approval/${rejectItem.id}/reject`, { rejection_reason: rejectReason || undefined });
@@ -608,7 +612,9 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
               {t("apRejectPrompt", { docNo: rejectItem.doc_no })}
             </p>
             <div>
-              <label className="font-semibold block mb-1">{t("apRejectionRemarks")}</label>
+              <label className="font-semibold block mb-1">
+                {t("apRejectionRemarks")}{rejectNeedsReason ? " *" : ""}
+              </label>
               <textarea
                 rows={3}
                 value={rejectReason}
@@ -618,7 +624,7 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
               />
             </div>
             <div className="flex justify-end pt-2 border-t" style={{ borderColor: "var(--border)" }}>
-              <Button variant="destructive" onClick={handleRejectConfirm} disabled={busy}>
+              <Button variant="destructive" onClick={handleRejectConfirm} disabled={busy || rejectReasonMissing}>
                 {t("apConfirmRejection")}
               </Button>
             </div>

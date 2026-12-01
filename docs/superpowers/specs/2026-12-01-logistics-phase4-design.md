@@ -46,7 +46,7 @@ paid-from column that no screen or API can set, so this phase adds the field.
 4. **Vouchers.** The actual total is split across destination farms by each trip line's load share, exact to the cent.
    One `EXP` voucher per farm, status SUBMITTED, linked to the trip. A farm whose share is 0.00 gets none.
 5. **Approval.** Finance approves or rejects. For a voucher over 500 (base currency), Finance's approval raises a second request for
-   Head of Farm; the voucher posts only after both. One person cannot give both.
+   Head of Farm; the voucher posts only after both. A non-admin cannot give both; tenant and company admins may.
 6. **Posting.** Debit the freight expense account, credit the paid-from account (both from Logistics Settings), cost
    centre of the voucher's farm when the farm has one, dated the day of final approval. Voucher becomes POSTED.
 7. **Rejection.** At either step, with a reason. The voucher's amount and remarks can be corrected and it is submitted
@@ -77,7 +77,7 @@ trip vouchers with their status; their trip link and farm cannot be edited there
   wide: Finance requests are company-level, so the approver must not be restricted to particular farms.
 - `LOGISTICS / HOF_APPROVAL / approve`: Head of Farm. Granted to no role by default; the admin assigns it. Limited to
   that user's farms.
-- Tenant and company admins can decide either, but still not both on one voucher.
+- Tenant and company admins can decide either, and may give both approvals on one voucher; a non-admin cannot.
 - The server enforces these in the approval handler, whatever the screen shows.
 
 ## Rules and refusals

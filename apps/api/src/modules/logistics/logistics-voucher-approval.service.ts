@@ -8,6 +8,8 @@ import { AuditLogService } from '../system/audit-log/audit-log.service';
 import { ExpenseService } from '../finance/expense/expense.service';
 import { ApprovalRequestRow, ApprovalService } from '../production/approval/approval.service';
 import { LogisticsTripService } from './logistics-trip.service';
+import { SECOND_APPROVAL_OVER } from './trip-cost.rules';
+import { isAdminUserType } from '../../common/permissions';
 import { assertLogisticsApprover } from './logistics-approvers';
 import {
   LogisticsCostService, VOUCHER_APPROVAL_DOC_TYPE, VOUCHER_HOF_APPROVAL_DOC_TYPE, amountOf, localNow, nowTs, remarksOf,
@@ -18,7 +20,7 @@ type Voucher = typeof schema.expenseDocument.$inferSelect;
 type Trip = typeof schema.logisticsTrip.$inferSelect;
 
 /** Above this, in the company's base currency, a voucher needs the Head of Farm after Finance. Exactly 500.00 does not. */
-const HOF_THRESHOLD_CENTS = 50000;
+const HOF_THRESHOLD_CENTS = SECOND_APPROVAL_OVER * 100;
 
 /**
  * Trip voucher approval (Logistics Phase 4): Finance approves or rejects each farm's voucher; over 500 Finance's
@@ -42,7 +44,7 @@ export class LogisticsVoucherApprovalService implements OnModuleInit {
   onModuleInit(): void {
     for (const [docType, stage] of [[VOUCHER_APPROVAL_DOC_TYPE, 'COST_APPROVAL'], [VOUCHER_HOF_APPROVAL_DOC_TYPE, 'HOF_APPROVAL']] as const) {
       this.approvals.registerDocumentHandler(docType, {
-        decide: (request, decision, _remarks, tenantId, user) => this.decide(request, decision, stage, tenantId, user),
+        decide: (request, decision, remarks, tenantId, user) => this.decide(request, decision, remarks, stage, tenantId, user),
         withdraw: (request, tenantId, user) => this.withdraw(request, tenantId, user),
       });
     }
@@ -84,8 +86,9 @@ export class LogisticsVoucherApprovalService implements OnModuleInit {
     });
   }
 
-  /** The Head of Farm must not be whoever gave the Finance approval this voucher now stands on, admins included. */
+  /** The Head of Farm must not be whoever gave the Finance approval this voucher now stands on, unless that is an admin. */
   private async assertNotFinanceApprover(expenseId: string, tenantId: string, user?: any) {
+    if (isAdminUserType(user?.userType)) return;
     const R = schema.approvalRequest;
     const [first] = await this.db.select({ decided_by: R.decided_by }).from(R)
       .where(and(
@@ -99,8 +102,9 @@ export class LogisticsVoucherApprovalService implements OnModuleInit {
   }
 
   /** Runs inside the decision's transaction (approval.service.ts); throwing leaves the request PENDING and writes nothing. */
-  private async decide(request: ApprovalRequestRow, decision: 'APPROVED' | 'REJECTED', stage: Stage, tenantId: string, user?: any) {
+  private async decide(request: ApprovalRequestRow, decision: 'APPROVED' | 'REJECTED', reason: string | null, stage: Stage, tenantId: string, user?: any) {
     await assertLogisticsApprover(this.db, user, stage);
+    if (decision === 'REJECTED' && !reason) throw new BadRequestException('A rejection reason is required.');
     const { trip, voucher } = await this.lockTripAndVoucher(request.document_id!, tenantId, request.company_id);
     if (voucher.status !== 'SUBMITTED') throw new BadRequestException(`${voucher.document_no} is no longer waiting for approval.`);
     if (stage === 'HOF_APPROVAL') await this.assertNotFinanceApprover(voucher.expense_id, tenantId, user);
@@ -163,7 +167,7 @@ export class LogisticsVoucherApprovalService implements OnModuleInit {
       const currency = await this.costs.baseCurrency(voucher.company_id, tenantId);
       const L = schema.locationMaster;
       const [farm] = voucher.location_id
-        ? await this.db.select({ location_name: L.location_name }).from(L).where(eq(L.location_id, voucher.location_id)).limit(1)
+        ? await this.db.select({ location_name: L.location_name }).from(L).where(and(eq(L.location_id, voucher.location_id), eq(L.tenant_id, tenantId))).limit(1)
         : [];
       const farmName = farm?.location_name ?? null;
       const correction: Partial<Voucher> = { amount: (-Number(amount)).toFixed(4), ...(remarks === undefined ? {} : { remarks }) };

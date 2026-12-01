@@ -89,8 +89,8 @@ describe('LogisticsVoucherApprovalService', () => {
     expect(call).toBeDefined();
     return call![1];
   };
-  const decide = (docType: string, req: any, decision: 'APPROVED' | 'REJECTED', user: any) =>
-    handler(docType).decide(req, decision, null, 't1', user);
+  const decide = (docType: string, req: any, decision: 'APPROVED' | 'REJECTED', user: any, reason: string | null = decision === 'REJECTED' ? 'Wrong amount' : null) =>
+    handler(docType).decide(req, decision, reason, 't1', user);
   const voucherNow = (id = 'ex-1') => rows.get(schema.expenseDocument)!.find((v) => v.expense_id === id)!;
   const tripNow = () => rows.get(schema.logisticsTrip)![0];
   const voucherWrites = () => updates.filter((u) => u.table === schema.expenseDocument);
@@ -185,16 +185,25 @@ describe('LogisticsVoucherApprovalService', () => {
       expect(approvals.submitFarmDocument).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['the Finance approver', hof, 'u-hof'],
-      ['an admin who gave the Finance approval', admin, 'u-adm'],
-    ])('the Finance approver cannot give the second approval, admin included (%s)', async (_who, user, financeBy) => {
-      financeApproved(financeBy);
+    it.each(['APPROVED', 'REJECTED'] as const)('a non-admin who gave the Finance approval cannot decide at Head of Farm (%s)', async (decision) => {
+      financeApproved('u-hof');
       grants.set('u-hof', [grant('HOF_APPROVAL'), grant('COST_APPROVAL')]);
 
-      await expect(decide('LOGISTICS_VOUCHER_HOF', hofRequest(), 'APPROVED', user)).rejects.toThrow(ForbiddenException);
+      await expect(decide('LOGISTICS_VOUCHER_HOF', hofRequest(), decision, hof)).rejects.toThrow(ForbiddenException);
       nothingWritten();
       expect(voucherNow().status).toBe('SUBMITTED');
+    });
+
+    it('an admin who gave the Finance approval can approve at Head of Farm', async () => {
+      financeApproved('u-adm');
+      await decide('LOGISTICS_VOUCHER_HOF', hofRequest(), 'APPROVED', admin);
+      expect(voucherNow().status).toBe('POSTED');
+    });
+
+    it('an admin who gave the Finance approval can reject at Head of Farm', async () => {
+      financeApproved('u-adm');
+      await decide('LOGISTICS_VOUCHER_HOF', hofRequest(), 'REJECTED', admin);
+      expect(voucherNow().status).toBe('REJECTED');
     });
 
     it('an admin may give the second approval when someone else gave the first', async () => {
@@ -224,6 +233,17 @@ describe('LogisticsVoucherApprovalService', () => {
   });
 
   describe('rejection', () => {
+    it.each([
+      ['Finance', 'LOGISTICS_VOUCHER', () => request(), finance],
+      ['Head of Farm', 'LOGISTICS_VOUCHER_HOF', () => hofRequest(), hof],
+    ])('a rejection with no reason is refused and writes nothing (%s)', async (_stage, docType, req, user) => {
+      for (const reason of [null, '']) {
+        await expect(decide(docType, req(), 'REJECTED', user, reason)).rejects.toThrow(new BadRequestException('A rejection reason is required.'));
+      }
+      nothingWritten();
+      expect(voucherNow().status).toBe('SUBMITTED');
+    });
+
     it.each([
       ['Finance', 'LOGISTICS_VOUCHER', () => request(), finance],
       ['Head of Farm', 'LOGISTICS_VOUCHER_HOF', () => hofRequest(), hof],

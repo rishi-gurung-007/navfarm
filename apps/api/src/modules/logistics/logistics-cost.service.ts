@@ -113,7 +113,7 @@ export class LogisticsCostService {
     const farmIds = [...new Set(docs.map((d) => d.location_id).filter((x): x is string => !!x))];
     const farms = farmIds.length
       ? await this.db.select({ location_id: schema.locationMaster.location_id, location_name: schema.locationMaster.location_name }).from(schema.locationMaster)
-        .where(inArray(schema.locationMaster.location_id, farmIds))
+        .where(and(eq(schema.locationMaster.tenant_id, tenantId), inArray(schema.locationMaster.location_id, farmIds)))
       : [];
     const journalIds = docs.map((d) => d.journal_id).filter((x): x is string => !!x);
     const journals = journalIds.length
@@ -280,7 +280,7 @@ export class LogisticsCostService {
       if (seen.costs_submitted_at) throw new BadRequestException(SUBMITTED);
       const T = schema.logisticsTrip;
       const [claim] = await this.db.update(T)
-        .set({ costs_submitted_at: nowTs(), updated_by: user?.userId, updated_at: nowTs() })
+        .set({ costs_submitted_at: localNow(), updated_by: user?.userId, updated_at: nowTs() })
         .where(and(eq(T.trip_id, tripId), eq(T.tenant_id, tenantId), eq(T.status, 'RETURNED'), isNull(T.costs_submitted_at)));
       if ((claim as { affectedRows?: number } | undefined)?.affectedRows === 0) throw new BadRequestException(SUBMITTED);
 
