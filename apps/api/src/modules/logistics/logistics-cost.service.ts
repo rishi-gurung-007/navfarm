@@ -22,6 +22,7 @@ const SUBMITTED = "This trip's costs are submitted and locked.";
 const DEFAULT_VARIANCE_PCT = 10;
 /** The largest amount decimal(14,2) holds. */
 const MAX_AMOUNT = 999999999999.99;
+const PLAIN_AMOUNT = /^\d+(\.\d{1,2})?$/;
 const nowTs = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
 /** The line as the columns take it, or the reason it cannot be saved. */
@@ -29,10 +30,11 @@ function values(dto: TripCostInput) {
   const type = String(dto?.cost_type ?? '');
   if (!(COST_TYPES as readonly string[]).includes(type)) throw new BadRequestException(`Cost type must be one of ${COST_TYPES.join(', ')}.`);
   const raw: unknown = dto?.amount;
-  const amount = typeof raw === 'number' || typeof raw === 'string' ? Number(raw) : NaN;
-  // Tested after rounding: 0.004 would be stored as 0.00.
-  if (!(amount > 0 && amount <= MAX_AMOUNT && Number(amount.toFixed(2)) > 0)) throw new BadRequestException('Amount must be a number above zero.');
-  const remarks = String(dto.remarks ?? '').trim() || null;
+  // Taken as written or refused, never rounded: 1.005, '1e3' and '0x10' are not amounts.
+  const amount = (typeof raw === 'number' || typeof raw === 'string') && PLAIN_AMOUNT.test(String(raw)) ? Number(raw) : NaN;
+  if (!(amount > 0 && amount <= MAX_AMOUNT)) throw new BadRequestException('Amount must be a number above zero, with at most two decimal places.');
+  if (dto.remarks != null && typeof dto.remarks !== 'string') throw new BadRequestException('Remarks must be text.');
+  const remarks = dto.remarks?.trim() || null;
   if (remarks && remarks.length > 500) throw new BadRequestException('Remarks must be 500 characters or fewer.');
   return { cost_type: type, amount: amount.toFixed(2), remarks };
 }
@@ -81,7 +83,8 @@ export class LogisticsCostService {
       locked: Boolean(trip.costs_submitted_at) || !COST_STATUSES.includes(trip.status),
       estimate,
       actual: actual.toFixed(2),
-      variance_pct: variancePct(estimate === null ? null : Number(estimate), actual),
+      // Nothing recorded yet is not a saving of the whole estimate.
+      variance_pct: lines.length ? variancePct(estimate === null ? null : Number(estimate), actual) : null,
       variance_limit_pct: await this.varianceLimit(trip.company_id, tenantId),
       variance_reason: (trip.cost_variance_reason ?? null) as string | null,
       lines: lines.map((l) => ({ cost_id: l.cost_id, cost_type: l.cost_type, amount: l.amount, remarks: l.remarks })),

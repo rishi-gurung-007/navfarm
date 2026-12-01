@@ -274,7 +274,7 @@ export class LogisticsTripService {
     };
   }
 
-  /** The trip with its lines, estimate rows, truck, driver, route, and the estimate split by destination farm. */
+  /** The trip with its lines, cost rows (estimate and actual: is_estimate tells them apart), truck, driver, route, and the estimate split by destination farm. */
   async findOne(id: string, tenantId: string) {
     const trip = await this.loadTrip(id, tenantId);
     const lines = await this.linesOf(id, tenantId);

@@ -120,6 +120,10 @@ describe('LogisticsCostService', () => {
       expect((await service.view('trip-1', 't1')).locked).toBe(true);
     });
 
+    it('has no variance while there are no cost lines', async () => {
+      expect(await service.view('trip-1', 't1')).toMatchObject({ estimate: '400.00', actual: '0.00', variance_pct: null });
+    });
+
     it('does not read a trip the trip service will not give', async () => {
       trips.loadTrip.mockRejectedValue(new NotFoundException('Trip not found.'));
       await expect(service.view('trip-1', 't1')).rejects.toThrow('Trip not found.');
@@ -152,7 +156,7 @@ describe('LogisticsCostService', () => {
       nothingWritten();
     });
 
-    it.each([0, -1, 'abc', '', null, undefined, true, 0.004, Infinity, 1e15])('refuses the amount %p', async (amount) => {
+    it.each([0, -1, 'abc', '', null, undefined, true, 0.004, Infinity, 1e15, '0.00', 1.005, '1.005', '1.500', '0x10', '1e3', ' 5 ', '5.', '.5', '+5', [5], 1e21, 0.1 + 0.2])('refuses the amount %p', async (amount) => {
       await expect(service.add('trip-1', body({ amount }), 't1', user)).rejects.toThrow(BadRequestException);
       nothingWritten();
     });
@@ -161,6 +165,16 @@ describe('LogisticsCostService', () => {
       await expect(service.add('trip-1', body({ cost_type: 'BRIBE' }), 't1', user)).rejects.toThrow(
         'Cost type must be one of FREIGHT, FUEL, TOLL, WAITING, LOADING, OTHER.',
       );
+      nothingWritten();
+    });
+
+    it.each([['380', '380.00'], ['0.01', '0.01'], [12.3, '12.30'], [999999999999.99, '999999999999.99']])('takes the amount %p as %s', async (amount, stored) => {
+      await service.add('trip-1', body({ amount }), 't1', user);
+      expect(inserts[0].values.amount).toBe(stored);
+    });
+
+    it.each([[5], [0], [false], [{ a: 1 }], [['x']]])('refuses remarks that are not text: %p', async (remarks) => {
+      await expect(service.add('trip-1', body({ remarks }), 't1', user)).rejects.toThrow('Remarks must be text.');
       nothingWritten();
     });
 
@@ -189,6 +203,7 @@ describe('LogisticsCostService', () => {
       expect(updates[0].set).toMatchObject({ deleted_at: expect.any(String), updated_by: 'u-1' });
       expect(view.lines).toEqual([]);
       expect(view.actual).toBe('0.00');
+      expect(view.variance_pct).toBeNull();
       expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'DELETE', entityId: 'c-1' }));
     });
 
