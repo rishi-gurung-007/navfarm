@@ -294,5 +294,17 @@ describe('WorkOrderCompletionService', () => {
       await expect(service.complete('wo-3', body(over), 't1', user)).rejects.toThrow(BadRequestException);
       nothingWritten();
     });
+
+    it('refuses a completion date after today (server local date), writing nothing', async () => {
+      await expect(service.complete('wo-3', body({ completion_date: '2026-12-03' }), 't1', user))
+        .rejects.toThrow('The completion cannot be dated in the future.');
+      await expect(service.complete('wo-3', body({ completion_date: '2026-12-03' }), 't1', user)).rejects.toThrow(BadRequestException);
+      nothingWritten();
+    });
+
+    it('takes today, and a date before the work started', async () => {
+      await service.complete('wo-3', body({ completion_date: '2026-11-20', cost: '0' }), 't1', user);
+      expect(orderNow()).toMatchObject({ status: 'COMPLETED', completion_date: '2026-11-20' });
+    });
   });
 });

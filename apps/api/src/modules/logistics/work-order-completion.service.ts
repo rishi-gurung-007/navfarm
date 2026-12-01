@@ -9,6 +9,7 @@ import { ExpenseService } from '../finance/expense/expense.service';
 import { ApprovalService } from '../production/approval/approval.service';
 import { LogisticsCostService, VOUCHER_APPROVAL_DOC_TYPE, localNow, nowTs, remarksOf } from './logistics-cost.service';
 import { WorkOrderService } from './work-order.service';
+import { localToday } from './maintenance-checks.service';
 
 export type CompleteWorkOrderInput = { completion_date?: unknown; cost?: unknown; odometer_km?: unknown; remarks?: unknown };
 
@@ -70,6 +71,8 @@ export class WorkOrderCompletionService {
    */
   async complete(id: string, dto: CompleteWorkOrderInput, tenantId: string, user?: any) {
     if (!isDate(dto?.completion_date)) throw new BadRequestException('Completion date must be a date (YYYY-MM-DD).');
+    // Not after today (Rishi, 1 Dec); a date before the start is allowed.
+    if (dto.completion_date > localToday()) throw new BadRequestException('The completion cannot be dated in the future.');
     const completionDate = dto.completion_date;
     const cost = costOf(dto?.cost);
     const reading = odometerOf(dto?.odometer_km);
