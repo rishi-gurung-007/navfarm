@@ -2450,8 +2450,8 @@ describe('AnimalService', () => {
 
       const entries = await service.getBioAssetLedger('a-1');
       expect(entries).toHaveLength(2);
-      expect(entries[0].entry_type).toBe('ACQUISITION');
-      expect(entries[1].entry_type).toBe('DISPOSAL');
+      expect((entries[0] as { entry_type?: string }).entry_type).toBe('ACQUISITION');
+      expect((entries[1] as { entry_type?: string }).entry_type).toBe('DISPOSAL');
     });
   });
 

@@ -108,6 +108,7 @@ describe('recorded treatment withdrawal', () => {
           reason: 'NO_MATCHING_PROFILE',
         }),
       } as any,
+      undefined as any, undefined as any, undefined as any,
     );
     jest
       .spyOn(service, 'findOne')

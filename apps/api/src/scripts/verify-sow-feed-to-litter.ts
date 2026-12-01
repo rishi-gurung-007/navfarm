@@ -101,7 +101,7 @@ async function scenario(ctx: DemoContext) {
   check('one lot row per window and kind, each the amount owed', [byDoc('LITTER_BIRTH_EXP_FEED'), byDoc('LITTER_BIRTH_EXP_OH'), byDoc('LITTER_COST_EXP_FEED'), byDoc('LITTER_COST_EXP_OH')], [birthFeed, birthOh, lactFeed, lactOh]);
 
   const heads = await db.select().from(schema.journalHeader).where(and(eq(schema.journalHeader.source_document_no, lot.batch_no), like(schema.journalHeader.description, '%to her litter%')));
-  const lines = [];
+  const lines: (typeof schema.journalLine.$inferSelect)[] = [];
   for (const h of heads) for (const l of await db.select().from(schema.journalLine).where(eq(schema.journalLine.journal_id, h.journal_id))) lines.push(l);
   const debitToLot = r4(lines.filter((l) => l.gl_account_id === lotAccount).reduce((n, l) => n + Number(l.debit_amount), 0));
   const creditFeed = r4(lines.filter((l) => l.gl_account_id === feedExpense).reduce((n, l) => n + Number(l.credit_amount), 0));

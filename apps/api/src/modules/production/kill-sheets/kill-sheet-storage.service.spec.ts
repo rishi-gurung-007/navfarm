@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KillSheetStorageService } from './kill-sheet-storage.service';
+import type {} from 'multer'; // loads the Express.Multer types
 
 const file = (name: string, bytes: number[]) => ({ originalname: name, buffer: Buffer.from(bytes) }) as Express.Multer.File;
 

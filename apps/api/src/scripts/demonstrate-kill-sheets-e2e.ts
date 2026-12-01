@@ -46,7 +46,7 @@ async function login(email: string, pass: string): Promise<string> {
     body: JSON.stringify({ email, password: pass }),
   });
   if (!res.ok) throw new Error(`Login failed for ${email}: ${res.status}`);
-  const data = await res.json();
+  const data = (await res.json()) as { access_token: string };
   return data.access_token;
 }
 
