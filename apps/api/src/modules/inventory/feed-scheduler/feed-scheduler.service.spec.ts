@@ -48,10 +48,9 @@ function harness(opts: { settings?: Partial<typeof settings> } = {}) {
       })),
     })),
     select: jest.fn(() => {
-      let table: unknown;
       let cond: any;
       const self: any = {
-        from: (t: unknown) => { table = t; return self; }, where: (c: any) => { cond = c; return self; }, orderBy: () => self, limit: () => self,
+        from: () => self, where: (c: any) => { cond = c; return self; }, orderBy: () => self, limit: () => self,
         then: (ok: any, err: any) => {
           const rows = logs.filter((l) => { const bound = boundValues(cond); return bound.length > 0 && bound.every((b) => Object.values(l).includes(b)); });
           return Promise.resolve(rows).then(ok, err);
@@ -129,7 +128,7 @@ describe('FeedSchedulerService.runDue — what is due at the company wall clock'
   });
 
   it('does not schedule the weekly jobs of a tenant that configured nothing', async () => {
-    const h = harness({ settings: { tentativePlanWeekday: null as any, tentativePlanTime: null as any, reminderWeekday: null as any, reminderTime: null as any, submissionWeekday: null as any, submissionTime: null as any } });
+    const h = harness({ settings: { reminderWeekday: null as any, reminderTime: null as any, submissionWeekday: null as any, submissionTime: null as any } });
     const results = await h.service.runDue('t1', WED_0900);
     expect(results.map((r) => r.job).sort()).toEqual(['DIET_CHANGE', 'ESCALATION', 'STOCK_TAKE_DUE']);
   });

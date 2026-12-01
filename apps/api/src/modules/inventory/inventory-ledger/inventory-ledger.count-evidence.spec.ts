@@ -127,6 +127,7 @@ describe('InventoryLedgerService.getSiloStockEvidenceAsOf', () => {
     };
     const service = new InventoryLedgerService(
       transactionCls({ select: jest.fn(() => chain) }),
+      undefined as any,
     );
     await expect(
       service.getSiloStockEvidenceAsOf(
@@ -166,6 +167,7 @@ describe('InventoryLedgerService.getSiloStockEvidenceAsOf', () => {
     };
     const service = new InventoryLedgerService(
       transactionCls({ select: jest.fn(() => chain) }),
+      undefined as any,
     );
     await expect(
       service.getSiloStockEvidenceAsOf(
@@ -238,6 +240,7 @@ describe('InventoryLedgerService.getSiloStockEvidenceAsOf', () => {
       };
       const service = new InventoryLedgerService(
         transactionCls({ select: jest.fn(() => chain) }),
+        undefined as any,
       );
       await expect(
         service.getSiloStockEvidenceAsOf(

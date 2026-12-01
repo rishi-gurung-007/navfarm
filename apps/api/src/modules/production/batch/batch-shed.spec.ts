@@ -44,6 +44,7 @@ describe('BatchService.changeShed (D21, review A12)', () => {
       {} as any,
       {} as any,
       {} as any,
+      undefined as any, undefined as any, undefined as any,
     );
     return { service, updates, audit, cls };
   }

@@ -140,6 +140,7 @@ function setup(queues: Map<unknown, unknown[][]>) {
     { log: jest.fn().mockResolvedValue({}) } as unknown as AuditLogService,
     ledger as unknown as InventoryLedgerService,
     { postInventoryLedgerEntry: jest.fn() } as unknown as GlPostingService,
+    {} as any, // NumberSeriesService
     { resolveConversionFactor: jest.fn().mockResolvedValue(1) } as unknown as UomService,
     { assertCanReceive: jest.fn().mockResolvedValue(undefined) } as unknown as SiloFeedService,
   );

@@ -29,7 +29,7 @@ function serviceWith(linkedRows: unknown[]) {
       return chain;
     }),
   };
-  const service = new StockTransferService(transactionCls(db), {} as any, {} as any, {} as any, {} as any, {} as any);
+  const service = new StockTransferService(transactionCls(db), {} as any, {} as any, {} as any, {} as any, {} as any, undefined as any);
   const posted = {
     post: jest.spyOn(service, 'post').mockResolvedValue({ ok: true } as any),
     postShipment: jest.spyOn(service, 'postShipment').mockResolvedValue({ ok: true } as any),

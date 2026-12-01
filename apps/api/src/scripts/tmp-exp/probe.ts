@@ -15,7 +15,7 @@ async function call(m: string, p: string, b?: any) {
   return { s: r.status, ms: Date.now() - t0, d: txt.slice(0, 400) };
 }
 (async () => {
-  const l = await (
+  const l: any = await (
     await fetch(API + '/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
