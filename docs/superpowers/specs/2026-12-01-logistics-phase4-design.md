@@ -12,6 +12,10 @@ Sources: BBP-1 section 13.1 and its approval matrix; `docs/superpowers/plans/202
 
 - An approved trip voucher **posts to NAVFarm's own ledger** (1 Dec). Business Central stays out.
 - Over USD 500 takes **two approvals**: Finance, then Head of Farm (1 Dec).
+- **Currency is the company's base currency only** (1 Dec), read from the company settings
+  (`company_master.base_currency_id`, code and symbol from `currency_master`). No local currency and no conversion:
+  rates, estimates, actual costs, vouchers and journals are all base-currency amounts, and screens show that
+  currency's symbol, never a fixed one. Triple C's is USD.
 - The USD 500 threshold is for logistics costs only; approval sits with whoever has the Finance permission (12 Nov).
 
 ## Approaches
@@ -33,7 +37,7 @@ Sources: BBP-1 section 13.1 and its approval matrix; `docs/superpowers/plans/202
    required. No estimate means no variance check.
 4. **Vouchers.** The actual total is split across destination farms by each trip line's load share, exact to the cent.
    One `EXV` voucher per farm, status SUBMITTED, linked to the trip.
-5. **Approval.** Finance approves or rejects. For a voucher over 500, Finance's approval raises a second request for
+5. **Approval.** Finance approves or rejects. For a voucher over 500 (base currency), Finance's approval raises a second request for
    Head of Farm; the voucher posts only after both. One person cannot give both.
 6. **Posting.** Debit the freight expense account, credit the paid-from account (both from Logistics Settings), cost
    centre of the voucher's farm, dated the day of final approval. Voucher becomes POSTED.
@@ -47,7 +51,7 @@ The existing manual move from RETURNED to CLOSED is replaced by Submit for close
 
 ```
 Trip TRP-000012   RETURNED
-Estimate 400.00    Actual 620.00    Variance +55%
+Estimate $400.00    Actual $620.00    Variance +55%
 Costs   Fuel 380.00 | Toll 40.00 | Freight 200.00          [Add cost]
 Variance reason: [______________________________]    [Submit for close]
 
@@ -75,6 +79,7 @@ trip vouchers with their status; their trip link and farm cannot be edited there
 - Approval that would post is refused, with nothing written, if the journal rules refuse it (closed period, missing
   account or cost centre).
 - Manual Expense Vouchers behave as today: recorded only, never posted.
+- Submit for close and freight rate approval are refused if the company has no base currency set.
 - A voucher amount is stored negative (a payment), matching `expense_document`'s signed amount.
 
 ## Data
@@ -92,7 +97,7 @@ for Colcom trips (parked in `stash@{0}`).
 ## My calls, for you to check
 
 1. 500 is tested **per voucher** (per farm), not on the trip total.
-2. The company's books are taken to be in USD; no currency conversion.
+2. The threshold is 500 **in the company's base currency**. For Triple C that is USD 500, as the BBP says.
 3. The same Finance permission approves freight rates.
 4. The six cost types above.
 5. Posting date is the final approval date.
