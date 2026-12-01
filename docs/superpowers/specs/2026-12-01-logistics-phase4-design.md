@@ -37,7 +37,7 @@ paid-from column that no screen or API can set, so this phase adds the field.
 ## Flow
 
 1. **Freight rate approval.** A DRAFT rate is submitted (PENDING), then approved or rejected in Approvals. Only an
-   APPROVED rate prices an estimate. A PENDING rate cannot be edited. Editing an approved or rejected rate returns it to DRAFT.
+   APPROVED rate prices an estimate. A PENDING rate cannot be edited. Changing a value on an approved rate returns it to DRAFT (an unchanged save keeps it APPROVED); any save of a rejected rate returns it to DRAFT.
 2. **Actual costs.** From IN_TRANSIT to RETURNED, users add cost lines to the trip: type (Freight, Fuel, Toll,
    Waiting, Loading, Other), amount above zero, remarks. Lines can be edited or removed until step 3.
 3. **Submit for close** (trip must be RETURNED). The costs lock. Actual total is compared with the estimate; if it is

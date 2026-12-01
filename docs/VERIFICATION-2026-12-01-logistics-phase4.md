@@ -187,11 +187,11 @@ STATUS_CHANGE 1 (withdraw), UPDATE 3 (resubmits); logistics_freight_rate APPROVE
 CREATE 2; logistics_trip CREATE 1, ASSIGN 1, STATUS_CHANGE 6, UPDATE 1 (submit); logistics_trip_cost CREATE 4, UPDATE 1, DELETE 1.
 
 ## Findings (for the controller; no product code changed)
-1. **A logistics request can be rejected with no reason.** `POST /approval/:id/reject` with `{}` on the second rate's
+1. *(Fixed for vouchers in `4a7d0536`, see below; freight rates unchanged.)* **A logistics request can be rejected with no reason.** `POST /approval/:id/reject` with `{}` on the second rate's
    request returned 201 and stored `rejection_reason` "Rejected by authorizer." (engine default, `approval.service.ts`
    line 543, from Aug/Sep). The Approvals page sends `rejection_reason: rejectReason || undefined`, so the screen can
    do the same. The design says rejection is "at either step, with a reason". Same for vouchers (not repeated live).
-2. **`costs_submitted_at` is UTC, every other stamp is local.** Read back 07:18:30 against returned 12:48:14 and
+2. *(Fixed in `4a7d0536`, see below.)* **`costs_submitted_at` is UTC, every other stamp is local.** Read back 07:18:30 against returned 12:48:14 and
    closed 12:49:45 (IST). Already a deferred minor (Task 4); now visible in MySQL. Journal `posted_at` is also UTC
    (07:19:08 / 07:19:45) — that comes from the journal service, not this branch.
 3. **Corrected voucher amounts no longer sum to the trip's actual.** After the Grasmere correction the vouchers total
@@ -229,3 +229,31 @@ CREATE 2; logistics_trip CREATE 1, ASSIGN 1, STATUS_CHANGE 6, UPDATE 1 (submit);
 - GL account `5110 Freight Expense (VER)`; Logistics Settings freight expense 5110, paid-from 1100.
 - Users `ver.finance@ccc.com`, `ver.hof.porta@ccc.com`, `ver.prodapprover@ccc.com` (tenant's usual test password),
   roles `VER_HEAD_OF_FARM` and `VER_PROD_APPROVER`, all active — remove or keep as Rishi prefers.
+
+## Final fixes re-checked, with the screens (1 Dec, about 14:00, `4f1a4327`)
+Final fix commits `4a7d0536`, `353fae29`, `4f1a4327` read through again: nothing found. API rebuilt from this commit,
+web on `next dev`, signed in as `tenant.admin@ccc.com`; `nf_ccc` only. Two new trips were driven to RETURNED by API.
+
+| Check | Where | Result |
+|---|---|---|
+| Submit for close, no cost lines | screen, `TRP-000012` | dialog "No costs recorded — this closes the trip."; Cancel wrote nothing; confirm closed it, 0 vouchers |
+| Submit for close, 700.00 cost | screen, `TRP-000013` | variance reason required; dialog about locking and vouchers; `EXP000007` "Waiting: Finance", Vouchers total 700.00 |
+| `costs_submitted_at` | MySQL | local time (14:00:49, 14:01:23), matching `closed_at` |
+| Reject a voucher with no reason | screen + curl | button disabled with spaces only; API `400 "A rejection reason is required."` for `{}` and spaces; request stayed PENDING |
+| Same admin gives both approvals | Approvals screen | Finance then Head of Farm accepted; `EXP000007` POSTED, `JE-089516` 700.00 / 700.00; trip CLOSED |
+| Save an approved rate unchanged | Freight Rates screen | stays APPROVED |
+| Approved rate: same values / changed value; rejected rate: same values | API | APPROVED / DRAFT / DRAFT |
+| Vouchers total after a correction | screen, `TRP-000011` | Actual 1,000.00, Vouchers total 1,250.00 |
+| Trip vouchers listed | Expense Voucher screen | `EXP000005`-`000007` POSTED |
+
+No browser console errors on the Trips and Expense Voucher pages (the two checked).
+
+Tests, run one after the other with `--maxWorkers=2`: API 414 suites / 5450 tests passed. Web 189 suites / 1576
+tests, 1 failed: `date-format-uniformity.spec.ts` (`feed-loading-panel.tsx`, not changed on this branch).
+
+Still not proven: cost centre on the journal, no-base-currency refusal, another farm's Head of Farm, two final
+approvals at once, withdraw by a non-admin, a non-admin refused at the second step after these fixes (unit tests
+only), and the Freight Rates "Submit for approval" button on screen.
+
+Data added to `nf_ccc`: `TRP-000012`, `TRP-000013` (CLOSED), `TR-000107`, `TR-000108` (RECEIVED, 10 KG each),
+`EXP000007` with `JE-089516`. Rate `f092df29` was put through approve and reject and left DRAFT at 997.
