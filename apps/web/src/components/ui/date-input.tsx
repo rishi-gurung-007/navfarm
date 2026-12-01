@@ -83,6 +83,7 @@ export const DateInput = React.forwardRef<HTMLInputElement, DateInputProps>(func
     <Popover
       className={`relative ${wrapper || 'w-full'}`}
       floating
+      sizeToContent
       align="start"
       haspopup="dialog"
       panelRole="dialog"
