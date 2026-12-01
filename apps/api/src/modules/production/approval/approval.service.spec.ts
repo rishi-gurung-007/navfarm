@@ -484,6 +484,14 @@ describe('ApprovalService farm documents (D25)', () => {
     expect(log.every((e) => e.inTx)).toBe(true);
   });
 
+  it('stores the cost impact a document names (Logistics Phase 4 vouchers)', async () => {
+    const { service, log } = setup(new Map<unknown, unknown[][]>([[schema.approvalRequest, [[]]]]));
+    await service.submitFarmDocument({
+      documentType: 'LOGISTICS_VOUCHER', documentId: 'exp-1', documentNo: 'EXP000031', companyId: 'co-1', title: 't', costImpact: '406.00',
+    }, 'tenant-1');
+    expect(log.find((e) => e.op === 'insert' && e.table === schema.approvalRequest)!.values.cost_impact).toBe('406.00');
+  });
+
   it('stamps the active operational area on the request (Plan S follow-up)', async () => {
     const { service, log, cls } = setup(new Map<unknown, unknown[][]>([
       [schema.locationMaster, [[{ code: 'VIL100', name: 'Villa Franca' }]]],

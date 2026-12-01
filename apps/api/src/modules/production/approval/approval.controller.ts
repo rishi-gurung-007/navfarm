@@ -75,6 +75,9 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'approve' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'approve' },
+    // Logistics requests: their own handler checks which of these the decider needs.
+    { moduleCode: 'LOGISTICS', resource: 'COST_APPROVAL', action: 'approve' },
+    { moduleCode: 'LOGISTICS', resource: 'HOF_APPROVAL', action: 'approve' },
   )
   async approve(@Param('id') id: string, @Body() dto: ApproveApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
@@ -86,6 +89,9 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'approve' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'approve' },
+    // Logistics requests: their own handler checks which of these the decider needs.
+    { moduleCode: 'LOGISTICS', resource: 'COST_APPROVAL', action: 'approve' },
+    { moduleCode: 'LOGISTICS', resource: 'HOF_APPROVAL', action: 'approve' },
   )
   async reject(@Param('id') id: string, @Body() dto: DecideApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];

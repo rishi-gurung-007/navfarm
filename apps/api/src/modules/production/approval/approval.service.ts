@@ -531,6 +531,8 @@ export class ApprovalService {
       requestedQty?: string | null;
       uom?: string | null;
       justification?: string | null;
+      /** The money at stake, in the company's base currency, shown to the approver. */
+      costImpact?: string | null;
     },
     tenantId: string,
     userPayload?: any,
@@ -607,6 +609,7 @@ export class ApprovalService {
         requested_qty: doc.requestedQty || null,
         uom: doc.uom || null,
         justification: doc.justification || null,
+        cost_impact: doc.costImpact ?? null,
         status: 'PENDING',
         created_by: userPayload?.userId || null,
       });

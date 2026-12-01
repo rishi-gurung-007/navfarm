@@ -147,6 +147,10 @@ export class LogisticsMasterService {
 
   async update(m: LogisticsMaster, id: string, dto: Row, tenantId: string, user?: any) {
     const before = await this.findOne(m, id, tenantId);
+    // A freight rate carries an approval: what is waiting cannot change, and a decided rate must be approved again.
+    const isRate = m.path === 'freight-rate';
+    if (isRate && before.approval_status === 'PENDING')
+      throw new ConflictException('This freight rate is waiting for approval and cannot be edited. Withdraw the request or wait for the decision.');
     if (m.code) assertCodeUnchanged(m.label, before[m.code], dto[m.code]);
     // The code stays exactly as created: a request repeating it in other case or spacing changes nothing.
     const changes = this.values(m, m.code ? Object.fromEntries(Object.entries(dto).filter(([k]) => k !== m.code)) : dto, true);
@@ -156,7 +160,12 @@ export class LogisticsMasterService {
     await this.assertReferences(m, changes, before.company_id, tenantId);
     await this.assertUnique(m, merged, before.company_id, tenantId, id);
     await this.assertNoRateOverlap(m, merged, before.company_id, tenantId, id);
-    await this.db.update(m.table).set({ ...changes, updated_by: user?.userId, updated_at: nowTs() } as never).where(eq(col(m, m.idKey), id));
+    const reopened = isRate && ['APPROVED', 'REJECTED'].includes(before.approval_status) ? { approval_status: 'DRAFT' } : {};
+    const unmoved = isRate ? [eq(col(m, 'approval_status'), before.approval_status)] : [];
+    const [result] = await this.db.update(m.table).set({ ...changes, ...reopened, updated_by: user?.userId, updated_at: nowTs() } as never)
+      .where(and(eq(col(m, m.idKey), id), ...unmoved));
+    // The rate may have been submitted or decided between the read above and this write.
+    if (isRate && !result.affectedRows) throw new ConflictException('This freight rate changed while you were editing it. Reload it and try again.');
     return this.log(m, 'UPDATE', await this.findOne(m, id, tenantId), user, before);
   }
 
