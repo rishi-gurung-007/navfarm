@@ -15,6 +15,6 @@ import { WorkOrderService } from './work-order.service';
   imports: [UomModule],
   controllers: [...LOGISTICS_CONTROLLERS, RoadDistanceController, LogisticsTripController, WorkOrderController],
   providers: [LogisticsMasterService, RoadDistanceService, LogisticsTripService, MaintenanceChecksService, WorkOrderService],
-  exports: [LogisticsMasterService, LogisticsTripService, MaintenanceChecksService],
+  exports: [LogisticsMasterService, LogisticsTripService, MaintenanceChecksService, WorkOrderService],
 })
 export class LogisticsModule {}

@@ -172,20 +172,24 @@ export class ExpenseService {
   }
 
   /**
-   * A logistics trip's freight cost for one farm, waiting for approval (Logistics Phase 4). Stored like an Expense (amount
-   * negative: a payment) but SUBMITTED, with no journal: the approval posts it. Runs in the caller's transaction.
+   * A logistics cost for one farm, waiting for approval: a trip's freight share (Logistics Phase 4) or a work order's
+   * maintenance cost (Phase 5), exactly one of the two. Stored like an Expense (amount negative: a payment) but
+   * SUBMITTED, with no journal: the approval posts it. Runs in the caller's transaction.
    */
-  async createPendingTripVoucher(
+  async createPendingLogisticsVoucher(
     input: {
-      tenantId: string; companyId: string; tripId: string; farmId: string; amount: number; expenseAccountId: string;
+      tenantId: string; companyId: string; tripId?: string; workOrderId?: string; farmId: string; amount: number; expenseAccountId: string;
       paymentAccountId: string; description: string; postingDate: string;
     },
     user?: any,
   ): Promise<{ expense_id: string; document_no: string }> {
-    if (!(input.amount > 0)) throw new BadRequestException('A trip voucher must be for an amount above zero.');
+    if (!input.tripId === !input.workOrderId)
+      throw new BadRequestException('A logistics voucher belongs to exactly one trip or one work order.');
+    if (!(input.amount > 0)) throw new BadRequestException('A logistics voucher must be for an amount above zero.');
     await this.assertAccount(input.companyId, input.expenseAccountId, 'Balance account');
     await this.assertAccount(input.companyId, input.paymentAccountId, 'Paid-from account');
     await this.assertLocations(input.companyId, input.farmId);
+    const source = { trip_id: input.tripId ?? null, work_order_id: input.workOrderId ?? null };
     const expenseId = randomUUID();
     const documentNo = await withTenantTransaction(this.cls, async () => {
       const no = await this.nextDocumentNo(input.companyId, 'EXPENSE');
@@ -205,7 +209,7 @@ export class ExpenseService {
         payment_gl_account_id: input.paymentAccountId,
         journal_id: null,
         status: 'SUBMITTED',
-        trip_id: input.tripId,
+        ...source,
         created_by: user?.userId || null,
       });
       return no;
@@ -217,13 +221,13 @@ export class ExpenseService {
       action: 'CREATE',
       entityName: 'expense_document',
       entityId: expenseId,
-      newValues: { document_no: documentNo, status: 'SUBMITTED', trip_id: input.tripId, location_id: input.farmId, amount: (-input.amount).toFixed(4) },
+      newValues: { document_no: documentNo, status: 'SUBMITTED', ...source, location_id: input.farmId, amount: (-input.amount).toFixed(4) },
     });
     return { expense_id: expenseId, document_no: documentNo };
   }
 
   /**
-   * Posts an approved trip voucher (Logistics Phase 4): Dr its expense account, Cr its paid-from account, for the positive
+   * Posts an approved logistics voucher (Logistics Phase 4; a work order's from Phase 5): Dr its expense account, Cr its paid-from account, for the positive
    * amount, under the farm's cost centre, dated `postingDate`. Runs in the caller's transaction (the approval's), so a
    * refusal here, such as an account made inactive since the voucher was saved, leaves nothing written.
    */

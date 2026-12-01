@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Put, Req, UseGuards } from 
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
-import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { RequireAnyPermission, RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { FarmScoped } from '../../common/farm-scope';
 import { LogisticsCostService, TripCostInput } from './logistics-cost.service';
 import { LogisticsVoucherApprovalService } from './logistics-voucher-approval.service';
@@ -56,8 +56,10 @@ export class LogisticsCostController {
 }
 
 /**
- * A trip's farm vouchers (Logistics Phase 4), under the trip's own permissions. Its own class for its own prefix.
- * Farm-scoped as the trip routes are: the service reaches the voucher through its trip, in the same scope.
+ * Logistics vouchers: a trip's farm vouchers (Phase 4) and a work order's maintenance voucher (Phase 5). Its own class
+ * for its own prefix. The route admits TRIP or MAINTENANCE editors; the service then requires the voucher's own source's
+ * edit permission. Farm-scoped as the trip routes are: the service reaches the voucher through its trip or work order,
+ * in that screen's scope.
  */
 @ApiTags('Logistics')
 @ApiBearerAuth()
@@ -68,8 +70,11 @@ export class LogisticsVoucherController {
   constructor(private readonly vouchers: LogisticsVoucherApprovalService) {}
 
   @Put(':expenseId/resubmit')
-  @RequirePermission('LOGISTICS', 'TRIP', 'edit')
-  @ApiOperation({ summary: 'Correct a rejected trip voucher and send it to Finance again' })
+  @RequireAnyPermission(
+    { moduleCode: 'LOGISTICS', resource: 'TRIP', action: 'edit' },
+    { moduleCode: 'LOGISTICS', resource: 'MAINTENANCE', action: 'edit' },
+  )
+  @ApiOperation({ summary: 'Correct a rejected trip or work-order voucher and send it to Finance again' })
   async resubmit(@Param('expenseId') expenseId: string, @Body() body: Record<string, any>, @Req() req: any) {
     return { data: await this.vouchers.resubmit(expenseId, body ?? {}, req.user.tenantId, req.user) };
   }

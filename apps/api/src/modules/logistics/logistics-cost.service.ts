@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
@@ -12,9 +12,9 @@ import { ApprovalService } from '../production/approval/approval.service';
 import { LogisticsTripService } from './logistics-trip.service';
 import { shareByWeight } from './trip.rules';
 import { COST_TYPES, needsVarianceReason, variancePct } from './trip-cost.rules';
+import { VOUCHER_APPROVAL_DOC_TYPE, VOUCHER_HOF_APPROVAL_DOC_TYPE, vouchersBySource } from './logistics-vouchers';
 
-export const VOUCHER_APPROVAL_DOC_TYPE = 'LOGISTICS_VOUCHER';
-export const VOUCHER_HOF_APPROVAL_DOC_TYPE = 'LOGISTICS_VOUCHER_HOF';
+export { VOUCHER_APPROVAL_DOC_TYPE, VOUCHER_HOF_APPROVAL_DOC_TYPE };
 
 export type TripCostInput = { cost_type: string; amount: number | string; remarks?: string | null };
 
@@ -103,52 +103,9 @@ export class LogisticsCostService {
     return Number((await this.settingOf(companyId, tenantId))?.cost_variance_pct ?? DEFAULT_VARIANCE_PCT);
   }
 
-  /** The trip's vouchers with where each stands in approval. A withdrawn request is soft-deleted, so deleted ones are read too. */
+  /** The trip's vouchers with where each stands in approval. */
   private async vouchersOf(tripId: string, tenantId: string) {
-    const E = schema.expenseDocument;
-    const docs = await this.db.select().from(E)
-      .where(and(eq(E.tenant_id, tenantId), eq(E.trip_id, tripId), isNull(E.deleted_at)))
-      .orderBy(asc(E.created_at), asc(E.document_no));
-    if (!docs.length) return [];
-    const farmIds = [...new Set(docs.map((d) => d.location_id).filter((x): x is string => !!x))];
-    const farms = farmIds.length
-      ? await this.db.select({ location_id: schema.locationMaster.location_id, location_name: schema.locationMaster.location_name }).from(schema.locationMaster)
-        .where(and(eq(schema.locationMaster.tenant_id, tenantId), inArray(schema.locationMaster.location_id, farmIds)))
-      : [];
-    const journalIds = docs.map((d) => d.journal_id).filter((x): x is string => !!x);
-    const journals = journalIds.length
-      ? await this.db.select({ journal_id: schema.journalHeader.journal_id, journal_no: schema.journalHeader.journal_no }).from(schema.journalHeader)
-        .where(inArray(schema.journalHeader.journal_id, journalIds))
-      : [];
-    const R = schema.approvalRequest;
-    const requests = await this.db.select().from(R).where(and(
-      eq(R.tenant_id, tenantId), inArray(R.doc_type, [VOUCHER_APPROVAL_DOC_TYPE, VOUCHER_HOF_APPROVAL_DOC_TYPE]),
-      inArray(R.document_id, docs.map((d) => d.expense_id)),
-    ));
-    // Newest first; the Head of Farm's request is raised after Finance's, so it wins a tie.
-    const newest = (a: typeof requests[number], b: typeof requests[number]) =>
-      String(b.submitted_at).localeCompare(String(a.submitted_at)) || b.doc_type.localeCompare(a.doc_type);
-    return docs.map((d) => {
-      const mine = requests.filter((r) => r.document_id === d.expense_id).sort(newest);
-      const latest = mine[0];
-      const waiting = d.status === 'SUBMITTED' && latest && !latest.deleted_at && latest.status === 'PENDING'
-        ? (latest.doc_type === VOUCHER_HOF_APPROVAL_DOC_TYPE ? 'HEAD_OF_FARM' : 'FINANCE')
-        : null;
-      let rejection: string | null = null;
-      if (d.status === 'REJECTED') {
-        rejection = latest?.deleted_at
-          ? 'Withdrawn'
-          : (mine.find((r) => !r.deleted_at && r.status === 'REJECTED')?.rejection_reason ?? null);
-      }
-      return {
-        expense_id: d.expense_id, document_no: d.document_no,
-        farm_name: (farms.find((f) => f.location_id === d.location_id)?.location_name ?? null) as string | null,
-        amount: Math.abs(Number(d.amount)).toFixed(2), status: d.status,
-        waiting_for: waiting as 'FINANCE' | 'HEAD_OF_FARM' | null,
-        journal_no: (journals.find((j) => j.journal_id === d.journal_id)?.journal_no ?? null) as string | null,
-        rejection_reason: rejection, remarks: d.remarks ?? null,
-      };
-    });
+    return (await vouchersBySource(this.db, tenantId, 'trip_id', [tripId])).get(tripId) ?? [];
   }
 
   async view(tripId: string, tenantId: string) {
@@ -253,8 +210,8 @@ export class LogisticsCostService {
     return reason;
   }
 
-  /** Money is the company's base currency only, so there must be one. */
-  async baseCurrency(companyId: string, tenantId: string) {
+  /** Money is the company's base currency only, so there must be one. `refusal` names what waits for it. */
+  async baseCurrency(companyId: string, tenantId: string, refusal = "Set the company's base currency before submitting a trip's costs.") {
     const C = schema.companyMaster;
     const [company] = await this.db.select({ base_currency_id: C.base_currency_id }).from(C)
       .where(and(eq(C.company_id, companyId), eq(C.tenant_id, tenantId))).limit(1);
@@ -262,7 +219,7 @@ export class LogisticsCostService {
     const [currency] = company
       ? await this.db.select({ iso_code: M.iso_code }).from(M).where(eq(M.currency_id, company.base_currency_id)).limit(1)
       : [];
-    if (!currency) throw new BadRequestException("Set the company's base currency before submitting a trip's costs.");
+    if (!currency) throw new BadRequestException(refusal);
     return currency;
   }
 
@@ -318,7 +275,7 @@ export class LogisticsCostService {
       const made: { expense_id: string; document_no: string; farm_id: string; amount: string }[] = [];
       for (const [i, share] of shares.entries()) {
         if (!(parts[i] > 0)) continue;
-        const voucher = await this.expenses.createPendingTripVoucher({
+        const voucher = await this.expenses.createPendingLogisticsVoucher({
           tenantId, companyId: seen.company_id, tripId, farmId: share.farm_id!, amount: parts[i],
           expenseAccountId: setting.freight_expense_account_id, paymentAccountId: setting.paid_from_account_id,
           description: `Trip ${seen.trip_no} logistics cost`, postingDate,

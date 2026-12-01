@@ -10,6 +10,7 @@ import { companyCondition } from '../../common/master-data-scope';
 import { AuditLogService } from '../system/audit-log/audit-log.service';
 import { localToday, MaintenanceChecksService } from './maintenance-checks.service';
 import { tripWindowEnd } from './trip.rules';
+import { vouchersBySource } from './logistics-vouchers';
 
 type Row = Record<string, any>;
 
@@ -55,7 +56,7 @@ const localNow = () => {
  * cancellation, and the "record last service" starting point of a service plan. A company document like a trip:
  * tenant- and company-scoped, numbered WO-000001 per company, never deleted (cancelled, with a reason), every write
  * audited. Booking leaves the truck's status alone; starting puts it IN_MAINTENANCE; cancelling a started order frees
- * it. Completion (with its cost and voucher) is Task 5's.
+ * it. Completion (with its cost and voucher) is in work-order-completion.service.ts.
  */
 @Injectable()
 export class WorkOrderService {
@@ -94,9 +95,10 @@ export class WorkOrderService {
    * shares (create locks the truck alone; trip assign, Task 4, locks the truck too). Under REPEATABLE READ the first
    * plain read of a transaction fixes its snapshot, so the order is first read *outside* the transaction, only to learn
    * its truck (which never changes); inside, the truck lock comes first and the order is re-read as a locked, current
-   * read. Everything `work` decides on is read after both locks.
+   * read. Everything `work` decides on is read after both locks. Completion (work-order-completion.service.ts) runs
+   * through here too.
    */
-  private async withTruckAndOrder<T>(id: string, tenantId: string, work: (vehicle: Row, order: Row) => Promise<T>): Promise<T> {
+  async withTruckAndOrder<T>(id: string, tenantId: string, work: (vehicle: Row, order: Row) => Promise<T>): Promise<T> {
     const { vehicle_id } = await this.loadOrder(id, tenantId);
     return withTenantTransaction(this.cls, async () => {
       const vehicle = await this.checks.lockVehicle(vehicle_id, tenantId);
@@ -105,7 +107,10 @@ export class WorkOrderService {
     });
   }
 
-  /** The truck, plan and workshop each order names, by name. One place, so later fields join the same rows. */
+  /**
+   * The truck, plan and workshop each order names, by name, and its maintenance vouchers with where each stands in
+   * approval (the Phase 4 voucher shape). One place, so later fields join the same rows.
+   */
   private async describe(orders: Row[], tenantId: string): Promise<Row[]> {
     if (!orders.length) return [];
     const ids = (k: string) => [...new Set(orders.map((o) => o[k]).filter(Boolean))] as string[];
@@ -124,11 +129,13 @@ export class WorkOrderService {
     const suppliers = supplierIds.length
       ? await this.db.select().from(S).where(and(eq(S.tenant_id, tenantId), inArray(S.supplier_id, supplierIds)))
       : [];
+    const vouchers = await vouchersBySource(this.db, tenantId, 'work_order_id', orders.map((o) => o.work_order_id));
     return orders.map((o) => ({
       ...o,
       vehicle_no: (vehicles as Row[]).find((v) => v.vehicle_id === o.vehicle_id)?.registration_no ?? null,
       plan_name: (plans as Row[]).find((p) => p.plan_id === o.plan_id)?.plan_name ?? null,
       workshop_name: (suppliers as Row[]).find((s) => s.supplier_id === o.workshop_supplier_id)?.supplier_name ?? null,
+      vouchers: vouchers.get(o.work_order_id) ?? [],
     }));
   }
 

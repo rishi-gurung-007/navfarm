@@ -58,6 +58,7 @@ describe('LogisticsVoucherApprovalService', () => {
   const approvals = { registerDocumentHandler: jest.fn(), submitFarmDocument: jest.fn() };
   const trips = { loadTrip: jest.fn() };
   const costs = { baseCurrency: jest.fn(), view: jest.fn() };
+  const orders = { findOne: jest.fn() };
 
   const finance = { userId: 'u-fin', userType: 'STANDARD_USER' };
   const hof = { userId: 'u-hof', userType: 'STANDARD_USER' };
@@ -72,6 +73,10 @@ describe('LogisticsVoucherApprovalService', () => {
   const trip = (over: any = {}) => ({
     trip_id: 'trip-1', tenant_id: 't1', company_id: 'co-1', trip_no: 'TRP-000012', status: 'RETURNED',
     costs_submitted_at: '2026-12-01 08:00:00', closed_at: null, ...over,
+  });
+  const workOrder = (over: any = {}) => ({
+    work_order_id: 'wo-3', tenant_id: 't1', company_id: 'co-1', work_order_no: 'WO-000003', vehicle_id: 'v-1', status: 'COMPLETED',
+    cost: '420.00', is_service_record: false, deleted_at: null, ...over,
   });
   const request = (over: any = {}): any => ({
     request_id: 'req-fin', tenant_id: 't1', company_id: 'co-1', doc_type: 'LOGISTICS_VOUCHER', doc_no: 'EXP000031', document_id: 'ex-1',
@@ -121,9 +126,13 @@ describe('LogisticsVoucherApprovalService', () => {
     trips.loadTrip.mockImplementation(async () => ({ ...tripNow() }));
     costs.baseCurrency.mockResolvedValue({ iso_code: 'USD' });
     costs.view.mockResolvedValue({ trip_id: 'trip-1' });
+    // Phase 5: resubmit checks the source's own edit permission (the route admits either).
+    grants.set('u-sub', [{ moduleCode: 'LOGISTICS', resource: 'TRIP', canView: true, canEdit: true }]);
+    rows.set(schema.logisticsWorkOrder, [workOrder()]);
+    orders.findOne.mockResolvedValue({ work_order_id: 'wo-3', vouchers: [] });
     const cls = transactionCls(db);
     const expenses = new ExpenseService(cls, journal as never, glPosting as never, audit as never);
-    service = new LogisticsVoucherApprovalService(cls, audit as never, approvals as never, expenses, trips as never, costs as never);
+    service = new LogisticsVoucherApprovalService(cls, audit as never, approvals as never, expenses, trips as never, costs as never, orders as never);
   });
 
   describe('Finance approval', () => {
@@ -376,6 +385,115 @@ describe('LogisticsVoucherApprovalService', () => {
       await expect(decide('LOGISTICS_VOUCHER', request(), 'APPROVED', finance)).rejects.toThrow('Accounting period is closed.');
       expect(voucherNow().status).toBe('SUBMITTED');
       expect(tripWrites()).toEqual([]);
+    });
+  });
+
+  /** Logistics Phase 5, Task 5: a work order's maintenance voucher takes the same approval; its source is the work order. */
+  describe('work-order vouchers', () => {
+    const woVoucher = (over: any = {}) => voucher({
+      trip_id: null, work_order_id: 'wo-3', description: 'Work order WO-000003 maintenance cost', expense_gl_account_id: 'gl-maint',
+      amount: '-420.0000', ...over,
+    });
+    const woRequest = (over: any = {}) => request({ title: 'Work order WO-000003 maintenance cost, Porta: USD 420.00', cost_impact: '420.00', ...over });
+    const maintenance = { userId: 'u-mnt', userType: 'STANDARD_USER' };
+    const woWrites = () => updates.filter((u) => u.table === schema.logisticsWorkOrder);
+
+    beforeEach(() => {
+      rows.set(schema.expenseDocument, [woVoucher()]);
+      grants.set('u-mnt', [{ moduleCode: 'LOGISTICS', resource: 'MAINTENANCE', canView: true, canEdit: true }]);
+    });
+
+    it('Finance approval posts it, Dr maintenance Cr paid-from, without touching any trip', async () => {
+      await decide('LOGISTICS_VOUCHER', woRequest(), 'APPROVED', finance);
+
+      expect(journal.createAndPostSystemJournal).toHaveBeenCalledTimes(1);
+      expect(journal.createAndPostSystemJournal.mock.calls[0][0].lines).toEqual([
+        expect.objectContaining({ glAccountId: 'gl-maint', costCenterId: 'cc-porta', debitAmount: 420, creditAmount: 0 }),
+        expect.objectContaining({ glAccountId: 'gl-bank', costCenterId: 'cc-porta', debitAmount: 0, creditAmount: 420 }),
+      ]);
+      expect(voucherNow()).toMatchObject({ status: 'POSTED', journal_id: 'jn-1' });
+      expect(locked).not.toContain(schema.logisticsTrip);
+      expect(tripWrites()).toEqual([]);
+      expect(woWrites()).toEqual([]);
+      expect(tripNow().status).toBe('RETURNED');
+      // The source is locked before the voucher.
+      expect(locked.indexOf(schema.logisticsWorkOrder)).toBeGreaterThanOrEqual(0);
+      expect(locked.indexOf(schema.logisticsWorkOrder)).toBeLessThan(locked.indexOf(schema.expenseDocument));
+    });
+
+    it('500.01 raises the Head of Farm request for the home farm and posts nothing', async () => {
+      rows.set(schema.expenseDocument, [woVoucher({ amount: '-500.0100' })]);
+
+      await decide('LOGISTICS_VOUCHER', woRequest({ cost_impact: '500.01' }), 'APPROVED', finance);
+
+      expect(approvals.submitFarmDocument).toHaveBeenCalledTimes(1);
+      expect(approvals.submitFarmDocument.mock.calls[0][0]).toMatchObject({
+        documentType: 'LOGISTICS_VOUCHER_HOF', documentId: 'ex-1', farmId: 'farm-porta', costImpact: '500.01',
+        title: 'Work order WO-000003 maintenance cost, Porta: USD 420.00',
+      });
+      expect(journal.createAndPostSystemJournal).not.toHaveBeenCalled();
+      expect(voucherNow().status).toBe('SUBMITTED');
+    });
+
+    it('Head of Farm approval posts it', async () => {
+      rows.set(schema.expenseDocument, [woVoucher({ amount: '-620.0000' })]);
+      financeApproved();
+      await decide('LOGISTICS_VOUCHER_HOF', hofRequest(), 'APPROVED', hof);
+      expect(voucherNow().status).toBe('POSTED');
+      expect(tripWrites()).toEqual([]);
+    });
+
+    it('a rejection needs a reason, and with one the voucher is REJECTED', async () => {
+      await expect(decide('LOGISTICS_VOUCHER', woRequest(), 'REJECTED', finance, null)).rejects.toThrow('A rejection reason is required.');
+      nothingWritten();
+
+      await decide('LOGISTICS_VOUCHER', woRequest(), 'REJECTED', finance, 'Invoice missing');
+      expect(voucherNow().status).toBe('REJECTED');
+      expect(journal.createAndPostSystemJournal).not.toHaveBeenCalled();
+    });
+
+    it('withdraw returns it as REJECTED', async () => {
+      await handler('LOGISTICS_VOUCHER').withdraw(woRequest(), 't1', { userId: 'u-mnt' });
+      expect(voucherNow().status).toBe('REJECTED');
+      expect(locked).not.toContain(schema.logisticsTrip);
+    });
+
+    describe('resubmit', () => {
+      beforeEach(() => rows.set(schema.expenseDocument, [woVoucher({ status: 'REJECTED', remarks: 'old' })]));
+
+      it("raises Finance again with the work order's title, corrects the work order's cost, and returns the work order", async () => {
+        await expect(service.resubmit('ex-1', { amount: '380.00' }, 't1', maintenance)).resolves.toEqual({ work_order_id: 'wo-3', vouchers: [] });
+
+        expect(orders.findOne).toHaveBeenCalledWith('wo-3', 't1');
+        expect(trips.loadTrip).not.toHaveBeenCalled();
+        expect(voucherNow()).toMatchObject({ amount: '-380.0000', remarks: 'old', status: 'SUBMITTED' });
+        expect(approvals.submitFarmDocument).toHaveBeenCalledTimes(1);
+        expect(approvals.submitFarmDocument.mock.calls[0][0]).toMatchObject({
+          documentType: 'LOGISTICS_VOUCHER', documentId: 'ex-1', companyId: 'co-1', location_label: 'Porta',
+          title: 'Work order WO-000003 maintenance cost, Porta: USD 380.00', costImpact: '380.00',
+        });
+        expect(woWrites()).toEqual([expect.objectContaining({ set: expect.objectContaining({ cost: '380.00' }) })]);
+        expect(tripWrites()).toEqual([]);
+        expect(locked.indexOf(schema.logisticsWorkOrder)).toBeLessThan(locked.indexOf(schema.expenseDocument));
+      });
+
+      it('needs MAINTENANCE edit: a user with only TRIP edit is refused, and writes nothing', async () => {
+        await expect(service.resubmit('ex-1', { amount: '380.00' }, 't1', { userId: 'u-sub', userType: 'STANDARD_USER' }))
+          .rejects.toThrow(ForbiddenException);
+        nothingWritten();
+      });
+
+      it('a trip voucher needs TRIP edit: a user with only MAINTENANCE edit is refused', async () => {
+        rows.set(schema.expenseDocument, [voucher({ status: 'REJECTED' })]);
+        await expect(service.resubmit('ex-1', { amount: '380.00' }, 't1', maintenance)).rejects.toThrow(ForbiddenException);
+        nothingWritten();
+      });
+
+      it('does not resubmit a voucher whose work order the user cannot reach', async () => {
+        orders.findOne.mockRejectedValue(new BadRequestException('Work order not found.'));
+        await expect(service.resubmit('ex-1', { amount: '380.00' }, 't1', maintenance)).rejects.toThrow('Work order not found.');
+        nothingWritten();
+      });
     });
   });
 });

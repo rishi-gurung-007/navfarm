@@ -3,8 +3,8 @@ import * as schema from '../../../core/database/schema';
 import { transactionCls } from '../../../test-utils/transaction-cls';
 import { ExpenseService } from './expense.service';
 
-/** Logistics Phase 4, Task 4: the pending trip voucher. Table doubles answer by table; inserts are recorded. */
-describe('ExpenseService.createPendingTripVoucher', () => {
+/** Logistics Phase 4, Task 4 (and Phase 5): the pending logistics voucher. Table doubles answer by table; inserts are recorded. */
+describe('ExpenseService.createPendingLogisticsVoucher', () => {
   const rows = new Map<unknown, any[]>();
   const inserts: { table: unknown; values: any }[] = [];
   const chain = (table: unknown) => {
@@ -38,7 +38,7 @@ describe('ExpenseService.createPendingTripVoucher', () => {
   });
 
   it('stores a SUBMITTED EXPENSE with a negative amount, the farm as location, the trip, and no journal', async () => {
-    await expect(service.createPendingTripVoucher(input(), { userId: 'u-1' })).resolves.toEqual({
+    await expect(service.createPendingLogisticsVoucher(input(), { userId: 'u-1' })).resolves.toEqual({
       expense_id: expect.any(String), document_no: 'EXP000008',
     });
     expect(inserts).toHaveLength(1);
@@ -52,19 +52,41 @@ describe('ExpenseService.createPendingTripVoucher', () => {
   });
 
   it('refuses an amount that is not above zero, without writing', async () => {
-    await expect(service.createPendingTripVoucher(input({ amount: 0 }))).rejects.toThrow(BadRequestException);
+    await expect(service.createPendingLogisticsVoucher(input({ amount: 0 }))).rejects.toThrow(BadRequestException);
     expect(inserts).toHaveLength(0);
   });
 
   it('refuses an account of another company', async () => {
     rows.set(schema.glAccountMaster, [{ company_id: 'co-2', is_active: true, account_code: '5100' }]);
-    await expect(service.createPendingTripVoucher(input())).rejects.toThrow(/does not belong to this company/);
+    await expect(service.createPendingLogisticsVoucher(input())).rejects.toThrow(/does not belong to this company/);
     expect(inserts).toHaveLength(0);
   });
 
   it('refuses a location that is not a farm of the company', async () => {
     rows.set(schema.locationMaster, [{ company_id: 'co-1', location_type: 'SHED' }]);
-    await expect(service.createPendingTripVoucher(input())).rejects.toThrow('Location must be a farm of this company.');
+    await expect(service.createPendingLogisticsVoucher(input())).rejects.toThrow('Location must be a farm of this company.');
+    expect(inserts).toHaveLength(0);
+  });
+
+  // Logistics Phase 5, Task 5: a work order's maintenance cost uses the same pending voucher.
+  it('stores a work-order voucher with work_order_id and no trip', async () => {
+    await service.createPendingLogisticsVoucher(
+      input({ tripId: undefined, workOrderId: 'wo-3', amount: 420, expenseAccountId: 'gl-maint', description: 'Work order WO-000003 maintenance cost' }),
+      { userId: 'u-1' },
+    );
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].values).toMatchObject({
+      doc_type: 'EXPENSE', status: 'SUBMITTED', amount: '-420.0000', journal_id: null, location_id: 'farm-1', work_order_id: 'wo-3', trip_id: null,
+      expense_gl_account_id: 'gl-maint', payment_gl_account_id: 'gl-pay', description: 'Work order WO-000003 maintenance cost',
+    });
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ newValues: expect.objectContaining({ work_order_id: 'wo-3' }) }));
+  });
+
+  it.each([
+    ['both a trip and a work order', { workOrderId: 'wo-3' }],
+    ['neither', { tripId: undefined }],
+  ])('refuses a voucher with %s, without writing', async (_name, over) => {
+    await expect(service.createPendingLogisticsVoucher(input(over))).rejects.toThrow('A logistics voucher belongs to exactly one trip or one work order.');
     expect(inserts).toHaveLength(0);
   });
 });

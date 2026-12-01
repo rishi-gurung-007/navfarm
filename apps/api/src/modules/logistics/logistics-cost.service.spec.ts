@@ -60,7 +60,7 @@ describe('LogisticsCostService', () => {
   };
   const audit = { log: jest.fn().mockResolvedValue({}) };
   const trips = { loadTrip: jest.fn(), findOne: jest.fn() };
-  const expenses = { createPendingTripVoucher: jest.fn() };
+  const expenses = { createPendingLogisticsVoucher: jest.fn() };
   const approvals = { submitFarmDocument: jest.fn() };
   const user = { userId: 'u-1' };
   let service: LogisticsCostService;
@@ -96,7 +96,7 @@ describe('LogisticsCostService', () => {
     rows.set(schema.logisticsTripCost, [{ ...estimateLine }]);
     rows.set(schema.logisticsSetting, []);
     let n = 0;
-    expenses.createPendingTripVoucher.mockImplementation(async () => ({ expense_id: `ex-${++n}`, document_no: `EXP00000${n}` }));
+    expenses.createPendingLogisticsVoucher.mockImplementation(async () => ({ expense_id: `ex-${++n}`, document_no: `EXP00000${n}` }));
     approvals.submitFarmDocument.mockResolvedValue('req-1');
     service = new LogisticsCostService(transactionCls(db), audit as never, trips as never, expenses as never, approvals as never);
   });
@@ -318,7 +318,7 @@ describe('LogisticsCostService', () => {
     );
     const tripUpdates = () => updates.filter((u) => u.table === schema.logisticsTrip);
     const nothingPosted = () => {
-      expect(expenses.createPendingTripVoucher).not.toHaveBeenCalled();
+      expect(expenses.createPendingLogisticsVoucher).not.toHaveBeenCalled();
       expect(approvals.submitFarmDocument).not.toHaveBeenCalled();
       expect(inserts).toHaveLength(0);
     };
@@ -350,7 +350,7 @@ describe('LogisticsCostService', () => {
     it('needs no reason within the limit', async () => {
       rows.set(schema.logisticsSetting, [{ cost_variance_pct: '60', freight_expense_account_id: 'gl-exp', paid_from_account_id: 'gl-pay' }]);
       await service.submitCosts('trip-1', {}, 't1', user);
-      expect(expenses.createPendingTripVoucher).toHaveBeenCalledTimes(2);
+      expect(expenses.createPendingLogisticsVoucher).toHaveBeenCalledTimes(2);
     });
 
     it('refuses a reason that is not text or is over 500 characters', async () => {
@@ -394,21 +394,21 @@ describe('LogisticsCostService', () => {
 
     it('splits 620.00 over shares 65.48/34.52 into 405.98 and 214.02', async () => {
       await service.submitCosts('trip-1', reason, 't1', user);
-      const amounts = expenses.createPendingTripVoucher.mock.calls.map(([i]) => i.amount);
+      const amounts = expenses.createPendingLogisticsVoucher.mock.calls.map(([i]) => i.amount);
       expect(amounts).toEqual([405.98, 214.02]);
       expect(Math.round(amounts.reduce((a: number, b: number) => a + b, 0) * 100)).toBe(62000);
-      expect(expenses.createPendingTripVoucher.mock.calls[0][0]).toEqual({
+      expect(expenses.createPendingLogisticsVoucher.mock.calls[0][0]).toEqual({
         tenantId: 't1', companyId: 'co-1', tripId: 'trip-1', farmId: 'f1', amount: 405.98, expenseAccountId: 'gl-exp',
         paymentAccountId: 'gl-pay', description: 'Trip TRP-000001 logistics cost', postingDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       });
-      expect(expenses.createPendingTripVoucher.mock.calls[0][1]).toBe(user);
+      expect(expenses.createPendingLogisticsVoucher.mock.calls[0][1]).toBe(user);
     });
 
     it('makes no voucher for a 0.00 share', async () => {
       trips.findOne.mockResolvedValue({ farm_shares: shares(['f1', 'Farm A', '100'], ['f2', 'Farm B', '0']) });
       await service.submitCosts('trip-1', reason, 't1', user);
-      expect(expenses.createPendingTripVoucher).toHaveBeenCalledTimes(1);
-      expect(expenses.createPendingTripVoucher.mock.calls[0][0]).toMatchObject({ farmId: 'f1', amount: 620 });
+      expect(expenses.createPendingLogisticsVoucher).toHaveBeenCalledTimes(1);
+      expect(expenses.createPendingLogisticsVoucher.mock.calls[0][0]).toMatchObject({ farmId: 'f1', amount: 620 });
       expect(approvals.submitFarmDocument).toHaveBeenCalledTimes(1);
     });
 
@@ -457,7 +457,7 @@ describe('LogisticsCostService', () => {
 
     it('a second submit is refused and creates nothing', async () => {
       await service.submitCosts('trip-1', reason, 't1', user);
-      expenses.createPendingTripVoucher.mockClear();
+      expenses.createPendingLogisticsVoucher.mockClear();
       approvals.submitFarmDocument.mockClear();
       await expect(service.submitCosts('trip-1', reason, 't1', user)).rejects.toThrow("This trip's costs are submitted and locked.");
       nothingPosted();
