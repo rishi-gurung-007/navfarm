@@ -38,7 +38,15 @@ describe('Tenant migration 0272 — Logistics Phase 5 maintenance', () => {
     expect(sql()).toMatch(/CREATE INDEX `idx_expense_document_work_order` ON `expense_document` \(`tenant_id`,`work_order_id`\)/);
   });
 
+  it('ties the work order to its company like the other logistics tables', () => {
+    expect(sql()).toMatch(
+      /ALTER TABLE `logistics_work_order` ADD CONSTRAINT `logistics_work_order_company_fk` FOREIGN KEY \(`company_id`\) REFERENCES `company_master`\(`company_id`\) ON DELETE cascade;/,
+    );
+  });
+
   it('destroys, rewrites and grants nothing', () => {
-    expect(sql()).not.toMatch(/\b(DROP|DELETE|TRUNCATE|UPDATE|INSERT)\b/i);
+    // The foreign key's `ON DELETE cascade` is a clause, not a statement; every other use of these words fails.
+    const statements = sql().replace(/--(?!>).*$/gm, '').replace(/\bON DELETE cascade\b/g, '');
+    expect(statements).not.toMatch(/\b(DROP|DELETE|TRUNCATE|UPDATE|INSERT)\b/i);
   });
 });

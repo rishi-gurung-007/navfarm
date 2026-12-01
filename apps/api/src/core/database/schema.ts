@@ -3840,7 +3840,10 @@ export const expenseDocument = mysqlTable(
       table.document_no,
     ),
     index('idx_expense_document_trip').on(table.tenant_id, table.trip_id),
-    index('idx_expense_document_work_order').on(table.tenant_id, table.work_order_id),
+    index('idx_expense_document_work_order').on(
+      table.tenant_id,
+      table.work_order_id,
+    ),
   ],
 );
 
@@ -9980,7 +9983,7 @@ export const logisticsWorkOrder = mysqlTable(
   {
     work_order_id: varchar('work_order_id', { length: 36 }).primaryKey().$defaultFn(() => randomUUID()),
     tenant_id: varchar('tenant_id', { length: 36 }).notNull(),
-    company_id: varchar('company_id', { length: 36 }),
+    company_id: varchar('company_id', { length: 36 }).references(() => companyMaster.company_id, { onDelete: 'cascade' }),
     work_order_no: varchar('work_order_no', { length: 20 }).notNull(),
     vehicle_id: varchar('vehicle_id', { length: 36 }).notNull(),
     plan_id: varchar('plan_id', { length: 36 }), // none for a fault repair

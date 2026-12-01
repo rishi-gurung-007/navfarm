@@ -1,6 +1,7 @@
 -- Logistics Phase 5 (vehicle maintenance; design 1 Dec 2026): the work order, the Fleet Manager's override of an
 -- overdue service on a trip, and the work order an Expense Voucher belongs to. Additive: nothing is filled in and no
--- role is granted the new permissions. References are checked in the services, not by foreign keys.
+-- role is granted the new permissions. The work order's company is a foreign key, as on the other logistics tables;
+-- its other references are checked in the services.
 CREATE TABLE `logistics_work_order` (
   `work_order_id` varchar(36) NOT NULL,
   `tenant_id` varchar(36) NOT NULL,
@@ -31,6 +32,8 @@ CREATE TABLE `logistics_work_order` (
   CONSTRAINT `logistics_work_order_work_order_id` PRIMARY KEY(`work_order_id`),
   CONSTRAINT `uq_logistics_work_order_no` UNIQUE(`tenant_id`,`company_id`,`work_order_no`)
 );
+--> statement-breakpoint
+ALTER TABLE `logistics_work_order` ADD CONSTRAINT `logistics_work_order_company_fk` FOREIGN KEY (`company_id`) REFERENCES `company_master`(`company_id`) ON DELETE cascade;
 --> statement-breakpoint
 CREATE INDEX `idx_logistics_work_order_vehicle` ON `logistics_work_order` (`tenant_id`,`vehicle_id`,`status`);
 --> statement-breakpoint
