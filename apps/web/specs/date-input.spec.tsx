@@ -89,3 +89,18 @@ describe('the date field', () => {
     expect(screen.queryByText('Clear')).toBeNull();
   });
 });
+
+describe('the calendar panel', () => {
+  // A form field is often far wider than a calendar; the panel must not stretch to it and leave empty space.
+  it('is not stretched to the width of a wide field', () => {
+    const rect = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 720, height: 40, top: 100, bottom: 140, left: 20, right: 740, x: 20, y: 100, toJSON: () => ({}),
+    } as DOMRect);
+    render(<Harness initial="2026-12-01" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the calendar' }));
+    const panel = screen.getByRole('dialog', { name: 'Choose a date' });
+    expect(panel.style.position).toBe('fixed');
+    expect(panel.style.minWidth).toBe('');
+    rect.mockRestore();
+  });
+});
