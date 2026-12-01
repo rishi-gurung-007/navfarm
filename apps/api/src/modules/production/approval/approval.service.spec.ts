@@ -5,6 +5,9 @@ import { and } from 'drizzle-orm';
 import { MySqlDialect } from 'drizzle-orm/mysql-core';
 import { ApprovalService } from './approval.service';
 import { ApprovalController } from './approval.controller';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateApprovalRequestDto } from './dto/approval.dto';
 import { REQUIRE_ANY_PERMISSION_KEY } from '../../../common/decorators/require-permission.decorator';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
 import { BatchService } from '../batch/batch.service';
@@ -347,7 +350,7 @@ describe('ApprovalService farm scope', () => {
     useFarmScope(cls, { farmId: null, restricted: true, companyId: 'co-1', lobId: 'lob-pig' });
     mockDb.select.mockClear();
 
-    await expect(service.create({ company_id: 'co-1' } as any, 'tenant-1')).rejects.toThrow(ForbiddenException);
+    await expect(service.create({ company_id: 'co-1', doc_type: 'FEED_RATION' } as any, 'tenant-1')).rejects.toThrow(ForbiddenException);
     expect(mockDb.select).not.toHaveBeenCalled();
   });
 });
@@ -944,6 +947,37 @@ describe('ApprovalService and logistics-only approvers', () => {
       expect(writes).toEqual([]);
     },
   );
+
+  // The column's collation ignores accents and width, so these would match the real types in SQL.
+  const LOOKALIKES = ['LOGISTICS_VOUCH\u00c9R', '\uff2c\uff2f\uff27\uff29\uff33\uff34\uff29\uff23\uff33\uff3f\uff36\uff2f\uff35\uff23\uff28\uff25\uff32', 'LOGISTICS\uff3fVOUCHER'];
+
+  it.each(LOOKALIKES)('refuses the look-alike type %s in create() and writes nothing', async (docType) => {
+    const { service, writes } = setup(PRODUCTION);
+
+    await expect(service.create({ company_id: 'co-1', doc_type: docType, title: 'x' } as any, 't1'))
+      .rejects.toThrow('letters, digits and underscores');
+    expect(writes).toEqual([]);
+  });
+
+  const docTypeErrors = async (doc_type: string) =>
+    (await validate(plainToInstance(CreateApprovalRequestDto, { company_id: '7f1c2a9e-3b4d-4c5e-8f6a-1b2c3d4e5f60', doc_type, title: 'x' })))
+      .filter((e) => e.property === 'doc_type');
+
+  it.each(LOOKALIKES)('the request body refuses the type %s', async (docType) => {
+    expect(await docTypeErrors(docType)).toHaveLength(1);
+  });
+
+  it.each([
+    'FEED_RATION', 'GRN_RECEIPT', 'STOCK_TRANSFER', 'STAGE_CLOSE', 'VET_DISPOSAL', 'UNSCHEDULED_HEALTH',
+    'MORTALITY_WRITE_OFF', 'FEED_CHANGE', 'STOCK_ADJUSTMENT', 'MEDICINE_REQUISITION',
+  ])('still accepts %s', async (docType) => {
+    expect(await docTypeErrors(docType)).toEqual([]);
+    const { service, writes } = setup(PRODUCTION, docType);
+
+    await service.create({ company_id: 'co-1', doc_type: docType, title: 'x' } as any, 't1');
+
+    expect(writes.find((w) => w.table === schema.approvalRequest)!.values.doc_type).toBe(docType);
+  });
 
   it.each([
     ['LOGISTICS_FREIGHT_RATE', null],

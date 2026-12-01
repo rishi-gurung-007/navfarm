@@ -4,7 +4,7 @@ import { eq, and, or, isNull, gte, lte, desc, like, sql, SQL, inArray, notInArra
 import { randomUUID } from 'crypto';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../../core/database/schema';
-import { CreateApprovalRequestDto, DecideApprovalDto, QueryApprovalDto } from './dto/approval.dto';
+import { CreateApprovalRequestDto, DecideApprovalDto, DOC_TYPE_MESSAGE, DOC_TYPE_PATTERN, QueryApprovalDto } from './dto/approval.dto';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
 import { BatchService } from '../batch/batch.service';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
@@ -189,8 +189,10 @@ export class ApprovalService {
   }
 
   async create(dto: CreateApprovalRequestDto, tenantId: string, userPayload?: any) {
+    // Repeated from the DTO for callers that do not come through the request pipe.
+    if (!DOC_TYPE_PATTERN.test(dto.doc_type ?? '')) throw new BadRequestException(DOC_TYPE_MESSAGE);
     // Only submitFarmDocument raises these, with the document they decide.
-    if (LOGISTICS_APPROVAL_DOC_TYPES.includes(String(dto.doc_type ?? '').trim().toUpperCase())) {
+    if (LOGISTICS_APPROVAL_DOC_TYPES.includes(dto.doc_type.trim().toUpperCase())) {
       throw new BadRequestException('Freight rate and trip voucher approvals are raised by Logistics, not by hand.');
     }
     const scope = farmScope(this.cls);
