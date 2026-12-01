@@ -64,6 +64,14 @@ describe('LogisticsMasterService freight rate edits', () => {
     expect(updates[0]).not.toHaveProperty('approval_status');
   });
 
+  it('saving a REJECTED rate with nothing changed still returns it to DRAFT', async () => {
+    stored('REJECTED');
+
+    await service.update(master, 'r-1', { carrier_supplier_id: 'sup-1', rate_basis: 'KM', rate: '10', valid_from: '2026-01-01' }, 't1');
+
+    expect(updates[0]).toMatchObject({ approval_status: 'DRAFT' });
+  });
+
   it('editing a DRAFT rate leaves its status alone', async () => {
     stored('DRAFT');
 

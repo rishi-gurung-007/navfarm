@@ -169,9 +169,11 @@ export class LogisticsMasterService {
     await this.assertReferences(m, changes, before.company_id, tenantId);
     await this.assertUnique(m, merged, before.company_id, tenantId, id);
     await this.assertNoRateOverlap(m, merged, before.company_id, tenantId, id);
-    // A save that changes nothing leaves an approved rate approved; the form sends every field, changed or not.
+    // A save that changes nothing leaves an approved rate approved (the form sends every field, changed or not);
+    // a rejected rate goes back to DRAFT on any save.
     const changed = Object.keys(changes).some((k) => this.differs(m.fields[k], before[k], changes[k]));
-    const reopened = isRate && changed && ['APPROVED', 'REJECTED'].includes(before.approval_status) ? { approval_status: 'DRAFT' } : {};
+    const reopens = before.approval_status === 'REJECTED' || (before.approval_status === 'APPROVED' && changed);
+    const reopened = isRate && reopens ? { approval_status: 'DRAFT' } : {};
     const unmoved = isRate ? [eq(col(m, 'approval_status'), before.approval_status)] : [];
     const [result] = await this.db.update(m.table).set({ ...changes, ...reopened, updated_by: user?.userId, updated_at: nowTs() } as never)
       .where(and(eq(col(m, m.idKey), id), ...unmoved));
