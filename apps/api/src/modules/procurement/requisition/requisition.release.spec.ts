@@ -413,9 +413,10 @@ describe('common requisition submit and decide — the Task 8 state dimensions m
       ]],
       [schema.requisitionLine, [LINES]],
       [schema.approvalRequest, [[PENDING_REQUEST], [{ ...PENDING_REQUEST, status: 'APPROVED' }]]],
-      // The grant is read by decide() and again by decideFromApproval, which
-      // the engine calls back into (review p1f M1: the inbox path asks it too).
+      // The grant is read by decide(), by the approval engine, and by
+      // decideFromApproval, which the engine calls back into (review p1f M1).
       [schema.userRoleAssignment, [
+        [{ moduleCode: 'PROCUREMENT', resource: 'REQUISITION', canApprove: true }],
         [{ moduleCode: 'PROCUREMENT', resource: 'REQUISITION', canApprove: true }],
         [{ moduleCode: 'PROCUREMENT', resource: 'REQUISITION', canApprove: true }],
       ]],

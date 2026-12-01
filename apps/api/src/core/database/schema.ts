@@ -3823,6 +3823,7 @@ export const expenseDocument = mysqlTable(
       { onDelete: 'restrict' },
     ),
     status: varchar('status', { length: 20 }).default('RECORDED').notNull(), // RECORDED (voucher), POSTED (expense, petty cash)
+    trip_id: varchar('trip_id', { length: 36 }), // 0271: the logistics trip a trip voucher belongs to
     created_by: varchar('created_by', { length: 36 }),
     created_at: timestamp('created_at', { mode: 'string' })
       .defaultNow()
@@ -3837,6 +3838,7 @@ export const expenseDocument = mysqlTable(
       table.company_id,
       table.document_no,
     ),
+    index('idx_expense_document_trip').on(table.tenant_id, table.trip_id),
   ],
 );
 
@@ -9910,6 +9912,9 @@ export const logisticsTrip = mysqlTable(
     hq_approval_ref: varchar('hq_approval_ref', { length: 100 }),
     cancel_reason: varchar('cancel_reason', { length: 500 }),
     closed_at: datetime('closed_at', { mode: 'string' }),
+    // 0271: set when the trip's actual costs are submitted for close, which locks them.
+    costs_submitted_at: datetime('costs_submitted_at', { mode: 'string' }),
+    cost_variance_reason: varchar('cost_variance_reason', { length: 500 }),
     remarks: varchar('remarks', { length: 500 }),
     ...logisticsAudit(),
   },

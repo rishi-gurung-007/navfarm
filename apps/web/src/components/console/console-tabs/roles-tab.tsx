@@ -193,6 +193,19 @@ const DEFAULT_RESOURCES = [
     name: 'Trips',
     nameKey: 'rolLogTrips',
   },
+  // LOGISTICS (Phase 4 approvals of freight rates and trip vouchers)
+  {
+    module_code: 'LOGISTICS',
+    resource: 'COST_APPROVAL',
+    name: 'Logistics cost approval (Finance)',
+    nameKey: 'rolLogCostApproval',
+  },
+  {
+    module_code: 'LOGISTICS',
+    resource: 'HOF_APPROVAL',
+    name: 'Logistics approval (Head of Farm)',
+    nameKey: 'rolLogHofApproval',
+  },
   // MASTER_DATA (Phase 2)
   {
     module_code: 'MASTER_DATA',

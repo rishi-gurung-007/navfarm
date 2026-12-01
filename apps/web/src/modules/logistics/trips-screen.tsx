@@ -10,6 +10,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { showToast } from '@/components/ui/toast';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { TranslationKeys } from '@/utils/translations';
+import { TripCostsPanel } from './trip-costs-panel';
 import { errorText, formatMoney, formatPct, formatTripTime, unwrap, type Row } from './trip-shared';
 
 const STATUSES = ['DRAFT', 'PLANNED', 'CONFIRMED', 'IN_TRANSIT', 'ARRIVED', 'POD_RECEIVED', 'RETURNED', 'CLOSED', 'CANCELLED'];
@@ -21,8 +22,10 @@ const NEXT: Record<string, { to: string; labelKey: TranslationKeys; timed: boole
   IN_TRANSIT: { to: 'ARRIVED', labelKey: 'trpMoveArrived', timed: true },
   ARRIVED: { to: 'POD_RECEIVED', labelKey: 'trpMovePod', timed: true },
   POD_RECEIVED: { to: 'RETURNED', labelKey: 'trpMoveReturned', timed: true },
-  RETURNED: { to: 'CLOSED', labelKey: 'trpMoveClose', timed: false },
 };
+
+/** Trips whose actual costs are shown: from the day the truck leaves. */
+const COSTED = ['IN_TRANSIT', 'ARRIVED', 'POD_RECEIVED', 'RETURNED', 'CLOSED'];
 
 const byId = (rows: Row[], key: string, label: string): Record<string, string> =>
   Object.fromEntries(rows.map((r) => [r[key], r[label]]));
@@ -197,6 +200,15 @@ function TripDetail({ tripId, onBack }: { tripId: string; onBack: () => void }) 
     };
   }, [tripId]);
 
+  /** After Submit for close the trip may have closed; read it again. */
+  const reload = async () => {
+    try {
+      setTrip(unwrap<Row>(await api.get(`/logistics/trip/${tripId}`)));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
   const next = trip ? NEXT[trip.status] : undefined;
 
   const move = async () => {
@@ -271,6 +283,8 @@ function TripDetail({ tripId, onBack }: { tripId: string; onBack: () => void }) 
               <p className="mt-3 text-sm text-[var(--text-secondary)]">{t('trpCancelReasonShown', { reason: trip.cancel_reason })}</p>
             )}
           </div>
+
+          {COSTED.includes(trip.status) && <TripCostsPanel tripId={trip.trip_id} onSubmitted={() => void reload()} />}
 
           {next && (
             <div className="flex flex-col gap-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-raised)] p-4 sm:flex-row sm:items-end">

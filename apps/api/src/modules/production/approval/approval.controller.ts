@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Delete, Param, Body, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { ApprovalService } from './approval.service';
+import { ApprovalService, LOGISTICS_APPROVE_PERMISSIONS } from './approval.service';
 import { ApproveApprovalDto, CreateApprovalRequestDto, DecideApprovalDto, QueryApprovalDto } from './dto/approval.dto';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
@@ -19,11 +19,12 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'view' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'view' },
+    ...LOGISTICS_APPROVE_PERMISSIONS,
   )
   @ApiOperation({ summary: 'List approval requests' })
   async findAll(@Query() query: QueryApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const data = await this.approvalService.findAll(query, tenantId, req.user?.userType);
+    const data = await this.approvalService.findAll(query, tenantId, req.user?.userType, req.user?.userId);
     return { success: true, message: 'Approval requests retrieved successfully.', data };
   }
 
@@ -31,11 +32,12 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'view' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'view' },
+    ...LOGISTICS_APPROVE_PERMISSIONS,
   )
   @ApiOperation({ summary: 'Pending / approved / rejected counts for the tab badges' })
   async counts(@Query() query: QueryApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const data = await this.approvalService.counts(query, tenantId, req.user?.userType);
+    const data = await this.approvalService.counts(query, tenantId, req.user?.userType, req.user?.userId);
     return { success: true, message: 'Approval counts retrieved successfully.', data };
   }
 
@@ -43,11 +45,12 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'view' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'view' },
+    ...LOGISTICS_APPROVE_PERMISSIONS,
   )
   @ApiOperation({ summary: 'Pending requisition approvals — the inbox card that links to the Requisitions hub (WP1b)' })
   async countsRequisitions(@Query() query: QueryApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const data = await this.approvalService.countsRequisitions(query, tenantId, req.user?.userType);
+    const data = await this.approvalService.countsRequisitions(query, tenantId, req.user?.userType, req.user?.userId);
     return { success: true, message: 'Pending requisition approvals retrieved.', data };
   }
 
@@ -55,10 +58,11 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'view' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'view' },
+    ...LOGISTICS_APPROVE_PERMISSIONS,
   )
   async findOne(@Param('id') id: string, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const data = await this.approvalService.findOne(id, tenantId, req.user?.userType);
+    const data = await this.approvalService.findOne(id, tenantId, req.user?.userType, req.user?.userId);
     return { success: true, message: 'Approval request retrieved successfully.', data };
   }
 
@@ -75,6 +79,8 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'approve' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'approve' },
+    // The service keeps a logistics-only approver to logistics requests, and each handler checks which of the two it needs.
+    ...LOGISTICS_APPROVE_PERMISSIONS,
   )
   async approve(@Param('id') id: string, @Body() dto: ApproveApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
@@ -86,6 +92,8 @@ export class ApprovalController {
   @RequireAnyPermission(
     { moduleCode: 'PRODUCTION', resource: 'APPROVAL', action: 'approve' },
     { moduleCode: 'PROCUREMENT', resource: 'REQUISITION', action: 'approve' },
+    // The service keeps a logistics-only approver to logistics requests, and each handler checks which of the two it needs.
+    ...LOGISTICS_APPROVE_PERMISSIONS,
   )
   async reject(@Param('id') id: string, @Body() dto: DecideApprovalDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];

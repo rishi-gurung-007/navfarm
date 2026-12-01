@@ -367,7 +367,8 @@ describe('Feed requisition approval authority (Task 7)', () => {
             ],
           ],
           [schema.requisitionLine, [[LINE_6000]]],
-          [schema.userRoleAssignment, [[MANAGER_GRANT]]],
+          // Read by the approval engine, then by the requisition's own decide.
+          [schema.userRoleAssignment, [[MANAGER_GRANT], [MANAGER_GRANT]]],
         ]),
       );
       await expect(
@@ -480,7 +481,8 @@ describe('Feed requisition approval authority (Task 7)', () => {
           ],
         ],
         [schema.requisitionLine, [[LINE_6000]]],
-        [schema.userRoleAssignment, [[MANAGER_GRANT]]],
+        // Read by the approval engine, then by the requisition's own decide.
+        [schema.userRoleAssignment, [[MANAGER_GRANT], [MANAGER_GRANT]]],
       ]),
     );
     await expect(
@@ -516,7 +518,8 @@ describe('Feed requisition approval authority (Task 7)', () => {
           ],
         ],
         [schema.requisitionLine, [[LINE_6000]]],
-        [schema.userRoleAssignment, [[MANAGER_GRANT]]],
+        // Read by the approval engine, then by the requisition's own decide.
+        [schema.userRoleAssignment, [[MANAGER_GRANT], [MANAGER_GRANT]]],
       ]),
     );
     await expect(

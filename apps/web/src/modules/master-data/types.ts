@@ -1,3 +1,5 @@
+import type { TranslationKeys } from "@/utils/translations";
+
 export type FieldType =
   | "text"
   | "textarea"
@@ -581,6 +583,16 @@ export interface MasterDataConfig {
     visibleWhen?: (row: Record<string, any>) => boolean;
     reasonPrompt?: string;
     successMessage: string;
+  }>;
+  /**
+   * Extra row actions that POST to a path the row decides (e.g. Freight Rate Submit for approval), then
+   * reload the list. Shown when `visible(row)`; the API enforces the rules and its refusal is shown as is.
+   */
+  rowActions?: Array<{
+    key: string;
+    labelKey: TranslationKeys;
+    visible: (row: Record<string, any>) => boolean;
+    path: (row: Record<string, any>) => string;
   }>;
   /** Whether the table row actions render a delete / deactivate trash button. Defaults to true. */
   supportsDelete?: boolean;

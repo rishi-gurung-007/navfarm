@@ -589,7 +589,7 @@ export default function ExpensePanel({
                     </TableCell>
                     {posts && (
                       <TableCell className="whitespace-nowrap" style={S.sub}>
-                        {r.journal_no ? (
+                        {r.journal_no && r.status !== 'SUBMITTED' && r.status !== 'REJECTED' ? (
                           <button
                             type="button"
                             onClick={() => openAccountingPreview(r)}

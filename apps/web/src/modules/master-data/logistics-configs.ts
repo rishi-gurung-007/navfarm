@@ -294,6 +294,14 @@ const freightRate: MasterDataConfig = {
     { key: 'valid_from', label: 'Valid From', type: 'date', required: true },
     { key: 'valid_to', label: 'Valid To', type: 'date', helpText: 'Leave blank for no end date.' },
   ],
+  rowActions: [
+    {
+      key: 'submit',
+      labelKey: 'lgSubmitForApproval',
+      visible: (row) => row.approval_status === 'DRAFT',
+      path: (row) => `/logistics/freight-rate/${row.rate_id}/submit`,
+    },
+  ],
 };
 
 const servicePlan: MasterDataConfig = {
@@ -366,6 +374,7 @@ const logisticsSetting: MasterDataConfig = {
     { key: 'pod_reminder_hours', label: 'POD Reminder Hours', type: 'number', helpText: 'Alert when a delivery has no proof of delivery after this many hours. Default 24.' },
     { key: 'freight_expense_account_id', label: 'Freight Expense Account', ...glLookup },
     { key: 'maintenance_expense_account_id', label: 'Maintenance Expense Account', ...glLookup },
+    { key: 'paid_from_account_id', label: 'Paid From Account', ...glLookup },
     { key: 'trip_required_to_ship', label: 'Trip Required to Ship', type: 'boolean', helpText: 'Off until trips are in use: transfers ship as they do today.' },
   ],
 };

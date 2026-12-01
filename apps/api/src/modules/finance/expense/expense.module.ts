@@ -7,5 +7,6 @@ import { JournalModule } from '../journal/journal.module';
   imports: [JournalModule],
   controllers: [ExpenseController],
   providers: [ExpenseService],
+  exports: [ExpenseService],
 })
 export class ExpenseModule {}

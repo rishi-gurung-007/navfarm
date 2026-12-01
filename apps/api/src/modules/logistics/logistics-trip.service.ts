@@ -169,7 +169,7 @@ export class LogisticsTripService {
     return out;
   }
 
-  private async loadTrip(id: string, tenantId: string): Promise<Row> {
+  async loadTrip(id: string, tenantId: string): Promise<Row> {
     const [trip] = await this.db.select().from(schema.logisticsTrip)
       .where(and(eq(schema.logisticsTrip.trip_id, id), eq(schema.logisticsTrip.tenant_id, tenantId), isNull(schema.logisticsTrip.deleted_at), ...this.scope()))
       .limit(1);
@@ -274,7 +274,7 @@ export class LogisticsTripService {
     };
   }
 
-  /** The trip with its lines, estimate rows, truck, driver, route, and the estimate split by destination farm. */
+  /** The trip with its lines, cost rows (estimate and actual: is_estimate tells them apart), truck, driver, route, and the estimate split by destination farm. */
   async findOne(id: string, tenantId: string) {
     const trip = await this.loadTrip(id, tenantId);
     const lines = await this.linesOf(id, tenantId);
@@ -878,6 +878,7 @@ export class LogisticsTripService {
     const to = String(dto?.to ?? '') as TripStatus;
     if (!TRIP_STATUSES.includes(to)) throw new BadRequestException(`Status must be one of ${TRIP_STATUSES.join(', ')}.`);
     if (to === 'CANCELLED') return this.cancel(id, { reason: dto.reason ?? '' }, tenantId, user);
+    if (to === 'CLOSED') throw new BadRequestException("Submit the trip's costs to close it.");
     const at = dto.at ? naive(dto.at) : null;
     if (dto.at && !at) throw new BadRequestException('The time must be a local date and time (YYYY-MM-DDTHH:mm).');
     return withTenantTransaction(this.cls, async () => {

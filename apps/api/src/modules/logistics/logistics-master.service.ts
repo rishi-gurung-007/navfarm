@@ -52,6 +52,15 @@ export class LogisticsMasterService {
     return out;
   }
 
+  /** Does saving `value` change what is stored? Compared as stored: "380" and "380.0000" are the same decimal. */
+  private differs(kind: string, stored: unknown, value: unknown): boolean {
+    if (stored == null || value == null) return (stored ?? null) !== (value ?? null);
+    if (kind === 'decimal' || kind === 'int') return Number(stored) !== Number(value);
+    if (kind === 'bool') return Boolean(stored) !== Boolean(value);
+    if (kind === 'date') return (stored instanceof Date ? stored.toISOString() : String(stored)).slice(0, 10) !== String(value).slice(0, 10);
+    return String(stored) !== String(value);
+  }
+
   private async assertReferences(m: LogisticsMaster, values: Row, companyId: string | null, tenantId: string) {
     for (const ref of m.references ?? []) {
       const id = values[ref.field];
@@ -147,6 +156,10 @@ export class LogisticsMasterService {
 
   async update(m: LogisticsMaster, id: string, dto: Row, tenantId: string, user?: any) {
     const before = await this.findOne(m, id, tenantId);
+    // A freight rate carries an approval: what is waiting cannot change, and a decided rate must be approved again.
+    const isRate = m.path === 'freight-rate';
+    if (isRate && before.approval_status === 'PENDING')
+      throw new ConflictException('This freight rate is waiting for approval and cannot be edited. Withdraw the request or wait for the decision.');
     if (m.code) assertCodeUnchanged(m.label, before[m.code], dto[m.code]);
     // The code stays exactly as created: a request repeating it in other case or spacing changes nothing.
     const changes = this.values(m, m.code ? Object.fromEntries(Object.entries(dto).filter(([k]) => k !== m.code)) : dto, true);
@@ -156,7 +169,16 @@ export class LogisticsMasterService {
     await this.assertReferences(m, changes, before.company_id, tenantId);
     await this.assertUnique(m, merged, before.company_id, tenantId, id);
     await this.assertNoRateOverlap(m, merged, before.company_id, tenantId, id);
-    await this.db.update(m.table).set({ ...changes, updated_by: user?.userId, updated_at: nowTs() } as never).where(eq(col(m, m.idKey), id));
+    // A save that changes nothing leaves an approved rate approved (the form sends every field, changed or not);
+    // a rejected rate goes back to DRAFT on any save.
+    const changed = Object.keys(changes).some((k) => this.differs(m.fields[k], before[k], changes[k]));
+    const reopens = before.approval_status === 'REJECTED' || (before.approval_status === 'APPROVED' && changed);
+    const reopened = isRate && reopens ? { approval_status: 'DRAFT' } : {};
+    const unmoved = isRate ? [eq(col(m, 'approval_status'), before.approval_status)] : [];
+    const [result] = await this.db.update(m.table).set({ ...changes, ...reopened, updated_by: user?.userId, updated_at: nowTs() } as never)
+      .where(and(eq(col(m, m.idKey), id), ...unmoved));
+    // The rate may have been submitted or decided between the read above and this write.
+    if (isRate && !result.affectedRows) throw new ConflictException('This freight rate changed while you were editing it. Reload it and try again.');
     return this.log(m, 'UPDATE', await this.findOne(m, id, tenantId), user, before);
   }
 

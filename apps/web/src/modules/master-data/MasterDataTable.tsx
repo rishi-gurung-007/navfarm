@@ -3030,6 +3030,18 @@ export function MasterDataTable({
     }
   };
 
+  const runRowAction = async (
+    row: Row,
+    action: NonNullable<MasterDataConfig['rowActions']>[number],
+  ) => {
+    try {
+      await api.post(action.path(row), {});
+      load();
+    } catch (err: any) {
+      showToast.error(err?.message || t('mdFailedToSave'));
+    }
+  };
+
   const handleRowCommand = async (
     row: Row,
     command: NonNullable<MasterDataConfig['rowCommands']>[number],
@@ -5776,6 +5788,19 @@ export function MasterDataTable({
                                                 }
                                               >
                                                 {c.label}
+                                              </MenuItem>
+                                            ))}
+                                        {!readOnly &&
+                                          (config.rowActions ?? [])
+                                            .filter((a) => a.visible(row))
+                                            .map((a) => (
+                                              <MenuItem
+                                                key={a.key}
+                                                onSelect={() =>
+                                                  runRowAction(row, a)
+                                                }
+                                              >
+                                                {t(a.labelKey)}
                                               </MenuItem>
                                             ))}
                                         {!readOnly &&

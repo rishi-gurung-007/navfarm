@@ -9,11 +9,18 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Min,
 } from 'class-validator';
 
 export const APPROVAL_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
 export const URGENCIES = ['HIGH', 'MEDIUM', 'LOW'] as const;
+/**
+ * A request type is a plain ASCII identifier. doc_type's collation (utf8mb4_0900_ai_ci) ignores accents and width, so
+ * a look-alike would pass a comparison in code and still match a real type in SQL.
+ */
+export const DOC_TYPE_PATTERN = /^[A-Za-z0-9_]+$/;
+export const DOC_TYPE_MESSAGE = 'doc_type may use only letters, digits and underscores.';
 
 export class CreateApprovalRequestDto {
   @ApiProperty()
@@ -29,6 +36,7 @@ export class CreateApprovalRequestDto {
   @ApiProperty({ description: 'FEED_RATION, GRN_RECEIPT, STOCK_TRANSFER, STAGE_CLOSE, VET_DISPOSAL, or an LOB-specific type' })
   @IsString()
   @IsNotEmpty()
+  @Matches(DOC_TYPE_PATTERN, { message: DOC_TYPE_MESSAGE })
   doc_type: string;
 
   @ApiProperty()
