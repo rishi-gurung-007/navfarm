@@ -170,6 +170,57 @@ export class ExpenseService {
     return this.findOne(expenseId);
   }
 
+  /**
+   * A logistics trip's freight cost for one farm, waiting for approval (Logistics Phase 4). Stored like an Expense (amount
+   * negative: a payment) but SUBMITTED, with no journal: the approval posts it. Runs in the caller's transaction.
+   */
+  async createPendingTripVoucher(
+    input: {
+      tenantId: string; companyId: string; tripId: string; farmId: string; amount: number; expenseAccountId: string;
+      paymentAccountId: string; description: string; postingDate: string;
+    },
+    user?: any,
+  ): Promise<{ expense_id: string; document_no: string }> {
+    if (!(input.amount > 0)) throw new BadRequestException('A trip voucher must be for an amount above zero.');
+    await this.assertAccount(input.companyId, input.expenseAccountId, 'Balance account');
+    await this.assertAccount(input.companyId, input.paymentAccountId, 'Paid-from account');
+    await this.assertLocations(input.companyId, input.farmId);
+    const expenseId = randomUUID();
+    const documentNo = await withTenantTransaction(this.cls, async () => {
+      const no = await this.nextDocumentNo(input.companyId, 'EXPENSE');
+      await this.db.insert(schema.expenseDocument).values({
+        expense_id: expenseId,
+        tenant_id: input.tenantId,
+        company_id: input.companyId,
+        doc_type: 'EXPENSE',
+        document_no: no,
+        posting_date: input.postingDate,
+        description: input.description,
+        voucher_type: 'GL',
+        balance_account_type: 'GL',
+        location_id: input.farmId,
+        amount: (-input.amount).toFixed(4),
+        expense_gl_account_id: input.expenseAccountId,
+        payment_gl_account_id: input.paymentAccountId,
+        journal_id: null,
+        status: 'SUBMITTED',
+        trip_id: input.tripId,
+        created_by: user?.userId || null,
+      });
+      return no;
+    });
+    await this.auditService.log({
+      tenantId: input.tenantId,
+      companyId: input.companyId,
+      userId: user?.userId,
+      action: 'CREATE',
+      entityName: 'expense_document',
+      entityId: expenseId,
+      newValues: { document_no: documentNo, status: 'SUBMITTED', trip_id: input.tripId, location_id: input.farmId, amount: (-input.amount).toFixed(4) },
+    });
+    return { expense_id: expenseId, document_no: documentNo };
+  }
+
   async findAll(query: QueryExpenseDocumentDto, tenantId: string) {
     const conditions: any[] = [eq(schema.expenseDocument.tenant_id, tenantId), isNull(schema.expenseDocument.deleted_at)];
     if (query.doc_type) conditions.push(eq(schema.expenseDocument.doc_type, query.doc_type));

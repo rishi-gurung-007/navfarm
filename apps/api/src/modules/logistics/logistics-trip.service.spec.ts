@@ -437,6 +437,12 @@ describe('LogisticsTripService', () => {
       expect(updates).toHaveLength(0);
     });
 
+    it("move to CLOSED is refused: the trip closes when its costs are submitted and approved", async () => {
+      rows.set(schema.logisticsTrip, [trip({ status: 'RETURNED' })]);
+      await expect(service.move('trip-1', { to: 'CLOSED' }, 't1')).rejects.toThrow("Submit the trip's costs to close it.");
+      expect(updates).toHaveLength(0);
+    });
+
     it('a trip to Colcom needs the HQ approval reference before CONFIRMED', async () => {
       rows.set(schema.logisticsTrip, [trip({ status: 'PLANNED', vehicle_id: 'v-1', driver_id: 'dr-1' })]);
       rows.set(schema.logisticsDeliveryZone, [colcomZone]);

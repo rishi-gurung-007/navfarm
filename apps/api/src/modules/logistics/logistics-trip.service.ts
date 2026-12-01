@@ -878,6 +878,7 @@ export class LogisticsTripService {
     const to = String(dto?.to ?? '') as TripStatus;
     if (!TRIP_STATUSES.includes(to)) throw new BadRequestException(`Status must be one of ${TRIP_STATUSES.join(', ')}.`);
     if (to === 'CANCELLED') return this.cancel(id, { reason: dto.reason ?? '' }, tenantId, user);
+    if (to === 'CLOSED') throw new BadRequestException("Submit the trip's costs to close it.");
     const at = dto.at ? naive(dto.at) : null;
     if (dto.at && !at) throw new BadRequestException('The time must be a local date and time (YYYY-MM-DDTHH:mm).');
     return withTenantTransaction(this.cls, async () => {

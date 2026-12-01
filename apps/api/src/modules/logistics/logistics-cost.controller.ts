@@ -32,6 +32,13 @@ export class LogisticsCostController {
     return { data: await this.costs.add(id, body as TripCostInput, req.user.tenantId, req.user) };
   }
 
+  @Post(':id/submit-costs')
+  @RequirePermission('LOGISTICS', 'TRIP', 'edit')
+  @ApiOperation({ summary: "Submit the trip's costs for close: one voucher per farm, sent for approval" })
+  async submit(@Param('id') id: string, @Body() body: Record<string, any>, @Req() req: any) {
+    return { data: await this.costs.submitCosts(id, body ?? {}, req.user.tenantId, req.user) };
+  }
+
   @Put(':id/costs/:costId')
   @RequirePermission('LOGISTICS', 'TRIP', 'edit')
   @ApiOperation({ summary: 'Change an actual cost line' })

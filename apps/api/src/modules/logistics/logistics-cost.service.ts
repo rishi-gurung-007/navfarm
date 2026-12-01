@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
@@ -7,8 +7,14 @@ import * as schema from '../../core/database/schema';
 import { companyCondition } from '../../common/master-data-scope';
 import { withTenantTransaction } from '../../common/tenant-transaction';
 import { AuditLogService } from '../system/audit-log/audit-log.service';
+import { ExpenseService } from '../finance/expense/expense.service';
+import { ApprovalService } from '../production/approval/approval.service';
 import { LogisticsTripService } from './logistics-trip.service';
-import { COST_TYPES, variancePct } from './trip-cost.rules';
+import { shareByWeight } from './trip.rules';
+import { COST_TYPES, needsVarianceReason, variancePct } from './trip-cost.rules';
+
+export const VOUCHER_APPROVAL_DOC_TYPE = 'LOGISTICS_VOUCHER';
+export const VOUCHER_HOF_APPROVAL_DOC_TYPE = 'LOGISTICS_VOUCHER_HOF';
 
 export type TripCostInput = { cost_type: string; amount: number | string; remarks?: string | null };
 
@@ -24,6 +30,12 @@ const DEFAULT_VARIANCE_PCT = 10;
 const MAX_AMOUNT = 999999999999.99;
 const PLAIN_AMOUNT = /^\d+(\.\d{1,2})?$/;
 const nowTs = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+/** The server's local wall-clock, as the trip service stamps a status time. */
+const localNow = () => {
+  const d = new Date();
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
 
 /** The line as the columns take it, or the reason it cannot be saved. */
 function values(dto: TripCostInput) {
@@ -50,6 +62,8 @@ export class LogisticsCostService {
     private readonly cls: ClsService,
     private readonly audit: AuditLogService,
     private readonly trips: LogisticsTripService,
+    private readonly expenses: ExpenseService,
+    private readonly approvals: ApprovalService,
   ) {}
 
   private get db() {
@@ -63,12 +77,66 @@ export class LogisticsCostService {
       .orderBy(asc(C.created_at), asc(C.cost_id));
   }
 
-  private async varianceLimit(companyId: string, tenantId: string): Promise<number> {
+  private async settingOf(companyId: string, tenantId: string) {
     const S = schema.logisticsSetting;
-    const [setting] = await this.db.select({ cost_variance_pct: S.cost_variance_pct }).from(S)
+    const [setting] = await this.db.select({
+      cost_variance_pct: S.cost_variance_pct, freight_expense_account_id: S.freight_expense_account_id, paid_from_account_id: S.paid_from_account_id,
+    }).from(S)
       .where(and(eq(S.tenant_id, tenantId), companyCondition(S.company_id, companyId), isNull(S.deleted_at)))
       .limit(1);
-    return Number(setting?.cost_variance_pct ?? DEFAULT_VARIANCE_PCT);
+    return setting;
+  }
+
+  private async varianceLimit(companyId: string, tenantId: string): Promise<number> {
+    return Number((await this.settingOf(companyId, tenantId))?.cost_variance_pct ?? DEFAULT_VARIANCE_PCT);
+  }
+
+  /** The trip's vouchers with where each stands in approval. A withdrawn request is soft-deleted, so deleted ones are read too. */
+  private async vouchersOf(tripId: string, tenantId: string) {
+    const E = schema.expenseDocument;
+    const docs = await this.db.select().from(E)
+      .where(and(eq(E.tenant_id, tenantId), eq(E.trip_id, tripId), isNull(E.deleted_at)))
+      .orderBy(asc(E.created_at), asc(E.document_no));
+    if (!docs.length) return [];
+    const farmIds = [...new Set(docs.map((d) => d.location_id).filter((x): x is string => !!x))];
+    const farms = farmIds.length
+      ? await this.db.select({ location_id: schema.locationMaster.location_id, location_name: schema.locationMaster.location_name }).from(schema.locationMaster)
+        .where(inArray(schema.locationMaster.location_id, farmIds))
+      : [];
+    const journalIds = docs.map((d) => d.journal_id).filter((x): x is string => !!x);
+    const journals = journalIds.length
+      ? await this.db.select({ journal_id: schema.journalHeader.journal_id, journal_no: schema.journalHeader.journal_no }).from(schema.journalHeader)
+        .where(inArray(schema.journalHeader.journal_id, journalIds))
+      : [];
+    const R = schema.approvalRequest;
+    const requests = await this.db.select().from(R).where(and(
+      eq(R.tenant_id, tenantId), inArray(R.doc_type, [VOUCHER_APPROVAL_DOC_TYPE, VOUCHER_HOF_APPROVAL_DOC_TYPE]),
+      inArray(R.document_id, docs.map((d) => d.expense_id)),
+    ));
+    // Newest first; the Head of Farm's request is raised after Finance's, so it wins a tie.
+    const newest = (a: typeof requests[number], b: typeof requests[number]) =>
+      String(b.submitted_at).localeCompare(String(a.submitted_at)) || b.doc_type.localeCompare(a.doc_type);
+    return docs.map((d) => {
+      const mine = requests.filter((r) => r.document_id === d.expense_id).sort(newest);
+      const latest = mine[0];
+      const waiting = d.status === 'SUBMITTED' && latest && !latest.deleted_at && latest.status === 'PENDING'
+        ? (latest.doc_type === VOUCHER_HOF_APPROVAL_DOC_TYPE ? 'HEAD_OF_FARM' : 'FINANCE')
+        : null;
+      let rejection: string | null = null;
+      if (d.status === 'REJECTED') {
+        rejection = latest?.deleted_at
+          ? 'Withdrawn'
+          : (mine.find((r) => !r.deleted_at && r.status === 'REJECTED')?.rejection_reason ?? null);
+      }
+      return {
+        expense_id: d.expense_id, document_no: d.document_no,
+        farm_name: (farms.find((f) => f.location_id === d.location_id)?.location_name ?? null) as string | null,
+        amount: Math.abs(Number(d.amount)).toFixed(2), status: d.status,
+        waiting_for: waiting as 'FINANCE' | 'HEAD_OF_FARM' | null,
+        journal_no: (journals.find((j) => j.journal_id === d.journal_id)?.journal_no ?? null) as string | null,
+        rejection_reason: rejection, remarks: d.remarks ?? null,
+      };
+    });
   }
 
   async view(tripId: string, tenantId: string) {
@@ -88,7 +156,7 @@ export class LogisticsCostService {
       variance_limit_pct: await this.varianceLimit(trip.company_id, tenantId),
       variance_reason: (trip.cost_variance_reason ?? null) as string | null,
       lines: lines.map((l) => ({ cost_id: l.cost_id, cost_type: l.cost_type, amount: l.amount, remarks: l.remarks })),
-      vouchers: [] as never[],
+      vouchers: await this.vouchersOf(tripId, tenantId),
     };
   }
 
@@ -161,5 +229,102 @@ export class LogisticsCostService {
       await this.db.update(schema.logisticsTripCost).set(set).where(eq(schema.logisticsTripCost.cost_id, costId));
       await this.log(action, trip, costId, user, before, { ...before, ...set });
     });
+  }
+
+  /** The reason as text, or the reason it cannot be kept. */
+  private reasonOf(dto: { variance_reason?: unknown }): string | null {
+    const raw = dto?.variance_reason;
+    if (raw == null) return null;
+    if (typeof raw !== 'string') throw new BadRequestException('The variance reason must be text.');
+    const reason = raw.trim() || null;
+    if (reason && reason.length > 500) throw new BadRequestException('The variance reason must be 500 characters or fewer.');
+    return reason;
+  }
+
+  /** Money is the company's base currency only, so there must be one. */
+  private async baseCurrency(companyId: string, tenantId: string) {
+    const C = schema.companyMaster;
+    const [company] = await this.db.select({ base_currency_id: C.base_currency_id }).from(C)
+      .where(and(eq(C.company_id, companyId), eq(C.tenant_id, tenantId))).limit(1);
+    const M = schema.currencyMaster;
+    const [currency] = company
+      ? await this.db.select({ iso_code: M.iso_code }).from(M).where(eq(M.currency_id, company.base_currency_id)).limit(1)
+      : [];
+    if (!currency) throw new BadRequestException("Set the company's base currency before submitting a trip's costs.");
+    return currency;
+  }
+
+  /**
+   * Submits the costs for close. With cost lines: one pending voucher per destination farm (the actual split by weight),
+   * each sent for Finance approval; the trip stays RETURNED until Task 5 closes it. With none, the trip closes at once.
+   * The trip is claimed first, by a conditional update, so a double press or two users make one set of vouchers.
+   */
+  async submitCosts(tripId: string, dto: { variance_reason?: unknown }, tenantId: string, user?: any) {
+    const reason = this.reasonOf(dto);
+    await withTenantTransaction(this.cls, async () => {
+      const seen: Trip = await this.trips.loadTrip(tripId, tenantId);
+      if (seen.status !== 'RETURNED')
+        throw new BadRequestException(`Costs can be submitted only once the trip has RETURNED; this trip is ${seen.status}.`);
+      if (seen.costs_submitted_at) throw new BadRequestException(SUBMITTED);
+      const T = schema.logisticsTrip;
+      const [claim] = await this.db.update(T)
+        .set({ costs_submitted_at: nowTs(), updated_by: user?.userId, updated_at: nowTs() })
+        .where(and(eq(T.trip_id, tripId), eq(T.tenant_id, tenantId), eq(T.status, 'RETURNED'), isNull(T.costs_submitted_at)));
+      if ((claim as { affectedRows?: number } | undefined)?.affectedRows === 0) throw new BadRequestException(SUBMITTED);
+
+      const lines = (await this.linesOf(tripId, tenantId)).filter((l) => !l.is_estimate);
+      if (!lines.length) {
+        // Nothing was spent, so there is nothing to approve or post.
+        const closed = { status: 'CLOSED', closed_at: localNow(), updated_by: user?.userId, updated_at: nowTs() };
+        await this.db.update(T).set(closed).where(eq(T.trip_id, tripId));
+        await this.audit.log({
+          tenantId, companyId: seen.company_id || undefined, userId: user?.userId, action: 'STATUS_CHANGE', entityName: 'logistics_trip',
+          entityId: tripId, oldValues: { status: seen.status }, newValues: { ...closed, costs_submitted: true },
+        });
+        return;
+      }
+      const cents = lines.reduce((c, l) => c + Math.round(Number(l.amount) * 100), 0);
+      const actual = cents / 100;
+      const setting = await this.settingOf(seen.company_id, tenantId);
+      const limit = Number(setting?.cost_variance_pct ?? DEFAULT_VARIANCE_PCT);
+      const pct = variancePct(seen.estimated_cost == null ? null : Number(seen.estimated_cost), actual);
+      if (needsVarianceReason(pct, limit) && !reason)
+        throw new BadRequestException(
+          `The actual cost is ${Math.abs(pct as number)}% ${(pct as number) > 0 ? 'over' : 'under'} the estimate, past the ${limit}% limit; give the reason.`,
+        );
+      if (!setting?.freight_expense_account_id || !setting.paid_from_account_id)
+        throw new BadRequestException('Set the freight expense account and the paid-from account in Logistics Settings before submitting costs.');
+      const currency = await this.baseCurrency(seen.company_id, tenantId);
+      const shares = ((await this.trips.findOne(tripId, tenantId)).farm_shares as unknown) as { farm_id: string | null; farm_name: string | null; share_pct: string | number }[];
+      if (!shares.length) throw new BadRequestException('This trip has no destination farm to post its costs to.');
+      if (shares.some((s) => !s.farm_id)) throw new BadRequestException('A part of this trip goes to a place that is no farm, so its costs cannot be posted to one.');
+
+      const parts = shareByWeight(actual, shares.map((s) => Number(s.share_pct)));
+      const postingDate = localNow().slice(0, 10);
+      const made: { expense_id: string; document_no: string; farm_id: string; amount: string }[] = [];
+      for (const [i, share] of shares.entries()) {
+        if (!(parts[i] > 0)) continue;
+        const voucher = await this.expenses.createPendingTripVoucher({
+          tenantId, companyId: seen.company_id, tripId, farmId: share.farm_id!, amount: parts[i],
+          expenseAccountId: setting.freight_expense_account_id, paymentAccountId: setting.paid_from_account_id,
+          description: `Trip ${seen.trip_no} logistics cost`, postingDate,
+        }, user);
+        // Company-level on purpose: no farmId, so Finance sees it whatever the farm (the voucher carries the farm).
+        await this.approvals.submitFarmDocument({
+          documentType: VOUCHER_APPROVAL_DOC_TYPE, documentId: voucher.expense_id, documentNo: voucher.document_no,
+          companyId: seen.company_id, location_label: share.farm_name,
+          title: `Trip ${seen.trip_no} logistics cost, ${share.farm_name ?? 'farm'}: ${currency.iso_code} ${parts[i].toFixed(2)}`,
+          justification: reason, costImpact: parts[i].toFixed(2),
+        }, tenantId, user);
+        made.push({ ...voucher, farm_id: share.farm_id!, amount: parts[i].toFixed(2) });
+      }
+      if (reason) await this.db.update(T).set({ cost_variance_reason: reason }).where(eq(T.trip_id, tripId));
+      await this.audit.log({
+        tenantId, companyId: seen.company_id || undefined, userId: user?.userId, action: 'UPDATE', entityName: 'logistics_trip',
+        entityId: tripId, oldValues: { costs_submitted_at: null },
+        newValues: { costs_submitted: true, actual: actual.toFixed(2), cost_variance_reason: reason, vouchers: made },
+      });
+    });
+    return this.view(tripId, tenantId);
   }
 }
