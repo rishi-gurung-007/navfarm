@@ -275,22 +275,64 @@ describe('WorkOrderService', () => {
       expect(vehicleUpdates()).toHaveLength(0);
     });
 
-    it('locks the truck before reading its trips and other work orders', async () => {
-      rows.set(schema.logisticsWorkOrder, [order()]);
-      const lock = jest.spyOn(checks, 'lockVehicle');
-      const reads: unknown[] = [];
-      db.select.mockImplementation(() => ({ from: (t: unknown) => (reads.push(t), chain(t)) }));
+  });
+
+  /**
+   * Review Focus 1. Under REPEATABLE READ the first plain read inside a transaction fixes its snapshot; a check read
+   * on that snapshot after waiting for the truck misses what the other transaction committed. So inside the
+   * transaction the truck is locked first, the order second (a locked, current read), and the checks read current rows.
+   */
+  describe('lock order', () => {
+    const traced = async (run: () => Promise<unknown>) => {
+      const reads: string[] = [];
+      const name = (t: unknown) => getTableName(t as never);
+      db.select.mockImplementation(() => ({
+        from: (t: unknown) => {
+          const c = chain(t);
+          const plainThen = c.then;
+          let mode = 'plain';
+          const lockingFor = c.for;
+          c.for = (m: string) => ((mode = m), lockingFor(m));
+          c.then = (ok: any, err: any) => (reads.push(`${name(t)}:${mode}`), plainThen(ok, err));
+          return c;
+        },
+      }));
+      const transaction = db.transaction;
+      db.transaction = async (work: (tx: object) => Promise<unknown>) => (reads.push('BEGIN'), work(db));
       try {
-        await service.start('wo-1', 't1');
+        await run().catch(() => undefined);
       } finally {
         db.select.mockImplementation(() => ({ from: (t: unknown) => chain(t) }));
+        db.transaction = transaction;
       }
-      expect(lock).toHaveBeenCalledWith('v-1', 't1');
-      // The order itself is read first (to know its truck); then the truck is locked, then the rest.
-      expect(reads[0]).toBe(schema.logisticsWorkOrder);
-      expect(reads[1]).toBe(schema.logisticsVehicle);
-      expect(locked[0]).toBe(schema.logisticsVehicle);
-      expect(reads.indexOf(schema.logisticsTrip)).toBeGreaterThan(1);
+      return reads.slice(reads.indexOf('BEGIN') + 1);
+    };
+
+    it('start: truck first, then the order, and every check is a current read', async () => {
+      rows.set(schema.logisticsWorkOrder, [order()]);
+      const inTx = await traced(() => service.start('wo-1', 't1'));
+      expect(inTx.slice(0, 4)).toEqual([
+        'logistics_vehicle:update', 'logistics_work_order:update', 'logistics_trip:share', 'logistics_work_order:share',
+      ]);
+      expect(updates.find((u) => u.table === schema.logisticsWorkOrder)!.set.status).toBe('IN_PROGRESS');
+    });
+
+    it('update: truck first, then the order, and the trip clash is a current read', async () => {
+      rows.set(schema.logisticsWorkOrder, [order()]);
+      const inTx = await traced(() => service.update('wo-1', { planned_start: '2026-11-27', planned_end: '2026-11-28' }, 't1'));
+      expect(inTx.slice(0, 3)).toEqual(['logistics_vehicle:update', 'logistics_work_order:update', 'logistics_trip:share']);
+    });
+
+    it('cancel: truck first, then the order', async () => {
+      rows.set(schema.logisticsWorkOrder, [order({ status: 'IN_PROGRESS' })]);
+      const inTx = await traced(() => service.cancel('wo-1', { reason: 'x' }, 't1'));
+      expect(inTx.slice(0, 2)).toEqual(['logistics_vehicle:update', 'logistics_work_order:update']);
+    });
+
+    it('create: the truck is the first read, and the trip clash is a current read', async () => {
+      const inTx = await traced(() => service.create(body(), 't1'));
+      expect(inTx[0]).toBe('logistics_vehicle:update');
+      expect(inTx).toContain('logistics_trip:share');
     });
   });
 
@@ -337,6 +379,24 @@ describe('WorkOrderService', () => {
         odometer_km: '42400.0', cost: null, work_order_no: 'WO-000001', title: 'Service record: 10,000 km service', planned_start: null, planned_end: null,
       });
       expect(vehicleUpdates()).toHaveLength(0);
+    });
+
+    it('refuses a plan the truck is not tracked on, by type or by vehicle', async () => {
+      rows.get(schema.logisticsServicePlan)!.push(
+        { plan_id: 'p-3', tenant_id: 't1', company_id: company, plan_name: 'Livestock box', vehicle_id: null, vehicle_type: 'LIVESTOCK', is_active: true, deleted_at: null },
+        { plan_id: 'p-4', tenant_id: 't1', company_id: company, plan_name: 'XYZ gearbox', vehicle_id: 'v-9', vehicle_type: 'BULK_FEED', is_active: true, deleted_at: null },
+        { plan_id: 'p-5', tenant_id: 't1', company_id: company, plan_name: 'ABC tail lift', vehicle_id: 'v-1', vehicle_type: 'LIVESTOCK', is_active: true, deleted_at: null },
+      );
+      await expect(service.recordService({ vehicle_id: 'v-1', plan_id: 'p-3', completion_date: '2026-09-01' }, 't1')).rejects.toThrow(
+        'Livestock box is not a service plan of ABC 123.',
+      );
+      await expect(service.recordService({ vehicle_id: 'v-1', plan_id: 'p-4', completion_date: '2026-09-01' }, 't1')).rejects.toThrow(
+        'XYZ gearbox is not a service plan of ABC 123.',
+      );
+      expect(inserts).toHaveLength(0);
+      // A plan naming the truck applies whatever type it carries.
+      await service.recordService({ vehicle_id: 'v-1', plan_id: 'p-5', completion_date: '2026-09-01' }, 't1');
+      expect(woInserts()).toHaveLength(1);
     });
 
     it('keeps the reading optional', async () => {

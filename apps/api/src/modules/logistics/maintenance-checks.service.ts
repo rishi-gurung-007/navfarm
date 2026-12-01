@@ -53,6 +53,11 @@ export class MaintenanceChecksService {
   /**
    * The truck, row-locked for the rest of the caller's transaction, so that two people booking, starting or assigning
    * one truck at once go one after the other. Outside the caller's company it is not found.
+   *
+   * Callers must lock before their transaction's first plain read. Under REPEATABLE READ that first plain SELECT fixes
+   * the snapshot every later plain SELECT sees; taken before this lock waits, it hides whatever the transaction holding
+   * the truck commits meanwhile (two starts would both find no work order in progress). Read what you need to find the
+   * truck outside the transaction, or with a locking read; the truck comes first in the lock order, then its rows.
    */
   async lockVehicle(vehicleId: string, tenantId: string): Promise<Row> {
     const V = schema.logisticsVehicle;

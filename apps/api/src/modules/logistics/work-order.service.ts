@@ -78,13 +78,31 @@ export class WorkOrderService {
 
   // ── Reads ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async loadOrder(id: string, tenantId: string): Promise<Row> {
+  /** `lock`: a current read, row-locked for the rest of the transaction (inside one, after the truck is locked). */
+  private async loadOrder(id: string, tenantId: string, lock = false): Promise<Row> {
     const W = schema.logisticsWorkOrder;
-    const [order] = await this.db.select().from(W)
+    const read = this.db.select().from(W)
       .where(and(eq(W.work_order_id, id), eq(W.tenant_id, tenantId), isNull(W.deleted_at), ...this.scope()))
       .limit(1);
+    const [order] = lock ? await read.for('update') : await read;
     if (!order) throw new NotFoundException('Work order not found.');
     return order;
+  }
+
+  /**
+   * Runs `work` in one transaction holding the truck and then the order, in that order: the lock order every write here
+   * shares (create locks the truck alone; trip assign, Task 4, locks the truck too). Under REPEATABLE READ the first
+   * plain read of a transaction fixes its snapshot, so the order is first read *outside* the transaction, only to learn
+   * its truck (which never changes); inside, the truck lock comes first and the order is re-read as a locked, current
+   * read. Everything `work` decides on is read after both locks.
+   */
+  private async withTruckAndOrder<T>(id: string, tenantId: string, work: (vehicle: Row, order: Row) => Promise<T>): Promise<T> {
+    const { vehicle_id } = await this.loadOrder(id, tenantId);
+    return withTenantTransaction(this.cls, async () => {
+      const vehicle = await this.checks.lockVehicle(vehicle_id, tenantId);
+      const order = await this.loadOrder(id, tenantId, true);
+      return work(vehicle, order);
+    });
   }
 
   /** The truck, plan and workshop each order names, by name. One place, so later fields join the same rows. */
@@ -172,11 +190,15 @@ export class WorkOrderService {
     if (!found) throw new BadRequestException('Workshop is not available in this company.');
   }
 
-  /** The truck's trips in these statuses (filtered again here, so a looser read can never widen the answer). */
+  /**
+   * The truck's trips in these statuses (filtered again here, so a looser read can never widen the answer). A current
+   * (locking) read: it sees a trip committed after this transaction's snapshot was taken.
+   */
   private async tripsOf(vehicleId: string, statuses: string[], tenantId: string): Promise<Row[]> {
     const T = schema.logisticsTrip;
     return (await this.db.select().from(T)
-      .where(and(eq(T.tenant_id, tenantId), eq(T.vehicle_id, vehicleId), inArray(T.status, statuses), isNull(T.deleted_at))))
+      .where(and(eq(T.tenant_id, tenantId), eq(T.vehicle_id, vehicleId), inArray(T.status, statuses), isNull(T.deleted_at)))
+      .for('share'))
       .filter((t: Row) => t.vehicle_id === vehicleId && statuses.includes(t.status));
   }
 
@@ -261,11 +283,9 @@ export class WorkOrderService {
 
   /** Edit or reschedule a work order that has not started. The truck stays as it is. */
   async update(id: string, dto: WorkOrderInput, tenantId: string, user?: any) {
-    return withTenantTransaction(this.cls, async () => {
-      const before = await this.loadOrder(id, tenantId);
+    return this.withTruckAndOrder(id, tenantId, async (vehicle, before) => {
       if (before.status !== 'SCHEDULED')
         throw new BadRequestException(`Only a scheduled work order can be edited; ${before.work_order_no} is ${before.status}.`);
-      const vehicle = await this.checks.lockVehicle(before.vehicle_id, tenantId);
       const has = (k: keyof WorkOrderInput) => dto && k in dto;
       const fields = this.booking({
         title: has('title') ? dto.title : before.title,
@@ -293,18 +313,17 @@ export class WorkOrderService {
 
   /** The work starts: the truck goes IN_MAINTENANCE. Not while it is out on a trip or already in the workshop. */
   async start(id: string, tenantId: string, user?: any) {
-    return withTenantTransaction(this.cls, async () => {
-      const before = await this.loadOrder(id, tenantId);
+    // The truck is locked before anything is decided, so a trip assign or another start on it waits for this one.
+    return this.withTruckAndOrder(id, tenantId, async (vehicle, before) => {
       if (before.status !== 'SCHEDULED')
         throw new BadRequestException(`Only a scheduled work order can be started; ${before.work_order_no} is ${before.status}.`);
-      // Locked before its trips and work orders are read, so a trip assign or another start waits for this one.
-      const vehicle = await this.checks.lockVehicle(before.vehicle_id, tenantId);
       const [out] = await this.tripsOf(vehicle.vehicle_id, ON_ROAD, tenantId);
       if (out)
         throw new BadRequestException(`${vehicle.registration_no} is on trip ${out.trip_no} (${out.status}); start the work once the truck is back.`);
       const W = schema.logisticsWorkOrder;
       const running = (await this.db.select().from(W)
-        .where(and(eq(W.tenant_id, tenantId), eq(W.vehicle_id, vehicle.vehicle_id), eq(W.status, 'IN_PROGRESS'), isNull(W.deleted_at))))
+        .where(and(eq(W.tenant_id, tenantId), eq(W.vehicle_id, vehicle.vehicle_id), eq(W.status, 'IN_PROGRESS'), isNull(W.deleted_at)))
+        .for('share'))
         .find((o: Row) => o.work_order_id !== id && o.vehicle_id === vehicle.vehicle_id && o.status === 'IN_PROGRESS');
       if (running) throw new BadRequestException(`${vehicle.registration_no} is already in maintenance on ${running.work_order_no}.`);
 
@@ -322,11 +341,9 @@ export class WorkOrderService {
   async cancel(id: string, dto: { reason?: string }, tenantId: string, user?: any) {
     const reason = text(dto?.reason);
     if (!reason) throw new BadRequestException('A reason is required to cancel a work order.');
-    return withTenantTransaction(this.cls, async () => {
-      const before = await this.loadOrder(id, tenantId);
+    return this.withTruckAndOrder(id, tenantId, async (vehicle, before) => {
       if (before.status === 'COMPLETED') throw new BadRequestException('A completed work order cannot be cancelled.');
       if (before.status === 'CANCELLED') throw new BadRequestException('This work order is already cancelled.');
-      const vehicle = await this.checks.lockVehicle(before.vehicle_id, tenantId);
       const set = { status: 'CANCELLED', cancel_reason: reason.slice(0, 500), updated_by: user?.userId, updated_at: nowTs() };
       const W = schema.logisticsWorkOrder;
       const [res] = await this.db.update(W).set(set as never).where(and(eq(W.work_order_id, id), eq(W.status, before.status)));
@@ -340,7 +357,8 @@ export class WorkOrderService {
 
   /**
    * "Record last service": the starting point of a service plan on a truck, saved as a completed work order with its
-   * date and (optional) km and no cost. Not in the future. The truck's odometer is not changed.
+   * date and (optional) km and no cost. Not in the future, and only for a plan of that truck (by vehicle or by type).
+   * The truck's odometer is not changed.
    */
   async recordService(dto: RecordServiceInput, tenantId: string, user?: any) {
     const vehicleId = text(dto?.vehicle_id);
@@ -366,6 +384,9 @@ export class WorkOrderService {
       if (!vehicle) throw new NotFoundException('Vehicle is not available in this company.');
       const companyId = vehicle.company_id ?? null;
       const plan = await this.assertPlan(planId, companyId, tenantId);
+      // A starting point only for a plan the truck is tracked on: its own, or its type's.
+      const applies = plan.vehicle_id ? plan.vehicle_id === vehicle.vehicle_id : plan.vehicle_type === vehicle.vehicle_type;
+      if (!applies) throw new BadRequestException(`${plan.plan_name} is not a service plan of ${vehicle.registration_no}.`);
 
       const id = randomUUID();
       const values = {
