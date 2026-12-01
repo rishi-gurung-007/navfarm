@@ -640,8 +640,9 @@ export class ApprovalService {
       // workspace) the company's own area is used when there is exactly one;
       // several is ambiguous, and null still lists under the rule above.
       // Finance's company-level requests carry no area: Finance is company wide, and an area stamp would hide them
-      // from an approver working in another area (findAll's area filter).
-      const companyWide = !doc.farmId && COMPANY_FINANCE_DOC_TYPES.includes(doc.documentType);
+      // from an approver working in another area (findAll's area filter). The Head of Farm step is raised by Finance's
+      // approval, so Finance's active area says nothing about it: it carries its farm and no area either.
+      const companyWide = (!doc.farmId && COMPANY_FINANCE_DOC_TYPES.includes(doc.documentType)) || doc.documentType === 'LOGISTICS_VOUCHER_HOF';
       const active = this.cls.get<{ area_id?: string } | undefined>('activeOperationalArea');
       let areaId: string | null = companyWide ? null : (active?.area_id ?? null);
       if (!areaId && !companyWide) {

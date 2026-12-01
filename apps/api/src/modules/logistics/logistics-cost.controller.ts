@@ -5,6 +5,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { FarmScoped } from '../../common/farm-scope';
 import { LogisticsCostService, TripCostInput } from './logistics-cost.service';
+import { LogisticsVoucherApprovalService } from './logistics-voucher-approval.service';
 
 /**
  * Actual costs of a trip (Logistics Phase 4), under the trip's own permissions. Farm-scoped as the trip routes are:
@@ -51,5 +52,25 @@ export class LogisticsCostController {
   @ApiOperation({ summary: 'Remove an actual cost line' })
   async remove(@Param('id') id: string, @Param('costId') costId: string, @Req() req: any) {
     return { data: await this.costs.remove(id, costId, req.user.tenantId, req.user) };
+  }
+}
+
+/**
+ * A trip's farm vouchers (Logistics Phase 4), under the trip's own permissions. Its own class for its own prefix.
+ * Farm-scoped as the trip routes are: the service reaches the voucher through its trip, in the same scope.
+ */
+@ApiTags('Logistics')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('logistics/voucher')
+@FarmScoped()
+export class LogisticsVoucherController {
+  constructor(private readonly vouchers: LogisticsVoucherApprovalService) {}
+
+  @Put(':expenseId/resubmit')
+  @RequirePermission('LOGISTICS', 'TRIP', 'edit')
+  @ApiOperation({ summary: 'Correct a rejected trip voucher and send it to Finance again' })
+  async resubmit(@Param('expenseId') expenseId: string, @Body() body: Record<string, any>, @Req() req: any) {
+    return { data: await this.vouchers.resubmit(expenseId, body ?? {}, req.user.tenantId, req.user) };
   }
 }

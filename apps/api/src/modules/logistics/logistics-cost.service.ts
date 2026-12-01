@@ -29,26 +29,36 @@ const DEFAULT_VARIANCE_PCT = 10;
 /** The largest amount decimal(14,2) holds. */
 const MAX_AMOUNT = 999999999999.99;
 const PLAIN_AMOUNT = /^\d+(\.\d{1,2})?$/;
-const nowTs = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+export const nowTs = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 /** The server's local wall-clock, as the trip service stamps a status time. */
-const localNow = () => {
+export const localNow = () => {
   const d = new Date();
   const p = (x: number) => String(x).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
 
+/** An amount above zero with at most two decimals, as the columns take it, or the reason it cannot be saved. */
+export function amountOf(raw: unknown): string {
+  // Taken as written or refused, never rounded: 1.005, '1e3' and '0x10' are not amounts.
+  const amount = (typeof raw === 'number' || typeof raw === 'string') && PLAIN_AMOUNT.test(String(raw)) ? Number(raw) : NaN;
+  if (!(amount > 0 && amount <= MAX_AMOUNT)) throw new BadRequestException('Amount must be a number above zero, with at most two decimal places.');
+  return amount.toFixed(2);
+}
+
+/** Remarks as text (blank is none), or the reason they cannot be kept. */
+export function remarksOf(raw: unknown): string | null {
+  if (raw != null && typeof raw !== 'string') throw new BadRequestException('Remarks must be text.');
+  const remarks = raw?.trim() || null;
+  if (remarks && remarks.length > 500) throw new BadRequestException('Remarks must be 500 characters or fewer.');
+  return remarks;
+}
+
 /** The line as the columns take it, or the reason it cannot be saved. */
 function values(dto: TripCostInput) {
   const type = String(dto?.cost_type ?? '');
   if (!(COST_TYPES as readonly string[]).includes(type)) throw new BadRequestException(`Cost type must be one of ${COST_TYPES.join(', ')}.`);
-  const raw: unknown = dto?.amount;
-  // Taken as written or refused, never rounded: 1.005, '1e3' and '0x10' are not amounts.
-  const amount = (typeof raw === 'number' || typeof raw === 'string') && PLAIN_AMOUNT.test(String(raw)) ? Number(raw) : NaN;
-  if (!(amount > 0 && amount <= MAX_AMOUNT)) throw new BadRequestException('Amount must be a number above zero, with at most two decimal places.');
-  if (dto.remarks != null && typeof dto.remarks !== 'string') throw new BadRequestException('Remarks must be text.');
-  const remarks = dto.remarks?.trim() || null;
-  if (remarks && remarks.length > 500) throw new BadRequestException('Remarks must be 500 characters or fewer.');
-  return { cost_type: type, amount: amount.toFixed(2), remarks };
+  const amount = amountOf(dto?.amount);
+  return { cost_type: type, amount, remarks: remarksOf(dto.remarks) };
 }
 
 /**
@@ -244,7 +254,7 @@ export class LogisticsCostService {
   }
 
   /** Money is the company's base currency only, so there must be one. */
-  private async baseCurrency(companyId: string, tenantId: string) {
+  async baseCurrency(companyId: string, tenantId: string) {
     const C = schema.companyMaster;
     const [company] = await this.db.select({ base_currency_id: C.base_currency_id }).from(C)
       .where(and(eq(C.company_id, companyId), eq(C.tenant_id, tenantId))).limit(1);

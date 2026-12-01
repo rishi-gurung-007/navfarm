@@ -512,6 +512,21 @@ describe('ApprovalService farm documents (D25)', () => {
     expect(log.find((e) => e.op === 'insert' && e.table === schema.approvalRequest)!.values.operational_area_id).toBe('area-pig');
   });
 
+  it('a Head of Farm voucher request carries its farm but no operational area (Logistics Phase 4)', async () => {
+    const { service, log, cls } = setup(new Map<unknown, unknown[][]>([
+      [schema.locationMaster, [[{ code: 'POR100', name: 'Porta' }]]],
+      [schema.approvalRequest, [[]]],
+      [schema.operationalAreaMaster, [[{ area_id: 'area-pig' }]]],
+    ]));
+    const get = cls.get.bind(cls);
+    (cls as any).get = (key?: string) => (key === 'activeOperationalArea' ? { area_id: 'area-pig', company_id: 'co-1' } : get(key as any));
+    await service.submitFarmDocument({
+      documentType: 'LOGISTICS_VOUCHER_HOF', documentId: 'exp-1', documentNo: 'EXP000031', farmId: 'farm-por', companyId: 'co-1', title: 't',
+    }, 'tenant-1');
+    const insert = log.find((e) => e.op === 'insert' && e.table === schema.approvalRequest)!;
+    expect(insert.values).toMatchObject({ farm_id: 'farm-por', operational_area_id: null });
+  });
+
   it("falls back to the company's one operational area when none is active, and to null when there are several", async () => {
     const one = setup(new Map<unknown, unknown[][]>([
       [schema.locationMaster, [[{ code: 'VIL100', name: 'Villa Franca' }]]],
