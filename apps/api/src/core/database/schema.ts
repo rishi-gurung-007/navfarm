@@ -3824,6 +3824,7 @@ export const expenseDocument = mysqlTable(
     ),
     status: varchar('status', { length: 20 }).default('RECORDED').notNull(), // RECORDED (voucher), POSTED (expense, petty cash)
     trip_id: varchar('trip_id', { length: 36 }), // 0271: the logistics trip a trip voucher belongs to
+    work_order_id: varchar('work_order_id', { length: 36 }), // 0272: the work order a maintenance voucher belongs to
     created_by: varchar('created_by', { length: 36 }),
     created_at: timestamp('created_at', { mode: 'string' })
       .defaultNow()
@@ -3839,6 +3840,7 @@ export const expenseDocument = mysqlTable(
       table.document_no,
     ),
     index('idx_expense_document_trip').on(table.tenant_id, table.trip_id),
+    index('idx_expense_document_work_order').on(table.tenant_id, table.work_order_id),
   ],
 );
 
@@ -9915,6 +9917,11 @@ export const logisticsTrip = mysqlTable(
     // 0271: set when the trip's actual costs are submitted for close, which locks them.
     costs_submitted_at: datetime('costs_submitted_at', { mode: 'string' }),
     cost_variance_reason: varchar('cost_variance_reason', { length: 500 }),
+    // 0272: the Fleet Manager's override of an overdue service, for this trip and that vehicle only.
+    service_override_vehicle_id: varchar('service_override_vehicle_id', { length: 36 }),
+    service_override_reason: varchar('service_override_reason', { length: 500 }),
+    service_override_by: varchar('service_override_by', { length: 36 }),
+    service_override_at: datetime('service_override_at', { mode: 'string' }),
     remarks: varchar('remarks', { length: 500 }),
     ...logisticsAudit(),
   },
@@ -9965,6 +9972,38 @@ export const logisticsTripCost = mysqlTable(
     ...logisticsAudit(),
   },
   (t) => ({ idxTrip: index('idx_logistics_trip_cost_trip').on(t.tenant_id, t.trip_id) }),
+);
+
+/** 0272: a repair or service of one truck. A service record (the starting point of a plan) is a completed one with no cost. */
+export const logisticsWorkOrder = mysqlTable(
+  'logistics_work_order',
+  {
+    work_order_id: varchar('work_order_id', { length: 36 }).primaryKey().$defaultFn(() => randomUUID()),
+    tenant_id: varchar('tenant_id', { length: 36 }).notNull(),
+    company_id: varchar('company_id', { length: 36 }),
+    work_order_no: varchar('work_order_no', { length: 20 }).notNull(),
+    vehicle_id: varchar('vehicle_id', { length: 36 }).notNull(),
+    plan_id: varchar('plan_id', { length: 36 }), // none for a fault repair
+    title: varchar('title', { length: 150 }).notNull(),
+    workshop_supplier_id: varchar('workshop_supplier_id', { length: 36 }),
+    planned_start: date('planned_start', { mode: 'string' }),
+    planned_end: date('planned_end', { mode: 'string' }),
+    status: varchar('status', { length: 20 }).default('SCHEDULED').notNull(), // SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED
+    started_at: datetime('started_at', { mode: 'string' }),
+    completed_at: datetime('completed_at', { mode: 'string' }),
+    completion_date: date('completion_date', { mode: 'string' }),
+    odometer_km: decimal('odometer_km', { precision: 12, scale: 1 }),
+    cost: decimal('cost', { precision: 14, scale: 2 }),
+    remarks: varchar('remarks', { length: 500 }),
+    completion_remarks: varchar('completion_remarks', { length: 500 }),
+    cancel_reason: varchar('cancel_reason', { length: 500 }),
+    is_service_record: boolean('is_service_record').default(false).notNull(),
+    ...logisticsAudit(),
+  },
+  (t) => ({
+    uqNo: uniqueIndex('uq_logistics_work_order_no').on(t.tenant_id, t.company_id, t.work_order_no),
+    idxVehicle: index('idx_logistics_work_order_vehicle').on(t.tenant_id, t.vehicle_id, t.status),
+  }),
 );
 
 /** 0250: the accounts of a class of items, set once and picked on the item. BIOLOGICAL holds the animal accounts; INVENTORY the stock and cost-of-sales accounts. */

@@ -206,6 +206,19 @@ const DEFAULT_RESOURCES = [
     name: 'Logistics approval (Head of Farm)',
     nameKey: 'rolLogHofApproval',
   },
+  // LOGISTICS (Phase 5 vehicle maintenance)
+  {
+    module_code: 'LOGISTICS',
+    resource: 'MAINTENANCE',
+    name: 'Maintenance work orders',
+    nameKey: 'rolLogMaintenance',
+  },
+  {
+    module_code: 'LOGISTICS',
+    resource: 'MAINTENANCE_OVERRIDE',
+    name: 'Override overdue service (Fleet Manager)',
+    nameKey: 'rolLogMaintenanceOverride',
+  },
   // MASTER_DATA (Phase 2)
   {
     module_code: 'MASTER_DATA',
