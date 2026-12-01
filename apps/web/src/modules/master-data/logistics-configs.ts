@@ -294,6 +294,14 @@ const freightRate: MasterDataConfig = {
     { key: 'valid_from', label: 'Valid From', type: 'date', required: true },
     { key: 'valid_to', label: 'Valid To', type: 'date', helpText: 'Leave blank for no end date.' },
   ],
+  rowActions: [
+    {
+      key: 'submit',
+      labelKey: 'lgSubmitForApproval',
+      visible: (row) => row.approval_status === 'DRAFT',
+      path: (row) => `/logistics/freight-rate/${row.rate_id}/submit`,
+    },
+  ],
 };
 
 const servicePlan: MasterDataConfig = {

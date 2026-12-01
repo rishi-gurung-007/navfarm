@@ -65,4 +65,25 @@ describe('TripsScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(api.post).toHaveBeenLastCalledWith('/logistics/trip/trip-1/move', { to: 'CONFIRMED', hq_approval_ref: 'HQ-12' }));
   });
+
+  it('has no manual Close step at RETURNED: the trip closes through Submit for close', async () => {
+    api.get.mockImplementation((path: string) => {
+      if (path === '/logistics/trip/trip-1/costs')
+        return Promise.resolve({ data: { trip_id: 'trip-1', status: 'RETURNED', locked: false, estimate: '1250.00', actual: '0.00', variance_pct: null, variance_limit_pct: 10, variance_reason: null, lines: [], vouchers: [] } });
+      if (path === '/logistics/trip/trip-1') return Promise.resolve({ data: { ...detail, status: 'RETURNED' } });
+      return Promise.resolve({ data: [{ ...row, status: 'RETURNED' }], total: 1 });
+    });
+    render(<TripsScreen />);
+    fireEvent.click(await screen.findByText('TRP-000001'));
+    expect(await screen.findByRole('button', { name: 'Submit for close' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Close Trip' })).toBeNull();
+  });
+
+  it('shows no costs panel before the trip is under way', async () => {
+    render(<TripsScreen />);
+    fireEvent.click(await screen.findByText('TRP-000001'));
+    await screen.findByRole('button', { name: 'Confirm' });
+    expect(screen.queryByRole('button', { name: 'Add cost' })).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith('/logistics/trip/trip-1/costs');
+  });
 });

@@ -38,6 +38,12 @@ describe('menu by permission (20 Oct)', () => {
     ]);
     expect(grantsFor('/master-data/stage')).toEqual([['PRODUCTION', 'STAGE']]);
     expect(grantsFor('/dashboard')).toBeNull();
+    expect(grantsFor('/approvals')).toEqual(
+      expect.arrayContaining([
+        ['LOGISTICS', 'COST_APPROVAL'],
+        ['LOGISTICS', 'HOF_APPROVAL'],
+      ]),
+    );
   });
 
   it('shows a storekeeper only the stores, and admins everything', () => {

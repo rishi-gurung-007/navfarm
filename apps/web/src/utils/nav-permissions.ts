@@ -65,6 +65,8 @@ const ROUTE_GRANTS: Array<[path: string, anyOf: Grant[]]> = [
     [
       ['PRODUCTION', 'APPROVAL'],
       ['PROCUREMENT', 'REQUISITION'],
+      ['LOGISTICS', 'COST_APPROVAL'],
+      ['LOGISTICS', 'HOF_APPROVAL'],
     ],
   ],
   ['/traceability', [['PRODUCTION', 'QR_CODE']]],

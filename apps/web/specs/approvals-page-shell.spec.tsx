@@ -103,3 +103,25 @@ test("uses human empty-state labels instead of raw dashes", async () => {
   expect(within(row).getByText("apLocationNotSpecified")).toBeTruthy();
   expect(row.textContent).not.toContain("—");
 });
+
+test("the logistics freight rate and voucher requests have their own badge, not the clinical fallback", async () => {
+  api.get.mockImplementation(async (url: string) => {
+    if (url.startsWith("/approval/counts")) return { data: { PENDING: 3, APPROVED: 0, REJECTED: 0 } };
+    if (url.startsWith("/approval?"))
+      return {
+        data: [
+          nonRequisitionRow("lg-rate", "LOGISTICS_FREIGHT_RATE", "PENDING"),
+          nonRequisitionRow("lg-fin", "LOGISTICS_VOUCHER", "PENDING"),
+          nonRequisitionRow("lg-hof", "LOGISTICS_VOUCHER_HOF", "PENDING"),
+        ],
+      };
+    throw new Error(`unexpected GET ${url}`);
+  });
+  render(<ApprovalsPageShell activeTab="PENDING" />);
+  const table = await screen.findByRole("table");
+  await screen.findByText("DOC-lg-rate");
+  expect(table.textContent).toContain("apDocType_LOGISTICS_FREIGHT_RATE");
+  expect(table.textContent).toContain("apDocType_LOGISTICS_VOUCHER");
+  expect(table.textContent).toContain("apDocType_LOGISTICS_VOUCHER_HOF");
+  expect(table.textContent).not.toContain("apDocType_VET_DISPOSAL");
+});
