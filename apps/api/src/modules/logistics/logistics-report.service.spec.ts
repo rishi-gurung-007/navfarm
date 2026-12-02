@@ -455,14 +455,23 @@ describe('LogisticsReportService.estimateVsActual', () => {
     expect(out.currency).toBe('USD');
   });
 
-  it('a company with no settings row gives a null threshold and no flag, and still returns its rows', async () => {
+  it('a company with a null limit column uses the cost screen default of 10', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', total: '120.00' }];
+    settings = [{ cost_variance_pct: null }];
+    const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    expect(out.totals.threshold_pct).toBe(10);
+    expect(out.rows[0]).toMatchObject({ variance_pct: 20, over_threshold: true });
+  });
+
+  it('a company with no settings row uses the cost screen default of 10, and still returns its rows', async () => {
     trips = [trip('a')];
     costs = [{ trip_id: 'a', total: '500.00' }];
     settings = [];
     const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
-    expect(out.totals.threshold_pct).toBeNull();
+    expect(out.totals.threshold_pct).toBe(10);
     expect(out.rows).toHaveLength(1);
-    expect(out.rows[0]).toMatchObject({ variance_pct: 400, over_threshold: false });
+    expect(out.rows[0]).toMatchObject({ variance_pct: 400, over_threshold: true });
     expect(out.currency).toBe('USD');
   });
 
@@ -478,13 +487,13 @@ describe('LogisticsReportService.estimateVsActual', () => {
     expect(out.left_out).toBe(1);
   });
 
-  it('a company with neither settings nor currency gives null for both and does not fail', async () => {
+  it('a company with neither settings nor currency gives a null currency, the default limit, and does not fail', async () => {
     trips = [trip('a')];
     company = [];
     settings = [];
     const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
     expect(out.currency).toBeNull();
-    expect(out.totals.threshold_pct).toBeNull();
+    expect(out.totals.threshold_pct).toBe(10);
     expect(out.rows).toHaveLength(1);
   });
 

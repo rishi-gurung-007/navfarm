@@ -24,8 +24,8 @@ type CostLine = typeof schema.logisticsTripCost.$inferSelect;
 /** From leaving the farm until the costs are submitted for close. */
 const COST_STATUSES = ['IN_TRANSIT', 'ARRIVED', 'POD_RECEIVED', 'RETURNED'];
 const SUBMITTED = "This trip's costs are submitted and locked.";
-/** The company default, used when it has no Logistics Settings row. */
-const DEFAULT_VARIANCE_PCT = 10;
+/** The company default, used when it has no Logistics Settings row. Exported: the Estimate vs Actual report agrees with this screen. */
+export const DEFAULT_VARIANCE_PCT = 10;
 /** The largest amount decimal(14,2) holds. */
 const MAX_AMOUNT = 999999999999.99;
 const PLAIN_AMOUNT = /^\d+(\.\d{1,2})?$/;

@@ -6,6 +6,7 @@ import * as schema from '../../core/database/schema';
 import { companyCondition } from '../../common/master-data-scope';
 import { farmScope, restrictedScopeConditions } from '../../common/farm-scope';
 import { documentExpiryRows, type DocumentExpiryFact, type DocumentExpiryRow } from './reports/document-expiry.metrics';
+import { DEFAULT_VARIANCE_PCT } from './logistics-cost.service';
 import { MaintenanceChecksService } from './maintenance-checks.service';
 import { maintenanceDueRows, type MaintenanceDueRow } from './reports/maintenance-due.metrics';
 import { estimateVsActualRows, estimateVsActualTotals, type EstimateVsActualRow, type EstimateVsActualTotals } from './reports/estimate-vs-actual.metrics';
@@ -221,12 +222,12 @@ export class LogisticsReportService {
     return out;
   }
 
-  /** The company's cost variance limit (Logistics Settings), or null when it has no settings row. */
-  protected async varianceThreshold(companyId: string, tenantId: string): Promise<number | null> {
+  /** The company's cost variance limit (Logistics Settings); the cost screen's default when it has no row or no value. */
+  protected async varianceThreshold(companyId: string, tenantId: string): Promise<number> {
     const S = schema.logisticsSetting;
     const [setting] = await this.db.select({ cost_variance_pct: S.cost_variance_pct }).from(S)
       .where(and(eq(S.tenant_id, tenantId), companyCondition(S.company_id, companyId), isNull(S.deleted_at))).limit(1);
-    return setting ? num(setting.cost_variance_pct) : null;
+    return num(setting?.cost_variance_pct) ?? DEFAULT_VARIANCE_PCT;
   }
 
   async estimateVsActual(query: RangeQueryDto, tenantId: string): Promise<ReportData<EstimateVsActualRow>> {
