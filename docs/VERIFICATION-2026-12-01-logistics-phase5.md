@@ -96,5 +96,20 @@ Live, API rebuilt, `nf_ccc`, calls that write no business data: `form-options` 2
 service workshops); booking VER-LV02 with VER-T01's plan → 400 "VER 10k Service is not a service plan of VER-LV02.";
 work-order count and last update unchanged.
 
-**Not proven live:** the departure refusal (needs a new confirmed trip and a started work order), the screens, a
-Maintenance-only non-admin using the pickers, and the vehicle form's odometer behaviour in a browser.
+## Departure check, proven live (2 Dec, API built from `8dcc9ac0`, `nf_ccc`)
+| Step | Result |
+|---|---|
+| TR-000111 (10 KG FEED000009, MST1 → PST1), trip TRP-000016 on 09/12, VER-T01 assigned, confirmed (HQ-VER-P5C) | CONFIRMED |
+| WO-000004 booked 20–21/12 (no overlap with the trip), started | IN_PROGRESS; truck IN_MAINTENANCE |
+| Move the trip to IN_TRANSIT by hand | 400 "VER-T01: In maintenance (WO-000004)." |
+| Ship TR-000111 (shipment) | 400, same message |
+| MySQL after both | trip CONFIRMED, no departure time; TR-000111 DRAFT; no shipment row; `journal_header` 81376 before and after |
+| Cancel WO-000004 | CANCELLED; truck AVAILABLE |
+| Ship TR-000111 | 201 SH-2026-0094; trip IN_TRANSIT |
+| Receive, POD, RETURNED | trip RETURNED, TR-000111 POSTED; odometer 50 300 → 50 540 (120 km × 2); journals JE-089521 (shipment) and JE-089522 (receipt), 3.8090 each |
+
+Left in `nf_ccc`: WO-000004 CANCELLED, TRP-000016 RETURNED (no costs submitted), TR-000111 POSTED, VER-T01 at 50 540 km;
+10 KG more moved MST1 → PST1.
+
+**Still not proven live:** the screens, a Maintenance-only non-admin using the pickers, and the vehicle form's odometer
+behaviour in a browser.
