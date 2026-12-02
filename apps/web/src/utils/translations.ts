@@ -3186,6 +3186,18 @@ export const translations = {
       'Trips left out of the totals, no estimate or no actual cost yet: {{count}}',
     lgrChartEstimateVsActual: 'Estimate vs actual per trip (first 15)',
     lgrChartVariancePct: 'Variance % per trip (largest 15), dashed lines mark the limit',
+    lgrCostPerFarmDescription:
+      "Each trip's actual cost per destination farm and cost type, with each farm's trips and weight shipped, for the active company. Submitted trips show the vouchers Finance has; the rest are split by farm share and marked Draft.",
+    lgrFarm: 'Farm',
+    lgrCostType: 'Cost Type',
+    lgrWeightShipped: 'Weight Shipped (kg)',
+    lgrFarmTotal: 'Farm total',
+    lgrCpfTotalsNote:
+      'A trip split over two farms is one trip in the total. Draft figures come from costs not yet submitted and can still change.',
+    lgrCpfLeftOutNote:
+      'Farm parts of trips with no known weight, left out of the weight figures: {{count}}',
+    lgrChartCostPerFarm: 'Actual cost per farm',
+    lgrChartCostByType: 'Actual cost by type',
     lgrDocLeftOutNote:
       'Papers not listed, no readable expiry date: {{count}}',
     expExpenseVoucher: 'Expense Voucher',

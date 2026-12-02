@@ -98,6 +98,12 @@ const DEFAULT_RESOURCES = [
   },
   {
     module_code: 'REPORTS',
+    resource: 'LOGISTICS_COST_PER_FARM',
+    name: 'Cost per Farm',
+    nameKey: 'lgrCostPerFarm',
+  },
+  {
+    module_code: 'REPORTS',
     resource: 'LOGISTICS_MAINTENANCE_DUE',
     name: 'Maintenance Due',
     nameKey: 'lgrMaintenanceDue',

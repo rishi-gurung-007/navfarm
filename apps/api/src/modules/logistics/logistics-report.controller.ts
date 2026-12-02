@@ -43,4 +43,11 @@ export class LogisticsReportController {
     const data = await this.reports.estimateVsActual(query, req.user?.tenantId || req['tenantId']);
     return envelope('Estimate vs actual report retrieved successfully.', data);
   }
+
+  @Get('cost-per-farm') @RequirePermission('REPORTS', 'LOGISTICS_COST_PER_FARM', 'view')
+  @ApiOperation({ summary: 'Actual trip cost per farm and cost type, with each farm\'s trips and weight shipped' })
+  async costPerFarm(@Query() query: RangeQueryDto, @Req() req: any) {
+    const data = await this.reports.costPerFarm(query, req.user?.tenantId || req['tenantId']);
+    return envelope('Cost per farm report retrieved successfully.', data);
+  }
 }

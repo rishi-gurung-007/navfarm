@@ -4,17 +4,20 @@ import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../core/database/schema';
 import { companyCondition } from '../../common/master-data-scope';
-import { farmScope, restrictedScopeConditions } from '../../common/farm-scope';
+import { farmOfLocationLookup, farmScope, restrictedScopeConditions } from '../../common/farm-scope';
 import { documentExpiryRows, type DocumentExpiryFact, type DocumentExpiryRow } from './reports/document-expiry.metrics';
 import { DEFAULT_VARIANCE_PCT } from './logistics-cost.service';
 import { MaintenanceChecksService } from './maintenance-checks.service';
 import { maintenanceDueRows, type MaintenanceDueRow } from './reports/maintenance-due.metrics';
 import { estimateVsActualRows, estimateVsActualTotals, type EstimateVsActualRow, type EstimateVsActualTotals } from './reports/estimate-vs-actual.metrics';
+import { costPerFarmRows, type CostPerFarmReportRow } from './reports/cost-per-farm.metrics';
 import { tripRegisterRows, tripRegisterTotals, type TripFact, type TripRegisterRow } from './reports/trip-register.metrics';
 import type { DueQueryDto, RangeQueryDto } from './reports/logistics-report.dto';
 import { assertRange, assertWithinDays, localToday, type ReportData } from './reports/report-common';
 
 const DEFAULT_WITHIN_DAYS = 30;
+/** The voucher statuses Finance counts for Cost per Farm: waiting for approval or posted (not REJECTED/withdrawn). */
+const FINANCE_VOUCHER_STATUSES = ['SUBMITTED', 'POSTED'] as const;
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
@@ -146,13 +149,36 @@ export class LogisticsReportService {
     const out = new Map<string, number>();
     const K = schema.logisticsTripCost;
     for (let i = 0; i < tripIds.length; i += 500) {
-      const lines = await this.db.select({ trip_id: K.trip_id, total: sum(K.amount) }).from(K).where(and(
-        eq(K.tenant_id, tenantId), inArray(K.trip_id, tripIds.slice(i, i + 500)),
-        eq(K.is_estimate, false), eq(K.is_active, true), isNull(K.deleted_at),
-      )).groupBy(K.trip_id);
+      const lines = await this.db.select({ trip_id: K.trip_id, total: sum(K.amount) }).from(K)
+        .where(this.actualCostConditions(tripIds.slice(i, i + 500), tenantId)).groupBy(K.trip_id);
       for (const l of lines) {
         const total = num(l.total);
         if (total !== null) out.set(l.trip_id, total);
+      }
+    }
+    return out;
+  }
+
+  /** The cost lines that make a trip's actual cost: non-estimate, active, not deleted, of these trips in this tenant. */
+  private actualCostConditions(tripIds: string[], tenantId: string) {
+    const K = schema.logisticsTripCost;
+    return and(
+      eq(K.tenant_id, tenantId), inArray(K.trip_id, tripIds),
+      eq(K.is_estimate, false), eq(K.is_active, true), isNull(K.deleted_at),
+    );
+  }
+
+  /** The same actual cost as `actualCostByTrip`, per trip and cost type; a trip with no such line has no entry. */
+  protected async actualCostByTripAndType(tripIds: string[], tenantId: string): Promise<Map<string, { cost_type: string; amount: number }[]>> {
+    const out = new Map<string, { cost_type: string; amount: number }[]>();
+    const K = schema.logisticsTripCost;
+    for (let i = 0; i < tripIds.length; i += 500) {
+      const lines = await this.db.select({ trip_id: K.trip_id, cost_type: K.cost_type, total: sum(K.amount) }).from(K)
+        .where(this.actualCostConditions(tripIds.slice(i, i + 500), tenantId)).groupBy(K.trip_id, K.cost_type);
+      for (const l of lines) {
+        const total = num(l.total);
+        if (total === null) continue;
+        (out.get(l.trip_id) ?? out.set(l.trip_id, []).get(l.trip_id)!).push({ cost_type: String(l.cost_type), amount: total });
       }
     }
     return out;
@@ -268,6 +294,143 @@ export class LogisticsReportService {
     out.rows = rows;
     out.left_out = totals.left_out;
     out.totals = { ...totals };
+    out.currency = currency;
+    return out;
+  }
+
+  /**
+   * Each trip's farm shares, as the trip screen builds them (`LogisticsTripService.findOne`): its non-deleted lines grouped
+   * by the farm of their Transfer Order (the farm of the TO's destination location) or batch transfer (the destination
+   * batch's farm), summing `share_pct` and `weight_kg`. A line with no weight leaves its farm's weight unknown (null).
+   */
+  protected async farmSharesByTrip(tripIds: string[], tenantId: string) {
+    type Share = { farm_id: string | null; farm_name: string | null; share_pct: number; weight_kg: number | null };
+    const out = new Map<string, Share[]>();
+    const L = schema.logisticsTripLine;
+    const lines: { trip_id: string; transfer_id: string | null; batch_transfer_id: string | null; share_pct: unknown; weight_kg: unknown }[] = [];
+    for (let i = 0; i < tripIds.length; i += 500) {
+      lines.push(...await this.db.select({
+        trip_id: L.trip_id, transfer_id: L.transfer_id, batch_transfer_id: L.batch_transfer_id, share_pct: L.share_pct, weight_kg: L.weight_kg,
+      }).from(L).where(and(eq(L.tenant_id, tenantId), inArray(L.trip_id, tripIds.slice(i, i + 500)), isNull(L.deleted_at))));
+    }
+    if (!lines.length) return out;
+
+    const farmOf = new Map<string, string | null>();
+    const transferIds = [...new Set(lines.map((l) => l.transfer_id).filter((x): x is string => !!x))];
+    if (transferIds.length) {
+      const S = schema.stockTransfer;
+      const transfers = await this.db.select({ transfer_id: S.transfer_id, to_warehouse_id: S.to_warehouse_id }).from(S)
+        .where(and(eq(S.tenant_id, tenantId), inArray(S.transfer_id, transferIds)));
+      // The one rule of which farm a location is on (farm-scope.ts), each location read once.
+      const lookup = farmOfLocationLookup(this.db);
+      for (const t of transfers) farmOf.set(t.transfer_id, await lookup(t.to_warehouse_id));
+    }
+    const batchIds = [...new Set(lines.map((l) => l.batch_transfer_id).filter((x): x is string => !!x))];
+    if (batchIds.length) {
+      const B = schema.batchTransfer;
+      const H = schema.batchHeader;
+      const moves = await this.db.select({ transfer_id: B.transfer_id, to_batch_id: B.to_batch_id }).from(B)
+        .where(and(eq(B.tenant_id, tenantId), inArray(B.transfer_id, batchIds)));
+      const toBatch = [...new Set(moves.map((m) => m.to_batch_id).filter((x): x is string => !!x))];
+      const batches = toBatch.length
+        ? await this.db.select({ batch_id: H.batch_id, farm_id: H.farm_id }).from(H)
+          .where(and(eq(H.tenant_id, tenantId), inArray(H.batch_id, toBatch)))
+        : [];
+      for (const m of moves) farmOf.set(m.transfer_id, batches.find((b) => b.batch_id === m.to_batch_id)?.farm_id ?? null);
+    }
+    const names = await this.farmNames([...farmOf.values()].filter((x): x is string => !!x), tenantId);
+
+    for (const l of lines) {
+      const farmId = farmOf.get((l.transfer_id ?? l.batch_transfer_id) as string) ?? null;
+      const list = out.get(l.trip_id) ?? out.set(l.trip_id, []).get(l.trip_id)!;
+      let share = list.find((s) => s.farm_id === farmId);
+      if (!share) list.push(share = { farm_id: farmId, farm_name: farmId ? (names.get(farmId) ?? null) : null, share_pct: 0, weight_kg: 0 });
+      share.share_pct += num(l.share_pct) ?? 0;
+      const w = num(l.weight_kg);
+      share.weight_kg = share.weight_kg === null || w === null ? null : share.weight_kg + w;
+    }
+    return out;
+  }
+
+  /** The names of these farms (locations) of the tenant. */
+  private async farmNames(farmIds: string[], tenantId: string): Promise<Map<string, string>> {
+    const ids = [...new Set(farmIds)];
+    if (!ids.length) return new Map();
+    const M = schema.locationMaster;
+    const rows = await this.db.select({ location_id: M.location_id, location_name: M.location_name }).from(M)
+      .where(and(eq(M.tenant_id, tenantId), inArray(M.location_id, ids)));
+    return new Map(rows.map((r) => [r.location_id, String(r.location_name ?? '')]));
+  }
+
+  /**
+   * The vouchers Finance has for these trips, by trip: SUBMITTED (waiting for approval) or POSTED, not deleted, of the
+   * company. A REJECTED voucher (rejected, or its request withdrawn) is not counted: it is back with the submitter.
+   * The voucher's location is the farm it was raised for (`submitCosts`); the amount is stored negative (a payment).
+   */
+  protected async financeVouchersByTrip(tripIds: string[], companyId: string, tenantId: string) {
+    const out = new Map<string, { farm_id: string | null; amount: number }[]>();
+    const E = schema.expenseDocument;
+    for (let i = 0; i < tripIds.length; i += 500) {
+      const docs = await this.db.select({ trip_id: E.trip_id, location_id: E.location_id, amount: E.amount }).from(E).where(and(
+        eq(E.tenant_id, tenantId), eq(E.company_id, companyId), inArray(E.trip_id, tripIds.slice(i, i + 500)),
+        isNull(E.deleted_at), inArray(E.status, [...FINANCE_VOUCHER_STATUSES]),
+      ));
+      for (const d of docs) {
+        const amount = num(d.amount);
+        if (!d.trip_id || amount === null) continue;
+        (out.get(d.trip_id) ?? out.set(d.trip_id, []).get(d.trip_id)!)
+          .push({ farm_id: d.location_id ?? null, amount: Math.round(Math.abs(amount) * 100) / 100 });
+      }
+    }
+    return out;
+  }
+
+  async costPerFarm(query: RangeQueryDto, tenantId: string): Promise<ReportData<CostPerFarmReportRow>> {
+    assertRange(query.from, query.to);
+    const out = { ...this.emptyReport<CostPerFarmReportRow>(), totals: { amount: null, trips: 0, weight_kg: null } as Record<string, number | null> };
+    const companyId = this.companyFor(query.companyId);
+    if (!companyId) return out;
+
+    const T = schema.logisticsTrip;
+    const found = await this.db.select({ trip_id: T.trip_id, status: T.status, costs_submitted_at: T.costs_submitted_at }).from(T)
+      .where(and(...this.tripRangeConditions(query, companyId, tenantId), ne(T.status, 'CANCELLED')));
+    if (!found.length) return out;
+
+    const ids = found.map((t) => t.trip_id);
+    const currency = await this.baseCurrencyCode(companyId, tenantId);
+    const costs = await this.actualCostByTripAndType(ids, tenantId);
+    const shares = await this.farmSharesByTrip(ids, tenantId);
+    const submitted = found.filter((t) => t.costs_submitted_at).map((t) => t.trip_id);
+    const vouchers = submitted.length ? await this.financeVouchersByTrip(submitted, companyId, tenantId) : new Map();
+    const shareNames = new Set([...shares.values()].flat().map((s) => s.farm_id));
+    const voucherFarms = [...vouchers.values()].flat().map((v) => v.farm_id).filter((x): x is string => !!x && !shareNames.has(x));
+    const names = await this.farmNames(voucherFarms, tenantId);
+
+    const result = costPerFarmRows(found.map((t) => ({
+      trip_id: t.trip_id, status: String(t.status), costs_submitted_at: t.costs_submitted_at ?? null,
+      actual_by_type: costs.get(t.trip_id) ?? [],
+      shares: shares.get(t.trip_id) ?? [],
+      vouchers: (vouchers.get(t.trip_id) ?? []).map((v: { farm_id: string | null; amount: number }) => ({
+        ...v,
+        farm_name: v.farm_id
+          ? (names.get(v.farm_id) ?? shares.get(t.trip_id)?.find((s) => s.farm_id === v.farm_id)?.farm_name ?? null)
+          : null,
+      })),
+    })), { farmId: query.farmId, costType: query.costType });
+
+    // Money is the company's base currency only: with none known the amounts stay null (trips and weight still show).
+    const money = (n: number | null) => (currency ? n : null);
+    for (const f of result.farms) {
+      for (const r of result.rows.filter((x) => x.farm_id === f.farm_id)) {
+        out.rows.push({ kind: 'TYPE', ...r, amount: money(r.amount), trips: null, weight_kg: null });
+      }
+      out.rows.push({
+        kind: 'FARM', farm_id: f.farm_id, farm_name: f.farm_name, cost_type: null, amount: money(f.amount), draft: f.draft,
+        trips: f.trips, weight_kg: f.weight_kg,
+      });
+    }
+    out.totals = { ...result.totals, amount: money(result.totals.amount) };
+    out.left_out = result.left_out;
     out.currency = currency;
     return out;
   }

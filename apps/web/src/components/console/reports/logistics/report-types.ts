@@ -82,6 +82,8 @@ export type ReportDef<Row> = {
   totals?: TotalDef[];
   /** A line shown with the totals (what they leave out). */
   totalsNoteKey?: TranslationKeys;
+  /** A row drawn in bold, e.g. a subtotal among its detail rows. */
+  strongRow?: (r: Row) => boolean;
 };
 
 /** What every logistics report route returns inside `data`. */

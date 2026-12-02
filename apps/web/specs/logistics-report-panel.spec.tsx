@@ -429,3 +429,19 @@ describe('LogisticsReportPanel — totals and currency (Task 4b)', () => {
     expect(sheet.info[0]).toContain('lgrTruck: Site One');
   });
 });
+
+describe('LogisticsReportPanel — strong rows (Task 6)', () => {
+  it('draws a row the definition marks strong in bold, the others plain', async () => {
+    render(
+      <LogisticsReportPanel
+        def={{ ...def, strongRow: (r: Row) => r.id === 'b' }}
+      />,
+    );
+    await generated();
+    const rows = within(screen.getByRole('table')).getAllByRole('row');
+    expect(rows[1].getAttribute('data-strong')).toBeNull();
+    expect(rows[2].getAttribute('data-strong')).toBe('true');
+    expect(rows[2].className).toContain('font-semibold');
+    expect(rows[1].className).not.toContain('font-semibold');
+  });
+});

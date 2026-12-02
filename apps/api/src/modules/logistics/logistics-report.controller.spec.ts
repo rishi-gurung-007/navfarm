@@ -35,4 +35,12 @@ describe('LogisticsReportController', () => {
       moduleCode: 'REPORTS', resource: 'LOGISTICS_ESTIMATE_VS_ACTUAL', action: 'view',
     });
   });
+
+  it('guards cost-per-farm with its own REPORTS key', () => {
+    const handler = (LogisticsReportController.prototype as any).costPerFarm;
+    expect(handler).toBeDefined();
+    expect(Reflect.getMetadata(REQUIRE_PERMISSION_KEY, handler)).toEqual({
+      moduleCode: 'REPORTS', resource: 'LOGISTICS_COST_PER_FARM', action: 'view',
+    });
+  });
 });

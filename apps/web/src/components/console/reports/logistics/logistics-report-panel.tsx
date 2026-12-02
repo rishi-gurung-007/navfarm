@@ -408,7 +408,12 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
           </thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={i} data-group-alt={i % 2 ? 'true' : undefined}>
+              <tr
+                key={i}
+                data-group-alt={i % 2 ? 'true' : undefined}
+                data-strong={def.strongRow?.(r) ? 'true' : undefined}
+                className={def.strongRow?.(r) ? 'font-semibold' : undefined}
+              >
                 <td
                   data-sticky-col="last"
                   style={{ ['--sticky-left' as string]: '0rem' }}

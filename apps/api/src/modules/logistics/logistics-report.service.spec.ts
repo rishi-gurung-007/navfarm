@@ -503,3 +503,227 @@ describe('LogisticsReportService.estimateVsActual', () => {
     expect(out.rows.map((r) => r.trip_id)).toEqual(['a']);
   });
 });
+
+/**
+ * Logistics Phase 7: the Cost per Farm read. Trips of the range (not cancelled), their actual cost lines by type, their
+ * lines' farm shares (the farm from the Transfer Order), and for submitted trips the vouchers Finance has (SUBMITTED or
+ * POSTED, not REJECTED, not deleted).
+ */
+describe('LogisticsReportService.costPerFarm', () => {
+  const TENANT = 'tenant-1';
+  const CO = 'co-1';
+  let trips: any[];
+  let costs: any[];
+  let lines: any[];
+  let transfers: any[];
+  let batchTransfers: any[];
+  let batches: any[];
+  let locations: any[];
+  let vouchers: any[];
+  let company: any[];
+  let currency: any[];
+  let reads: { table: unknown; sql: string; params: unknown[] }[];
+
+  const makeService = (scope: { companyId: string | null } | null) => {
+    const rowsFor = (table: unknown, params: unknown[]) =>
+      table === schema.logisticsTrip ? trips : table === schema.logisticsTripCost ? costs
+        : table === schema.logisticsTripLine ? lines : table === schema.stockTransfer ? transfers
+          : table === schema.batchTransfer ? batchTransfers : table === schema.batchHeader ? batches
+            // A location is read by its id: only the ones asked for come back.
+            : table === schema.locationMaster ? locations.filter((l) => params.includes(l.location_id))
+              : table === schema.expenseDocument ? vouchers
+                : table === schema.companyMaster ? company : table === schema.currencyMaster ? currency : [];
+    const db: any = {
+      select: jest.fn(() => {
+        const state: { table?: unknown } = {};
+        const chain: any = {
+          from: (table: unknown) => { state.table = table; return chain; },
+          leftJoin: () => chain,
+          where: (cond: any) => {
+            const q = new MySqlDialect().sqlToQuery(cond);
+            reads.push({ table: state.table, sql: q.sql, params: q.params });
+            const result = Promise.resolve(rowsFor(state.table, q.params).map((r) => ({ ...r })));
+            return Object.assign(result, { groupBy: () => result, orderBy: () => result, limit: () => result });
+          },
+        };
+        return chain;
+      }),
+    };
+    const cls: any = { get: (key: string) => (key === 'tenantDb' ? db : key === FARM_SCOPE_KEY ? scope : undefined) };
+    return { service: new LogisticsReportService(cls, {} as any), db };
+  };
+  const trip = (id: string, over: Record<string, unknown> = {}) => ({ trip_id: id, status: 'RETURNED', costs_submitted_at: null, ...over });
+  const line = (tripId: string, transferId: string, share: string | null, weight: string | null, over: Record<string, unknown> = {}) => ({
+    trip_id: tripId, transfer_id: transferId, batch_transfer_id: null, share_pct: share, weight_kg: weight, ...over,
+  });
+  const Q = { from: '2026-12-01', to: '2026-12-31' };
+
+  beforeEach(() => {
+    trips = [];
+    costs = [];
+    lines = [];
+    transfers = [
+      { transfer_id: 'to-1', to_warehouse_id: 'silo-1' },
+      { transfer_id: 'to-2', to_warehouse_id: 'silo-2' },
+      { transfer_id: 'to-x', to_warehouse_id: 'depot-x' },
+    ];
+    batchTransfers = [{ transfer_id: 'bt-1', to_batch_id: 'b-1' }];
+    batches = [{ batch_id: 'b-1', farm_id: 'f2' }];
+    locations = [
+      { location_id: 'silo-1', parent: 'f1', farm_id: 'f1', location_name: 'Silo 1' },
+      { location_id: 'silo-2', parent: 'f2', farm_id: 'f2', location_name: 'Silo 2' },
+      // A depot that belongs to no farm.
+      { location_id: 'depot-x', parent: 'yard', farm_id: null, location_name: 'Depot' },
+      { location_id: 'f1', parent: null, farm_id: null, location_name: 'Farm A' },
+      { location_id: 'f2', parent: null, farm_id: null, location_name: 'Farm B' },
+    ];
+    vouchers = [];
+    company = [{ base_currency_id: 'cur-1' }];
+    currency = [{ iso_code: 'USD' }];
+    reads = [];
+  });
+
+  it('refuses a company other than the workspace company, and a reversed range, before reading', async () => {
+    const { service, db } = makeService({ companyId: CO });
+    await expect(service.costPerFarm({ ...Q, companyId: 'other' }, TENANT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.costPerFarm({ from: '2026-12-31', to: '2026-12-01' }, TENANT)).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty report without reading when no company is in scope or requested', async () => {
+    const { service, db } = makeService({ companyId: null });
+    const out = await service.costPerFarm(Q, TENANT);
+    expect(out).toMatchObject({ rows: [], left_out: 0, currency: null, totals: { amount: null, trips: 0, weight_kg: null } });
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('an empty range is an empty report, not an error', async () => {
+    const out = await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    expect(out.rows).toEqual([]);
+    expect(out.totals).toEqual({ amount: null, trips: 0, weight_kg: null });
+  });
+
+  it('reads the company\'s own non-deleted, not cancelled trips of this tenant in the range, with the truck and route filters', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.costPerFarm({ ...Q, companyId: CO, truckId: 'v9', routeId: 'r9' }, TENANT);
+    const r = reads.find((x) => x.table === schema.logisticsTrip)!;
+    expect(r.sql).toContain('`deleted_at` is null');
+    expect(r.sql).toContain('`tenant_id`');
+    expect(r.sql).toContain('`company_id`');
+    expect(r.sql).toContain('coalesce');
+    expect(r.sql).toContain('`status`');
+    expect(r.params).toEqual(expect.arrayContaining([TENANT, CO, '2026-12-01', '2026-12-31', 'v9', 'r9', 'CANCELLED']));
+  });
+
+  it('reads active, non-estimate, non-deleted cost lines grouped by trip and type, and non-deleted trip lines', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    const c = reads.find((x) => x.table === schema.logisticsTripCost)!;
+    expect(c.sql).toContain('`is_estimate`');
+    expect(c.sql).toContain('`is_active`');
+    expect(c.sql).toContain('`deleted_at` is null');
+    expect(c.params).toEqual(expect.arrayContaining([TENANT, 'a']));
+    const l = reads.find((x) => x.table === schema.logisticsTripLine)!;
+    expect(l.sql).toContain('`deleted_at` is null');
+    expect(l.params).toEqual(expect.arrayContaining([TENANT, 'a']));
+  });
+
+  it('reads the vouchers of submitted trips only: tenant, company, not deleted, SUBMITTED or POSTED', async () => {
+    trips = [trip('a', { costs_submitted_at: '2026-12-05 10:00:00' }), trip('b')];
+    await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    const v = reads.find((x) => x.table === schema.expenseDocument)!;
+    expect(v.sql).toContain('`deleted_at` is null');
+    expect(v.sql).toContain('`tenant_id`');
+    expect(v.sql).toContain('`company_id`');
+    expect(v.sql).toContain('`trip_id`');
+    expect(v.sql).toContain('`status` in');
+    expect(v.params).toEqual(expect.arrayContaining([TENANT, CO, 'a', 'SUBMITTED', 'POSTED']));
+    expect(v.params).not.toContain('b');
+    expect(v.params).not.toContain('REJECTED');
+  });
+
+  it('reads no voucher when no trip is submitted', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    expect(reads.find((x) => x.table === schema.expenseDocument)).toBeUndefined();
+  });
+
+  it('splits an unsubmitted trip by the farms of its Transfer Orders and batch transfers; a depot is "No farm"', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', cost_type: 'FREIGHT', total: '1000.00' }];
+    lines = [
+      line('a', 'to-1', '50.00', '500.00'),
+      line('a', 'to-2', '20.00', '200.00'),
+      line('a', null as any, '20.00', '200.00', { batch_transfer_id: 'bt-1' }),
+      line('a', 'to-x', '10.00', '100.00'),
+    ];
+    const out = await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    const typeRows = out.rows.filter((r) => r.kind === 'TYPE');
+    expect(typeRows.map((r) => [r.farm_id, r.farm_name, r.cost_type, r.amount, r.draft])).toEqual([
+      ['f1', 'Farm A', 'FREIGHT', 500, true],
+      ['f2', 'Farm B', 'FREIGHT', 400, true],
+      [null, 'No farm', 'FREIGHT', 100, true],
+    ]);
+    const farmRows = out.rows.filter((r) => r.kind === 'FARM');
+    expect(farmRows.map((r) => [r.farm_name, r.amount, r.trips, r.weight_kg])).toEqual([
+      ['Farm A', 500, 1, 500], ['Farm B', 400, 1, 400], ['No farm', 100, 1, 100],
+    ]);
+    expect(out.totals).toEqual({ amount: 1000, trips: 1, weight_kg: 1000 });
+    expect(out.currency).toBe('USD');
+  });
+
+  it('lists each farm\'s cost-type rows followed by its subtotal row (trips and weight only there)', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', cost_type: 'FREIGHT', total: '100.00' }, { trip_id: 'a', cost_type: 'FUEL', total: '50.00' }];
+    lines = [line('a', 'to-1', '100.00', '1000.00')];
+    const out = await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    expect(out.rows).toEqual([
+      { kind: 'TYPE', farm_id: 'f1', farm_name: 'Farm A', cost_type: 'FREIGHT', amount: 100, draft: true, trips: null, weight_kg: null },
+      { kind: 'TYPE', farm_id: 'f1', farm_name: 'Farm A', cost_type: 'FUEL', amount: 50, draft: true, trips: null, weight_kg: null },
+      { kind: 'FARM', farm_id: 'f1', farm_name: 'Farm A', cost_type: null, amount: 150, draft: true, trips: 1, weight_kg: 1000 },
+    ]);
+  });
+
+  it('a submitted trip shows its voucher amounts by farm; a voucher amount is read as a positive figure', async () => {
+    trips = [trip('a', { costs_submitted_at: '2026-12-05 10:00:00' })];
+    costs = [{ trip_id: 'a', cost_type: 'FREIGHT', total: '1000.00' }];
+    lines = [line('a', 'to-1', '50.00', '500.00'), line('a', 'to-2', '50.00', '500.00')];
+    vouchers = [
+      { trip_id: 'a', location_id: 'f1', amount: '-700.0000' },
+      { trip_id: 'a', location_id: 'f2', amount: '-300.0000' },
+    ];
+    const out = await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    expect(out.rows.filter((r) => r.kind === 'TYPE').map((r) => [r.farm_name, r.amount, r.draft])).toEqual([
+      ['Farm A', 700, false], ['Farm B', 300, false],
+    ]);
+  });
+
+  it('applies the farm and cost-type filters', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', cost_type: 'FREIGHT', total: '100.00' }, { trip_id: 'a', cost_type: 'FUEL', total: '50.00' }];
+    lines = [line('a', 'to-1', '60.00', '600.00'), line('a', 'to-2', '40.00', '400.00')];
+    const out = await makeService({ companyId: CO }).service.costPerFarm({ ...Q, farmId: 'f2', costType: 'FUEL' }, TENANT);
+    expect(out.rows.map((r) => [r.kind, r.farm_id, r.cost_type, r.amount])).toEqual([
+      ['TYPE', 'f2', 'FUEL', 20], ['FARM', 'f2', null, 20],
+    ]);
+  });
+
+  it('a company with no base currency gives null currency and null amounts, and still lists trips and weight', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', cost_type: 'FREIGHT', total: '100.00' }];
+    lines = [line('a', 'to-1', '100.00', '1000.00')];
+    company = [];
+    const out = await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    expect(out.currency).toBeNull();
+    expect(out.rows.map((r) => [r.kind, r.amount])).toEqual([['TYPE', null], ['FARM', null]]);
+    expect(out.totals).toEqual({ amount: null, trips: 1, weight_kg: 1000 });
+  });
+
+  it('a trip with no lines goes to "No farm" with a null weight, counted as left out', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', cost_type: 'FREIGHT', total: '100.00' }];
+    const out = await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    expect(out.rows.filter((r) => r.kind === 'FARM').map((r) => [r.farm_name, r.amount, r.weight_kg])).toEqual([['No farm', 100, null]]);
+    expect(out.left_out).toBe(1);
+  });
+});

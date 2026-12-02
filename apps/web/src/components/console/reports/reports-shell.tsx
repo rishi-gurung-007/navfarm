@@ -12,6 +12,7 @@ import LogisticsReportPanel from './logistics/logistics-report-panel';
 import { DOCUMENT_EXPIRY_REPORT } from './logistics/document-expiry.report';
 import { TRIP_REGISTER_REPORT } from './logistics/trip-register.report';
 import { ESTIMATE_VS_ACTUAL_REPORT } from './logistics/estimate-vs-actual.report';
+import { COST_PER_FARM_REPORT } from './logistics/cost-per-farm.report';
 import { MAINTENANCE_DUE_REPORT } from './logistics/maintenance-due.report';
 import type { ReportDef } from './logistics/report-types';
 
@@ -46,6 +47,12 @@ export const REPORT_SECTIONS = [
     descriptionKey: 'lgrEstimateVsActualDescription',
   },
   {
+    key: 'LOGISTICS_COST_PER_FARM',
+    href: '/reports/logistics-cost-per-farm',
+    labelKey: 'lgrCostPerFarm',
+    descriptionKey: 'lgrCostPerFarmDescription',
+  },
+  {
     key: 'LOGISTICS_MAINTENANCE_DUE',
     href: '/reports/logistics-maintenance-due',
     labelKey: 'lgrMaintenanceDue',
@@ -65,6 +72,7 @@ export type ReportKey = (typeof REPORT_SECTIONS)[number]['key'];
 const LOGISTICS_REPORTS: Partial<Record<ReportKey, ReportDef<any>>> = {
   LOGISTICS_TRIP_REGISTER: TRIP_REGISTER_REPORT,
   LOGISTICS_ESTIMATE_VS_ACTUAL: ESTIMATE_VS_ACTUAL_REPORT,
+  LOGISTICS_COST_PER_FARM: COST_PER_FARM_REPORT,
   LOGISTICS_MAINTENANCE_DUE: MAINTENANCE_DUE_REPORT,
   LOGISTICS_DOCUMENT_EXPIRY: DOCUMENT_EXPIRY_REPORT,
 };
