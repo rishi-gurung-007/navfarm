@@ -120,3 +120,13 @@ The browser console showed one React error, "Each child in a list should have a 
 - Re-run after the fix: the two specs and the report, nav and role specs (11 suites, 99 tests), web typecheck clean, web lint 103 errors (baseline), prettier clean on the touched files.
 - **Not re-checked in a running app.** Both are wording changes pinned by the specs above; the servers were not started again.
 
+## Follow-up: final review fixes (two of ten findings)
+
+The final whole-branch review reported ten findings; two were fixed at Rishi's word.
+
+- **Trip Register, Trips per truck chart.** It counted cancelled trips (on `nf_ccc` it would have drawn VER-T01 as 11 trips and an N/A bar of 4, against 6 departed trips and the page's own total of 8). It now leaves out cancelled trips, as the totals do. Test first.
+- **Vehicle Utilisation and trips that left before the range.** A trip placed in the range only by its departure day added no road days when it left before From and was back inside. The service now reads the trips on the road at some time in the range (`date(actual_departure) <= to` and `date(greatest(coalesce(returned_at, actual_arrival, actual_departure), actual_departure)) >= from`); the metrics count a trip and its km only when it departed inside the range, and count road days wherever they fall in it. The page note says so. Tests first (4 failing).
+- **Read against MySQL (no API start, read-only).** On `nf_ccc`, range 1 Nov to 31 Dec, the new condition returns the same six VER-T01 trips as before, so the figures in the table above do not change. Synthetic rows, range 1 to 31 Dec: left 28 Nov back 3 Dec is in; left 28 Nov back 30 Nov is out; left 28 Nov still out (no end) is out; left 2 Jan is out; left 29 Dec back 5 Jan is in; a trip with a return date before its departure is in (it counts its start day). The demo data has no trip that left before a range and ran into it, so that case is proven by the synthetic rows and unit tests, not by a real trip.
+- Re-run: API logistics group (31 suites, 788 tests), web report, nav and role specs (11 suites, 101 tests), typecheck api and web, web lint 103 errors (baseline). The API server was not started again and the pages were not re-opened.
+- **Open findings, not fixed:** farm-restricted users and the report keys; trips of inactive trucks missing from Vehicle Utilisation; vouchers waiting for approval counted in Cost per Farm; a failed Regenerate clearing the report; no company selected giving an empty report; no cap on the date range; the 100-year probe for left-out papers; the service specs not running the SQL.
+
