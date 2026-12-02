@@ -148,8 +148,8 @@ export default function AlertPanel() {
       const rowsOf = <T,>(r: PromiseSettledResult<any[]>, map: (a: any) => T): T[] =>
         r.status === "fulfilled" ? r.value.map(map) : [];
       setRows(mergeAlerts(rowsOf(batch, (a) => fromBatchAlert(a, codeOf)), rowsOf(feed, fromFeedAlert), rowsOf(logistics, fromLogisticsAlert)));
-      // Only a user who may read none of the three lists is told the load failed.
-      setError(batch.status === "rejected" && feed.status === "rejected" && logistics.status === "rejected"
+      // Only a user who may read none of the lists it asked for is told the load failed.
+      setError(batch.status === "rejected" && feed.status === "rejected" && (!wantLogistics || logistics.status === "rejected")
         ? (batch.reason as any)?.message || tRef.current("alrtLoadFailed")
         : "");
     } catch (err: any) {

@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import AlertPanel from '../src/components/console/production/alert-panel';
 import { fromBatchAlert, fromFeedAlert, fromLogisticsAlert, mergeAlerts } from '../src/components/console/production/alerts-list';
+import { toast } from 'react-toastify';
 import { api } from '../src/services/api-client';
 
 jest.mock('../src/services/api-client', () => ({ api: { get: jest.fn(), post: jest.fn() } }));
@@ -270,5 +271,58 @@ describe('Logistics alerts (Phase 6)', () => {
     expect(within(table).getByText('alrtSubjectVehicleDocument')).toBeTruthy();
     expect(within(table).getByText('alrtSubjectWorkOrder')).toBeTruthy();
     expect(within(table).getByText('alrtSubjectTrip')).toBeTruthy();
+  });
+
+  it('farm cleared: the logistics request goes out again and the rows come back', async () => {
+    route({ logistics: () => Promise.resolve({ data: [logisticsAlert] }) });
+    render(<AlertPanel />);
+    await screen.findByText('Insurance expires in 5 days');
+    fireEvent.change(screen.getByLabelText('alrtFarm'), { target: { value: 'farm-vil' } });
+    await screen.findByText('Low feed: VIL100/SILO-004');
+    expect(screen.queryByText('Insurance expires in 5 days')).toBeNull();
+    get.mockClear();
+    fireEvent.change(screen.getByLabelText('alrtFarm'), { target: { value: '' } });
+    expect(await screen.findByText('Insurance expires in 5 days')).toBeTruthy();
+    expect(get).toHaveBeenCalledWith('/logistics/alert?status=ACTIVE');
+  });
+});
+
+describe('Alerts page load-failed error across three sources', () => {
+  const refuse = () => Promise.reject({ message: 'Network down' });
+  let toastError: jest.SpyInstance;
+  beforeEach(() => { toastError = jest.spyOn(toast, 'error').mockImplementation((() => 'id') as any); });
+  afterEach(() => toastError.mockRestore());
+
+  it('farm chosen, batch and feed both rejected: error shown, logistics not requested', async () => {
+    route({ logistics: () => Promise.resolve({ data: [logisticsAlert] }) });
+    render(<AlertPanel />);
+    await screen.findByText('Insurance expires in 5 days');
+    get.mockImplementation(() => refuse());
+    fireEvent.change(screen.getByLabelText('alrtFarm'), { target: { value: 'farm-vil' } });
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Network down', expect.anything()));
+    expect(get.mock.calls.some(([u]) => String(u).startsWith('/logistics/alert') && String(u).includes('farm'))).toBe(false);
+  });
+
+  it('no farm, all three rejected: error shown', async () => {
+    get.mockImplementation(() => refuse());
+    render(<AlertPanel />);
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Network down', expect.anything()));
+  });
+
+  it('no farm, batch and feed rejected but logistics fulfilled: no error, logistics rows show', async () => {
+    get.mockImplementation((url: string) => url.startsWith('/logistics/alert') ? Promise.resolve({ data: [logisticsAlert] }) : refuse());
+    render(<AlertPanel />);
+    expect(await screen.findByText('Insurance expires in 5 days')).toBeTruthy();
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('type Feed with the feed rejected: no error (unchanged)', async () => {
+    render(<AlertPanel />);
+    await screen.findByText('Low feed: VIL100/SILO-004');
+    get.mockImplementation(() => refuse());
+    fireEvent.change(screen.getByLabelText('alrtType'), { target: { value: 'FEED' } });
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/feed-alert/scope?status=ACTIVE'));
+    await screen.findByText('alrtNoAlerts');
+    expect(toastError).not.toHaveBeenCalled();
   });
 });
