@@ -113,3 +113,26 @@ Left in `nf_ccc`: WO-000004 CANCELLED, TRP-000016 RETURNED (no costs submitted),
 
 **Still not proven live:** the screens, a Maintenance-only non-admin using the pickers, and the vehicle form's odometer
 behaviour in a browser.
+
+## 2 Dec: other local databases, and the screens in a browser
+**Migration 0272 on the other local tenants.** Backups first (`exports/nf_<tenant>-before-0272-2026-12-02.sql.gz`, each
+checked: "Dump completed"). Then one command per tenant with `--tenant <code> --apply`, each read back: `cccshow`,
+`devco`, `frtest`, `portatestnavfarm`, `system`, `tcdemo`, `triplec` → "0272_logistics_maintenance: applied and
+recorded". A read-only run afterwards lists all eight registered tenants (with `ccc`) as complete. In each: the
+`logistics_work_order` table, the 5 new columns, the 3 indexes, and the `logistics_work_order_company_fk` foreign key.
+The unregistered scratch and test databases (`nf_integration_*`, `nf_killsheet*`, `nf_uat*`, ...) were left alone.
+The test servers were not touched.
+
+**Browser, as `tenant.admin@ccc.com` (local web on :3002, API from `dist` at `main`).**
+- Work Orders: the list shows WO-000001..000004 with status, dates, downtime, cost and voucher state; the detail of
+  WO-000003 shows times, odometer 50,300 km, cost and EXP000009 Posted with JE-089520; Service status shows VER-T01
+  "Now 50,540 km", VER 10k Service due 60,300 km / 01/03/27, OK.
+- New work order: the truck list is filled from `form-options`; the plan list is empty until a truck is chosen, then
+  offers only that truck's plan.
+- Trips: TRP-000014 shows "Overdue service overridden for VER-T01 by Tenant Administrator, 01/12/26 18:14: ...".
+- Vehicle form (master data, Piggery area): opened VER-T01's edit form; changed the odometer in the database to
+  50,545 (as if a trip had returned); saved a remarks change from the stale form → remarks saved, **odometer stayed
+  50,545**. Then restored odometer 50,540 and remarks NULL by SQL.
+
+**Not done:** a Maintenance-only non-admin user in the browser. Creating the test role and user was blocked by the
+auto-mode check (account creation was not asked for); nothing was created. Covered by the unit test only.
