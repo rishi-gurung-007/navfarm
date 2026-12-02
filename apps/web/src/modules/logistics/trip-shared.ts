@@ -6,6 +6,9 @@ import type { TranslationKeys } from '@/utils/translations';
 
 export type Row = Record<string, any>;
 
+/** A trip cost line's types (apps/api trip-cost.rules.ts COST_TYPES), in the cost screen's order; labelled `tcType_<TYPE>`. */
+export const COST_TYPES = ['FREIGHT', 'FUEL', 'TOLL', 'WAITING', 'LOADING', 'OTHER'] as const;
+
 /** The trip a Transfer Order carries (GET /stock-transfer/:id → trip). */
 export type TransferTrip = {
   trip_id: string;

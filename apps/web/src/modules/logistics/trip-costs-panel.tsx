@@ -10,9 +10,7 @@ import { showToast } from '@/components/ui/toast';
 import { confirmAction } from '@/components/ui/confirm-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import type { TranslationKeys } from '@/utils/translations';
-import { errorText, unwrap, type Row } from './trip-shared';
-
-const COST_TYPES = ['FREIGHT', 'FUEL', 'TOLL', 'WAITING', 'LOADING', 'OTHER'] as const;
+import { COST_TYPES, errorText, unwrap, type Row } from './trip-shared';
 
 type LineForm = { costId: string | null; cost_type: string; amount: string; remarks: string };
 const BLANK: LineForm = { costId: null, cost_type: 'FUEL', amount: '', remarks: '' };

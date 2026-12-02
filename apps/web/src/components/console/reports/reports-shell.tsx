@@ -8,6 +8,14 @@ import { ConsolePage } from '@/components/ui/console-page';
 import { ShieldAlert } from 'lucide-react';
 import FarrowingReportPanel from './farrowing-report-panel';
 import MonthlyOpsPanel from './monthly-ops-panel';
+import LogisticsReportPanel from './logistics/logistics-report-panel';
+import { DOCUMENT_EXPIRY_REPORT } from './logistics/document-expiry.report';
+import { TRIP_REGISTER_REPORT } from './logistics/trip-register.report';
+import { ESTIMATE_VS_ACTUAL_REPORT } from './logistics/estimate-vs-actual.report';
+import { COST_PER_FARM_REPORT } from './logistics/cost-per-farm.report';
+import { VEHICLE_UTILISATION_REPORT } from './logistics/vehicle-utilisation.report';
+import { MAINTENANCE_DUE_REPORT } from './logistics/maintenance-due.report';
+import type { ReportDef } from './logistics/report-types';
 
 /**
  * The operational reports (Triple-C_reports COMMENTS.xlsx), one entry per report, each with its own view
@@ -26,9 +34,56 @@ export const REPORT_SECTIONS = [
     labelKey: 'rptMonthlyOps',
     descriptionKey: 'rptMonthlyOpsDescription',
   },
+  // Logistics Phase 7: one entry per logistics report, each drawn by LogisticsReportPanel from its definition.
+  {
+    key: 'LOGISTICS_TRIP_REGISTER',
+    href: '/reports/logistics-trip-register',
+    labelKey: 'lgrTripRegister',
+    descriptionKey: 'lgrTripRegisterDescription',
+  },
+  {
+    key: 'LOGISTICS_ESTIMATE_VS_ACTUAL',
+    href: '/reports/logistics-estimate-vs-actual',
+    labelKey: 'lgrEstimateVsActual',
+    descriptionKey: 'lgrEstimateVsActualDescription',
+  },
+  {
+    key: 'LOGISTICS_COST_PER_FARM',
+    href: '/reports/logistics-cost-per-farm',
+    labelKey: 'lgrCostPerFarm',
+    descriptionKey: 'lgrCostPerFarmDescription',
+  },
+  {
+    key: 'LOGISTICS_VEHICLE_UTILISATION',
+    href: '/reports/logistics-vehicle-utilisation',
+    labelKey: 'lgrVehicleUtilisation',
+    descriptionKey: 'lgrVehicleUtilisationDescription',
+  },
+  {
+    key: 'LOGISTICS_MAINTENANCE_DUE',
+    href: '/reports/logistics-maintenance-due',
+    labelKey: 'lgrMaintenanceDue',
+    descriptionKey: 'lgrMaintenanceDueDescription',
+  },
+  {
+    key: 'LOGISTICS_DOCUMENT_EXPIRY',
+    href: '/reports/logistics-document-expiry',
+    labelKey: 'lgrDocumentExpiry',
+    descriptionKey: 'lgrDocumentExpiryDescription',
+  },
 ] as const;
 
 export type ReportKey = (typeof REPORT_SECTIONS)[number]['key'];
+
+/** The logistics reports' definitions by key; a key listed here is drawn by the shared panel. */
+const LOGISTICS_REPORTS: Partial<Record<ReportKey, ReportDef<any>>> = {
+  LOGISTICS_TRIP_REGISTER: TRIP_REGISTER_REPORT,
+  LOGISTICS_ESTIMATE_VS_ACTUAL: ESTIMATE_VS_ACTUAL_REPORT,
+  LOGISTICS_COST_PER_FARM: COST_PER_FARM_REPORT,
+  LOGISTICS_VEHICLE_UTILISATION: VEHICLE_UTILISATION_REPORT,
+  LOGISTICS_MAINTENANCE_DUE: MAINTENANCE_DUE_REPORT,
+  LOGISTICS_DOCUMENT_EXPIRY: DOCUMENT_EXPIRY_REPORT,
+};
 
 export function ReportPage({ reportKey }: { reportKey: ReportKey }) {
   const { t } = useLanguage();
@@ -67,7 +122,9 @@ export function ReportPage({ reportKey }: { reportKey: ReportKey }) {
         title={t(section.labelKey)}
         description={t(section.descriptionKey)}
       />
-      {section.key === 'MONTHLY_OPS' ? (
+      {LOGISTICS_REPORTS[section.key] ? (
+        <LogisticsReportPanel def={LOGISTICS_REPORTS[section.key]!} />
+      ) : section.key === 'MONTHLY_OPS' ? (
         <MonthlyOpsPanel />
       ) : (
         <FarrowingReportPanel />
