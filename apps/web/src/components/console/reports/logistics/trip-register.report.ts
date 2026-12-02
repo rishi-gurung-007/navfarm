@@ -100,6 +100,12 @@ export const TRIP_REGISTER_REPORT: ReportDef<TripRegisterRow> = {
       options: () => STATUSES.map((s) => ({ value: s, label: words(s) })),
     },
   ],
+  totals: [
+    { key: 'trips', labelKey: 'lgrTotalTrips' },
+    { key: 'estimated_cost', labelKey: 'lgrEstimatedCost', money: true },
+    { key: 'actual_cost', labelKey: 'lgrActualCost', money: true },
+  ],
+  totalsNoteKey: 'lgrTotalsExcludeCancelled',
   columns: [
     {
       key: 'trip_no',
@@ -170,6 +176,7 @@ export const TRIP_REGISTER_REPORT: ReportDef<TripRegisterRow> = {
       key: 'estimated_cost',
       labelKey: 'lgrEstimatedCost',
       num: true,
+      money: true,
       cell: (r) => money(r.estimated_cost),
       excel: (r) => r.estimated_cost,
     },
@@ -177,6 +184,7 @@ export const TRIP_REGISTER_REPORT: ReportDef<TripRegisterRow> = {
       key: 'actual_cost',
       labelKey: 'lgrActualCost',
       num: true,
+      money: true,
       cell: (r) => money(r.actual_cost),
       excel: (r) => r.actual_cost,
     },

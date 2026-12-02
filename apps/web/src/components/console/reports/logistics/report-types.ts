@@ -28,6 +28,8 @@ export type ColumnDef<Row> = {
   key: string;
   labelKey: TranslationKeys;
   num?: boolean;
+  /** An amount in the company's base currency: its header reads `<label> (<CODE>)` once the report knows the code. */
+  money?: boolean;
   /** The text on screen; never empty, `NA` for a missing fact. */
   cell: (r: Row) => string;
   /** A muted line under the value, or null for none. */
@@ -45,6 +47,16 @@ export type ChartDef<Row> = {
   series: (rows: Row[]) => { label: string; value: number | null }[];
 };
 
+/** A figure of `data.totals`, shown in the strip above the rows and written to Excel. */
+export type TotalDef = {
+  /** The key of `data.totals`. */
+  key: string;
+  labelKey: TranslationKeys;
+  /** An amount in the base currency: two decimals and the currency code. */
+  money?: boolean;
+  unit?: string;
+};
+
 export type ReportDef<Row> = {
   /** The REPORTS permission key, e.g. LOGISTICS_DOCUMENT_EXPIRY. */
   reportKey: string;
@@ -57,6 +69,10 @@ export type ReportDef<Row> = {
   fileName: string;
   /** The note under the table when rows were left out; `lgrLeftOutNote` otherwise. */
   leftOutNoteKey?: TranslationKeys;
+  /** The report's totals, shown above the rows when set. */
+  totals?: TotalDef[];
+  /** A line shown with the totals (what they leave out). */
+  totalsNoteKey?: TranslationKeys;
 };
 
 /** What every logistics report route returns inside `data`. */

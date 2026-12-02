@@ -23,10 +23,29 @@ import type {
   FilterOption,
   ReportData,
   ReportDef,
+  TotalDef,
 } from './report-types';
 
 function unwrap<T = any>(res: any): T {
   return (Array.isArray(res) ? res : (res?.data ?? res)) as T;
+}
+
+/** A total as shown: grouped, two decimals for money, `NA` when unknown, the currency code after an amount. */
+function totalText(
+  d: TotalDef,
+  v: number | null | undefined,
+  currency: string | null,
+) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return NA;
+  const text = d.money
+    ? v.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    : v.toLocaleString('en-US', { maximumFractionDigits: 0 });
+  const suffix =
+    d.money && currency ? ` ${currency}` : d.unit ? ` ${d.unit}` : '';
+  return `${text}${suffix}`;
 }
 
 const initialValues = (filters: FilterDef[]) =>
@@ -136,6 +155,18 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
     }
   };
 
+  /** The money column's heading names the currency once the report knows it. */
+  const heading = (c: (typeof def.columns)[number]) =>
+    c.money && report?.currency
+      ? `${t(c.labelKey)} (${report.currency})`
+      : t(c.labelKey);
+  const totalLines = def.totals
+    ? def.totals.map((d) => ({
+        d,
+        text: totalText(d, report?.totals?.[d.key], report?.currency ?? null),
+      }))
+    : [];
+
   const leftOutNote =
     report && report.left_out > 0
       ? t(def.leftOutNoteKey ?? 'lgrLeftOutNote', { count: report.left_out })
@@ -159,8 +190,13 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
           info: [
             generatedInfo,
             t('rptGeneratedAt', { at: formatDateTime(report.generated_at) }),
+            // The totals of the report generated (the snapshot), as the screen shows them.
+            ...totalLines.map(({ d, text }) => `${t(d.labelKey)}: ${text}`),
+            ...(totalLines.length && def.totalsNoteKey
+              ? [t(def.totalsNoteKey)]
+              : []),
           ],
-          headers: def.columns.map((c) => t(c.labelKey)),
+          headers: def.columns.map(heading),
           rows: rows.map((r) => def.columns.map((c) => c.excel(r))),
           note: leftOutNote || undefined,
         },
@@ -288,6 +324,44 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
 
       <Toast variant="danger" message={error} onClose={() => setError('')} />
 
+      {rows.length > 0 && totalLines.length > 0 && (
+        <div
+          className="flex flex-col gap-1 rounded-[var(--radius-md)] border px-4 py-3"
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+        >
+          <div className="flex flex-wrap gap-x-8 gap-y-2">
+            {totalLines.map(({ d, text }) => (
+              <div key={d.key} className="flex flex-col">
+                <span
+                  className="text-[10px] font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t(d.labelKey)}
+                </span>
+                <span
+                  data-testid={`lgr-total-${d.key}`}
+                  className="text-sm font-semibold tabular-nums"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {text}
+                </span>
+              </div>
+            ))}
+          </div>
+          {def.totalsNoteKey && (
+            <span
+              className="text-[12px]"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {t(def.totalsNoteKey)}
+            </span>
+          )}
+        </div>
+      )}
+
       {rows.length > 0 && (
         <Tabs
           items={[
@@ -315,7 +389,7 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
                 style={{ ['--sticky-left' as string]: '0rem' }}
                 className={`${TH} ${first.num ? 'text-right' : ''}`}
               >
-                {t(first.labelKey)}
+                {heading(first)}
               </th>
               {rest.map((c) => (
                 <th
@@ -323,7 +397,7 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
                   scope="col"
                   className={`${TH} ${c.num ? 'text-right' : ''}`}
                 >
-                  {t(c.labelKey)}
+                  {heading(c)}
                 </th>
               ))}
             </tr>

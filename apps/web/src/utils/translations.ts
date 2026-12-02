@@ -3157,6 +3157,8 @@ export const translations = {
     lgrChartOverdueByTruck: 'Trucks with most overdue plans',
     lgrTripRegisterDescription:
       'The trips of the dates chosen, with their load and cost, for the active company. Cancelled trips are listed but not totalled.',
+    lgrTotalTrips: 'Trips',
+    lgrTotalsExcludeCancelled: 'Totals exclude cancelled trips.',
     lgrRoute: 'Route',
     lgrDriver: 'Driver',
     lgrStatus: 'Status',

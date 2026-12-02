@@ -182,4 +182,18 @@ describe('Trip Register report definition', () => {
       { label: NA, value: 1 },
     ]);
   });
+
+  it('marks the money columns and declares the totals, with the cancelled note', () => {
+    expect(
+      TRIP_REGISTER_REPORT.columns.filter((c) => c.money).map((c) => c.key),
+    ).toEqual(['estimated_cost', 'actual_cost']);
+    expect(TRIP_REGISTER_REPORT.totals).toEqual([
+      { key: 'trips', labelKey: 'lgrTotalTrips' },
+      { key: 'estimated_cost', labelKey: 'lgrEstimatedCost', money: true },
+      { key: 'actual_cost', labelKey: 'lgrActualCost', money: true },
+    ]);
+    expect(TRIP_REGISTER_REPORT.totalsNoteKey).toBe(
+      'lgrTotalsExcludeCancelled',
+    );
+  });
 });

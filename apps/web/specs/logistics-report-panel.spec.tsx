@@ -335,3 +335,97 @@ describe('LogisticsReportPanel — fix round 1', () => {
     expect(qs.get('companyId')).toBe('co-2');
   });
 });
+
+describe('LogisticsReportPanel — totals and currency (Task 4b)', () => {
+  const withTotals: ReportDef<Row> = {
+    ...def,
+    columns: [def.columns[0], { ...def.columns[1], money: true }],
+    totals: [
+      { key: 'trips', labelKey: 'lgrTripRegister' },
+      { key: 'cost', labelKey: 'lgrCostPerFarm', money: true },
+      { key: 'missing', labelKey: 'lgrVehicleUtilisation', money: true },
+    ],
+    totalsNoteKey: 'lgrEstimateVsActual',
+  };
+  const reply = (
+    totals: Record<string, number | null>,
+    currency: string | null,
+  ) => ({
+    success: true,
+    message: 'ok',
+    data: {
+      generated_at: '2026-12-02T10:00:00Z',
+      rows: ROWS,
+      totals,
+      left_out: 0,
+      currency,
+    },
+  });
+  const exportOnce = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'rptExportExcel' }));
+    await waitFor(() => expect(excel).toHaveBeenCalledTimes(1));
+    return excel.mock.calls[0][1];
+  };
+
+  it('shows a totals strip with grouped values, the currency on money, N/A for null, and the note', async () => {
+    get.mockResolvedValue(
+      reply({ trips: 1234, cost: 5678.5, missing: null }, 'USD'),
+    );
+    render(<LogisticsReportPanel def={withTotals} />);
+    await generated();
+    expect(screen.getByTestId('lgr-total-trips').textContent).toBe('1,234');
+    expect(screen.getByTestId('lgr-total-cost').textContent).toBe(
+      '5,678.50 USD',
+    );
+    expect(screen.getByTestId('lgr-total-missing').textContent).toBe('N/A');
+    expect(screen.getByText('lgrEstimateVsActual')).toBeTruthy();
+  });
+
+  it('puts the currency code in the money column header, on screen and in Excel', async () => {
+    get.mockResolvedValue(reply({ trips: 1, cost: 2, missing: null }, 'USD'));
+    render(<LogisticsReportPanel def={withTotals} />);
+    await generated();
+    expect(
+      screen.getByRole('columnheader', { name: 'lgrDaysLeft (USD)' }),
+    ).toBeTruthy();
+    expect((await exportOnce()).headers).toEqual([
+      'lgrTruck',
+      'lgrDaysLeft (USD)',
+    ]);
+  });
+
+  it('shows no suffix when the currency is not known', async () => {
+    get.mockResolvedValue(reply({ trips: 1, cost: null, missing: null }, null));
+    render(<LogisticsReportPanel def={withTotals} />);
+    await generated();
+    expect(
+      screen.getByRole('columnheader', { name: 'lgrDaysLeft' }),
+    ).toBeTruthy();
+    expect(screen.getByTestId('lgr-total-cost').textContent).toBe('N/A');
+    expect((await exportOnce()).headers).toEqual(['lgrTruck', 'lgrDaysLeft']);
+  });
+
+  it('shows no strip when the definition declares no totals', async () => {
+    get.mockResolvedValue(reply({ trips: 1 }, 'USD'));
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    expect(screen.queryByTestId('lgr-total-trips')).toBeNull();
+    expect(
+      screen.getByRole('columnheader', { name: 'lgrDaysLeft' }),
+    ).toBeTruthy();
+  });
+
+  it('writes the totals of the generated report to Excel, not of a later request', async () => {
+    get.mockResolvedValue(reply({ trips: 7, cost: 10, missing: null }, 'USD'));
+    render(<LogisticsReportPanel def={withTotals} />);
+    await generated();
+    await pick('lgrTruck', 'Site Two');
+    const sheet = await exportOnce();
+    const lines = (sheet.info as string[]).join('\n');
+    expect(lines).toContain('lgrTripRegister: 7');
+    expect(lines).toContain('lgrCostPerFarm: 10.00 USD');
+    expect(lines).toContain('lgrVehicleUtilisation: N/A');
+    expect(lines).toContain('lgrEstimateVsActual');
+    expect(sheet.info[0]).toContain('lgrTruck: Site One');
+  });
+});
