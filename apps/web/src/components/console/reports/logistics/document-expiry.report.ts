@@ -32,8 +32,8 @@ function daysLeft(n: number): string {
   return en('lgrDaysLeftN', { n });
 }
 
-/** The company's active trucks, for the Truck filter; none when the master cannot be read. */
-async function trucks({ company }: { company: string }) {
+/** The company's active trucks, for the Truck filter (shared by the due-date reports); none when the master cannot be read. */
+export async function trucks({ company }: { company: string }) {
   const qs = new URLSearchParams({ isActive: 'true', limit: '500' });
   if (company) qs.set('companyId', company);
   const res: any = await api.get(`/logistics/vehicle?${qs.toString()}`);

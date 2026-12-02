@@ -3145,6 +3145,16 @@ export const translations = {
     lgrBand31Plus: '31+ days',
     lgrChartByBand: 'Papers by days left',
     lgrChartByType: 'Papers per document type',
+    lgrMaintenanceDueDescription:
+      "Each truck's service plans that are overdue, due soon or falling due within the days chosen, for the active company.",
+    lgrServicePlan: 'Service Plan',
+    lgrState: 'State',
+    lgrOwnership: 'Ownership',
+    lgrDueKm: 'Due at (km)',
+    lgrKmLeft: 'Km Left',
+    lgrDueDate: 'Due Date',
+    lgrChartPlansByState: 'Plans by state',
+    lgrChartOverdueByTruck: 'Trucks with most overdue plans',
     lgrDocLeftOutNote:
       'Papers not listed, no readable expiry date: {{count}}',
     expExpenseVoucher: 'Expense Voucher',

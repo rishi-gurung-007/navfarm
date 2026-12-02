@@ -5,6 +5,8 @@ import { ClsService } from 'nestjs-cls';
 import * as schema from '../../core/database/schema';
 import { farmScope, restrictedScopeConditions } from '../../common/farm-scope';
 import { documentExpiryRows, type DocumentExpiryFact, type DocumentExpiryRow } from './reports/document-expiry.metrics';
+import { MaintenanceChecksService } from './maintenance-checks.service';
+import { maintenanceDueRows, type MaintenanceDueRow } from './reports/maintenance-due.metrics';
 import type { DueQueryDto } from './reports/logistics-report.dto';
 import { assertWithinDays, localToday, type ReportData } from './reports/report-common';
 
@@ -17,7 +19,10 @@ const day = (v: unknown): string | null => {
 /** Logistics Phase 7 reports: read-only, one method per report. */
 @Injectable()
 export class LogisticsReportService {
-  constructor(private readonly cls: ClsService) {}
+  constructor(
+    private readonly cls: ClsService,
+    private readonly checks: MaintenanceChecksService,
+  ) {}
 
   private get db(): MySql2Database<typeof schema> {
     const db = this.cls.get<MySql2Database<typeof schema>>('tenantDb');
@@ -73,6 +78,41 @@ export class LogisticsReportService {
       expired: out.rows.filter((r) => r.band === 'EXPIRED').length,
       within_7: out.rows.filter((r) => r.days_left >= 0 && r.days_left <= 7).length,
       within_30: out.rows.filter((r) => r.days_left >= 0 && r.days_left <= 30).length,
+    };
+    return out;
+  }
+
+  async maintenanceDue(query: DueQueryDto, tenantId: string, today: string = localToday()): Promise<ReportData<MaintenanceDueRow>> {
+    const withinDays = query.withinDays ?? DEFAULT_WITHIN_DAYS;
+    assertWithinDays(withinDays);
+    const out = { ...this.emptyReport<MaintenanceDueRow>(), totals: { overdue: 0, due_soon: 0, not_recorded: 0, ok: 0 } };
+    const companyId = this.companyFor(query.companyId);
+    if (!companyId) return out;
+
+    const V = schema.logisticsVehicle;
+    const trucks = await this.db.select().from(V).where(and(
+      eq(V.tenant_id, tenantId), eq(V.company_id, companyId), eq(V.is_active, true), isNull(V.deleted_at),
+      ...restrictedScopeConditions(farmScope(this.cls), { companyId: V.company_id }),
+      ...(query.ownership ? [eq(V.ownership, query.ownership)] : []),
+    ));
+    if (!trucks.length) return out;
+    // Phase 5 states the plans, once for every truck; this report adds no state logic of its own.
+    const status = await this.checks.statusOfVehicles(trucks, tenantId);
+    const facts = trucks.map((t) => {
+      const odometer = t.odometer_km === null || t.odometer_km === undefined || t.odometer_km === '' ? null : Number(t.odometer_km);
+      return {
+        vehicle_id: t.vehicle_id as string, registration_no: String(t.registration_no ?? ''), ownership: String(t.ownership ?? ''),
+        odometer_km: odometer !== null && Number.isFinite(odometer) ? odometer : null,
+      };
+    });
+    out.rows = maintenanceDueRows(facts, status, today, withinDays, {
+      truckId: query.truckId, ownership: query.ownership, state: query.state,
+    });
+    out.totals = {
+      overdue: out.rows.filter((r) => r.state === 'OVERDUE').length,
+      due_soon: out.rows.filter((r) => r.state === 'DUE_SOON').length,
+      not_recorded: out.rows.filter((r) => r.state === 'NOT_RECORDED').length,
+      ok: out.rows.filter((r) => r.state === 'OK').length,
     };
     return out;
   }

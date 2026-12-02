@@ -14,4 +14,11 @@ describe('LogisticsReportController', () => {
       moduleCode: 'REPORTS', resource: 'LOGISTICS_DOCUMENT_EXPIRY', action: 'view',
     });
   });
+
+  it('guards maintenance-due with its own REPORTS key', () => {
+    const handler = LogisticsReportController.prototype.maintenanceDue;
+    expect(Reflect.getMetadata(REQUIRE_PERMISSION_KEY, handler)).toEqual({
+      moduleCode: 'REPORTS', resource: 'LOGISTICS_MAINTENANCE_DUE', action: 'view',
+    });
+  });
 });

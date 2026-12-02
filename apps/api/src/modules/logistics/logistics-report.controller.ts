@@ -22,4 +22,11 @@ export class LogisticsReportController {
     const data = await this.reports.documentExpiry(query ?? {}, req.user?.tenantId || req['tenantId']);
     return envelope('Document expiry report retrieved successfully.', data);
   }
+
+  @Get('maintenance-due') @RequirePermission('REPORTS', 'LOGISTICS_MAINTENANCE_DUE', 'view')
+  @ApiOperation({ summary: 'Service plans overdue, due soon or falling due within N days' })
+  async maintenanceDue(@Query() query: DueQueryDto, @Req() req: any) {
+    const data = await this.reports.maintenanceDue(query ?? {}, req.user?.tenantId || req['tenantId']);
+    return envelope('Maintenance due report retrieved successfully.', data);
+  }
 }

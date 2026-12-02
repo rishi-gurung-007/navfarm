@@ -86,6 +86,12 @@ const DEFAULT_RESOURCES = [
   // (role-permissions-coverage.spec.ts: nothing is offered that the API never checks).
   {
     module_code: 'REPORTS',
+    resource: 'LOGISTICS_MAINTENANCE_DUE',
+    name: 'Maintenance Due',
+    nameKey: 'lgrMaintenanceDue',
+  },
+  {
+    module_code: 'REPORTS',
     resource: 'LOGISTICS_DOCUMENT_EXPIRY',
     name: 'Document Expiry',
     nameKey: 'lgrDocumentExpiry',
