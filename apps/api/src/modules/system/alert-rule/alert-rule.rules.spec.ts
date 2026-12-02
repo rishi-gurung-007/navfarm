@@ -33,4 +33,26 @@ describe('alertRuleProblems — Master Setup §4', () => {
     expect(alertRuleProblems({ ...lowRule, escalation_after_hours: null })).toContain('An ESCALATING rule needs Escalation After Hours of 1 or more.');
     expect(alertRuleProblems({ ...lowRule, escalation_role: null })).toContain('An ESCALATING rule needs an Escalation Recipient Role.');
   });
+  describe('logistics events (Phase 6)', () => {
+    const logistics: Array<[string, string]> = [
+      ['VEHICLE_DOC_EXPIRY', 'VEHICLE_DOCUMENT'], ['SERVICE_DUE_SOON', 'SERVICE_PLAN'], ['SERVICE_OVERDUE', 'SERVICE_PLAN'],
+      ['WORK_ORDER_LATE', 'WORK_ORDER'], ['POD_OVERDUE', 'TRIP'], ['TRIP_NOT_LEFT', 'TRIP'],
+    ];
+    const ruleFor = (event: string, entity: string): AlertRuleShape => ({
+      event_type: event, trigger_entity: entity, threshold_reference: 'FIXED_VALUE', threshold_value: 0,
+      priority_level: 'WARNING', recipient_roles: ['FLEET_MANAGER'], delivery_channel: 'IN_APP', frequency: 'ONCE',
+    });
+    it.each(logistics)('accepts %s on %s with frequency ONCE', (event, entity) => {
+      expect(alertRuleProblems(ruleFor(event, entity))).toEqual([]);
+    });
+    it('names the right trigger entity when the wrong one is given', () => {
+      expect(alertRuleProblems(ruleFor('VEHICLE_DOC_EXPIRY', 'TRIP'))).toContain('VEHICLE_DOC_EXPIRY is triggered by VEHICLE_DOCUMENT, not TRIP.');
+    });
+    it.each(logistics)('refuses %s with any frequency but ONCE', (event, entity) => {
+      expect(alertRuleProblems({ ...ruleFor(event, entity), frequency: 'DAILY' })).toContain(`Logistics alerts are raised once; ${event} takes frequency ONCE.`);
+    });
+    it('does not apply the ONCE rule to feed events', () => {
+      expect(alertRuleProblems({ ...ruleFor('DIET_CHANGE', 'FEED_PLAN'), frequency: 'DAILY' })).toEqual([]);
+    });
+  });
 });

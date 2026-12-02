@@ -13,12 +13,15 @@ export const EVENT_TYPES = [
   'FEED_BELOW_L1', 'FEED_ABOVE', 'DIET_CHANGE', 'REQ_DEADLINE', 'PLAN_AVAILABLE',
   'MILL_DISPATCH', 'MILL_ADJUSTED', 'RECEIPT_VARIANCE', 'NO_NEXT_FEED_ROW', 'NEXT_DIET_NO_SILO', 'CAPACITY_EXCEEDED',
   'SHORTFALL', 'NOT_DRAFTED', 'TRUCK_TARGET', 'AUTO_DRAFTED', 'STOCK_TAKE_DUE', 'CHANGEOVER',
+  'VEHICLE_DOC_EXPIRY', 'SERVICE_DUE_SOON', 'SERVICE_OVERDUE', 'WORK_ORDER_LATE', 'POD_OVERDUE', 'TRIP_NOT_LEFT',
 ] as const;
+/** Logistics Phase 6: raised once each by the logistics alert scan; the rule only says who is told and at what threshold. */
+const LOGISTICS_EVENTS: readonly string[] = ['VEHICLE_DOC_EXPIRY', 'SERVICE_DUE_SOON', 'SERVICE_OVERDUE', 'WORK_ORDER_LATE', 'POD_OVERDUE', 'TRIP_NOT_LEFT'];
 export type AlertEventType = (typeof EVENT_TYPES)[number];
 /** W5A: SHORTFALL, NOT_DRAFTED and TRUCK_TARGET read the silo statuses (Engine rows 60-62); AUTO_DRAFTED, STOCK_TAKE_DUE and CHANGEOVER are pushed. */
 
 /** §4 row 46: "SILO or REQUISITION or FEED_PLAN or STOCK_TAKE". */
-export const TRIGGER_ENTITIES = ['SILO', 'REQUISITION', 'FEED_PLAN', 'STOCK_TAKE', 'LOADING_SHEET', 'CONSOLIDATION', 'RECEIPT', 'BATCH'] as const;
+export const TRIGGER_ENTITIES = ['SILO', 'REQUISITION', 'FEED_PLAN', 'STOCK_TAKE', 'LOADING_SHEET', 'CONSOLIDATION', 'RECEIPT', 'BATCH', 'VEHICLE_DOCUMENT', 'SERVICE_PLAN', 'WORK_ORDER', 'TRIP'] as const;
 export const TRIGGER_FOR_EVENT: Record<AlertEventType, string> = {
   FEED_BELOW_L1: 'SILO',
   FEED_ABOVE: 'SILO',
@@ -37,6 +40,12 @@ export const TRIGGER_FOR_EVENT: Record<AlertEventType, string> = {
   AUTO_DRAFTED: 'REQUISITION',
   STOCK_TAKE_DUE: 'STOCK_TAKE',
   CHANGEOVER: 'REQUISITION',
+  VEHICLE_DOC_EXPIRY: 'VEHICLE_DOCUMENT',
+  SERVICE_DUE_SOON: 'SERVICE_PLAN',
+  SERVICE_OVERDUE: 'SERVICE_PLAN',
+  WORK_ORDER_LATE: 'WORK_ORDER',
+  POD_OVERDUE: 'TRIP',
+  TRIP_NOT_LEFT: 'TRIP',
 };
 
 /** §4 row 48. SILO_BELOW reads location_master.low_level_kg, SILO_ABOVE high_level_kg. */
@@ -59,6 +68,12 @@ const REFERENCES_FOR_EVENT: Record<AlertEventType, string[]> = {
   AUTO_DRAFTED: ['FIXED_VALUE'],
   STOCK_TAKE_DUE: ['FIXED_VALUE'],
   CHANGEOVER: ['FIXED_VALUE'],
+  VEHICLE_DOC_EXPIRY: ['FIXED_VALUE'],
+  SERVICE_DUE_SOON: ['FIXED_VALUE'],
+  SERVICE_OVERDUE: ['FIXED_VALUE'],
+  WORK_ORDER_LATE: ['FIXED_VALUE'],
+  POD_OVERDUE: ['FIXED_VALUE'],
+  TRIP_NOT_LEFT: ['FIXED_VALUE'],
 };
 
 /** §4 row 49. */
@@ -113,6 +128,9 @@ export function alertRuleProblems(rule: AlertRuleShape): string[] {
   }
   if (!(FREQUENCIES as readonly string[]).includes(rule.frequency)) {
     problems.push(`Frequency ${rule.frequency} is not one of ${FREQUENCIES.join(', ')}.`);
+  }
+  if (LOGISTICS_EVENTS.includes(event) && rule.frequency !== 'ONCE') {
+    problems.push(`Logistics alerts are raised once; ${event} takes frequency ONCE.`);
   }
   if (rule.frequency === 'ESCALATING') {
     if (rule.escalation_after_hours == null || rule.escalation_after_hours < 1) problems.push('An ESCALATING rule needs Escalation After Hours of 1 or more.');
