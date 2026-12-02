@@ -5,7 +5,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { FarmScoped } from '../../common/farm-scope';
 import { LogisticsReportService } from './logistics-report.service';
-import { DueQueryDto } from './reports/logistics-report.dto';
+import { DueQueryDto, RangeQueryDto } from './reports/logistics-report.dto';
 import { envelope } from './reports/report-common';
 
 /** Logistics Phase 7 reports under /reports/logistics, each behind its own REPORTS key. Read-only. */
@@ -28,5 +28,12 @@ export class LogisticsReportController {
   async maintenanceDue(@Query() query: DueQueryDto, @Req() req: any) {
     const data = await this.reports.maintenanceDue(query ?? {}, req.user?.tenantId || req['tenantId']);
     return envelope('Maintenance due report retrieved successfully.', data);
+  }
+
+  @Get('trip-register') @RequirePermission('REPORTS', 'LOGISTICS_TRIP_REGISTER', 'view')
+  @ApiOperation({ summary: 'Trips of a date range with their load and cost' })
+  async tripRegister(@Query() query: RangeQueryDto, @Req() req: any) {
+    const data = await this.reports.tripRegister(query, req.user?.tenantId || req['tenantId']);
+    return envelope('Trip register report retrieved successfully.', data);
   }
 }

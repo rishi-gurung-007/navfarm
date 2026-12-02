@@ -21,4 +21,11 @@ describe('LogisticsReportController', () => {
       moduleCode: 'REPORTS', resource: 'LOGISTICS_MAINTENANCE_DUE', action: 'view',
     });
   });
+
+  it('guards trip-register with its own REPORTS key', () => {
+    const handler = LogisticsReportController.prototype.tripRegister;
+    expect(Reflect.getMetadata(REQUIRE_PERMISSION_KEY, handler)).toEqual({
+      moduleCode: 'REPORTS', resource: 'LOGISTICS_TRIP_REGISTER', action: 'view',
+    });
+  });
 });

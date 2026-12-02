@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql, sum } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../core/database/schema';
@@ -7,10 +7,16 @@ import { farmScope, restrictedScopeConditions } from '../../common/farm-scope';
 import { documentExpiryRows, type DocumentExpiryFact, type DocumentExpiryRow } from './reports/document-expiry.metrics';
 import { MaintenanceChecksService } from './maintenance-checks.service';
 import { maintenanceDueRows, type MaintenanceDueRow } from './reports/maintenance-due.metrics';
-import type { DueQueryDto } from './reports/logistics-report.dto';
-import { assertWithinDays, localToday, type ReportData } from './reports/report-common';
+import { tripRegisterRows, tripRegisterTotals, type TripFact, type TripRegisterRow } from './reports/trip-register.metrics';
+import type { DueQueryDto, RangeQueryDto } from './reports/logistics-report.dto';
+import { assertRange, assertWithinDays, localToday, type ReportData } from './reports/report-common';
 
 const DEFAULT_WITHIN_DAYS = 30;
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
 const day = (v: unknown): string | null => {
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : localToday(v.getTime());
   return v ? String(v).slice(0, 10) : null;
@@ -114,6 +120,91 @@ export class LogisticsReportService {
       not_recorded: out.rows.filter((r) => r.state === 'NOT_RECORDED').length,
       ok: out.rows.filter((r) => r.state === 'OK').length,
     };
+    return out;
+  }
+
+  /** The company's base currency code, or null when it has none (money columns are then null, never 0). */
+  protected async baseCurrencyCode(companyId: string, tenantId: string): Promise<string | null> {
+    const C = schema.companyMaster;
+    const [company] = await this.db.select({ base_currency_id: C.base_currency_id }).from(C)
+      .where(and(eq(C.company_id, companyId), eq(C.tenant_id, tenantId))).limit(1);
+    if (!company?.base_currency_id) return null;
+    const M = schema.currencyMaster;
+    const [currency] = await this.db.select({ iso_code: M.iso_code }).from(M)
+      .where(eq(M.currency_id, company.base_currency_id)).limit(1);
+    return currency?.iso_code ? String(currency.iso_code) : null;
+  }
+
+  /**
+   * The actual cost of each trip: the sum of its non-estimate cost lines, active and not deleted, grouped by trip.
+   * A trip with no such line is absent from the map (no actual yet, which is not 0). Shared by the cost reports.
+   */
+  protected async actualCostByTrip(tripIds: string[], tenantId: string): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const K = schema.logisticsTripCost;
+    for (let i = 0; i < tripIds.length; i += 500) {
+      const lines = await this.db.select({ trip_id: K.trip_id, total: sum(K.amount) }).from(K).where(and(
+        eq(K.tenant_id, tenantId), inArray(K.trip_id, tripIds.slice(i, i + 500)),
+        eq(K.is_estimate, false), eq(K.is_active, true), isNull(K.deleted_at),
+      )).groupBy(K.trip_id);
+      for (const l of lines) {
+        const total = num(l.total);
+        if (total !== null) out.set(l.trip_id, total);
+      }
+    }
+    return out;
+  }
+
+  async tripRegister(query: RangeQueryDto, tenantId: string): Promise<ReportData<TripRegisterRow>> {
+    assertRange(query.from, query.to);
+    const out = { ...this.emptyReport<TripRegisterRow>(), totals: tripRegisterTotals([]) };
+    const companyId = this.companyFor(query.companyId);
+    if (!companyId) return out;
+
+    const T = schema.logisticsTrip;
+    const V = schema.logisticsVehicle;
+    const D = schema.logisticsDriver;
+    const R = schema.logisticsRoute;
+    // The names are left-joined and not filtered: a deleted truck or route, or none at all, must not hide the trip.
+    const found = await this.db.select({
+      trip_id: T.trip_id, trip_no: T.trip_no, status: T.status,
+      vehicle_id: T.vehicle_id, driver_id: T.driver_id, route_id: T.route_id,
+      registration_no: V.registration_no, driver_name: D.driver_name, route_code: R.route_code,
+      planned_departure: T.planned_departure, actual_departure: T.actual_departure, actual_arrival: T.actual_arrival,
+      load_value: T.load_value, load_unit: T.load_unit, capacity_pct: T.capacity_pct, estimated_cost: T.estimated_cost,
+    }).from(T)
+      .leftJoin(V, eq(V.vehicle_id, T.vehicle_id))
+      .leftJoin(D, eq(D.driver_id, T.driver_id))
+      .leftJoin(R, eq(R.route_id, T.route_id))
+      .where(and(
+        eq(T.tenant_id, tenantId), eq(T.company_id, companyId), isNull(T.deleted_at),
+        ...restrictedScopeConditions(farmScope(this.cls), { companyId: T.company_id }),
+        sql`date(coalesce(${T.actual_departure}, ${T.planned_departure})) between ${query.from} and ${query.to}`,
+        ...(query.truckId ? [eq(T.vehicle_id, query.truckId)] : []),
+        ...(query.routeId ? [eq(T.route_id, query.routeId)] : []),
+        ...(query.driverId ? [eq(T.driver_id, query.driverId)] : []),
+        ...(query.status ? [eq(T.status, query.status)] : []),
+      ));
+    if (!found.length) return out;
+
+    const currency = await this.baseCurrencyCode(companyId, tenantId);
+    const actual = currency ? await this.actualCostByTrip(found.map((t) => t.trip_id), tenantId) : new Map<string, number>();
+    const facts: TripFact[] = found.map((t) => ({
+      trip_id: t.trip_id, trip_no: String(t.trip_no), status: String(t.status),
+      vehicle_id: t.vehicle_id, driver_id: t.driver_id, route_id: t.route_id,
+      registration_no: t.registration_no ?? null, driver_name: t.driver_name ?? null, route_code: t.route_code ?? null,
+      planned_departure: t.planned_departure ?? null, actual_departure: t.actual_departure ?? null,
+      actual_arrival: t.actual_arrival ?? null,
+      load_value: num(t.load_value), load_unit: t.load_unit ?? null, capacity_pct: num(t.capacity_pct),
+      // Money is the company's base currency only: with none known the columns stay null.
+      estimated_cost: currency ? num(t.estimated_cost) : null,
+      actual_cost: currency ? (actual.get(t.trip_id) ?? null) : null,
+    }));
+    out.rows = tripRegisterRows(facts, { from: query.from, to: query.to }, {
+      truckId: query.truckId, routeId: query.routeId, status: query.status, driverId: query.driverId,
+    });
+    out.totals = tripRegisterTotals(out.rows);
+    out.currency = currency;
     return out;
   }
 }

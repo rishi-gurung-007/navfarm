@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { MySqlDialect } from 'drizzle-orm/mysql-core';
 import * as schema from '../../core/database/schema';
 import { FARM_SCOPE_KEY } from '../../common/farm-scope';
@@ -204,5 +204,146 @@ describe('LogisticsReportService.maintenanceDue', () => {
 
   it('rejects a withinDays out of range', async () => {
     await expect(makeService({ companyId: CO }).service.maintenanceDue({ withinDays: -1 }, TENANT, TODAY)).rejects.toThrow();
+  });
+});
+
+/** Logistics Phase 7: the Trip Register read. The db double records each select's table and rendered where clause. */
+describe('LogisticsReportService.tripRegister', () => {
+  const TENANT = 'tenant-1';
+  const CO = 'co-1';
+  let trips: any[];
+  let costs: any[];
+  let company: any[];
+  let currency: any[];
+  let reads: { table: unknown; sql: string; params: unknown[] }[];
+
+  const makeService = (scope: { companyId: string | null } | null) => {
+    const rowsFor = (table: unknown) =>
+      table === schema.logisticsTrip ? trips : table === schema.logisticsTripCost ? costs
+        : table === schema.companyMaster ? company : table === schema.currencyMaster ? currency : [];
+    const db: any = {
+      select: jest.fn(() => {
+        const state: { table?: unknown } = {};
+        const chain: any = {
+          from: (table: unknown) => { state.table = table; return chain; },
+          leftJoin: () => chain,
+          where: (cond: any) => {
+            const q = new MySqlDialect().sqlToQuery(cond);
+            reads.push({ table: state.table, sql: q.sql, params: q.params });
+            const result = Promise.resolve(rowsFor(state.table).map((r) => ({ ...r })));
+            return Object.assign(result, { groupBy: () => result, orderBy: () => result, limit: () => result });
+          },
+        };
+        return chain;
+      }),
+    };
+    const cls: any = { get: (key: string) => (key === 'tenantDb' ? db : key === FARM_SCOPE_KEY ? scope : undefined) };
+    return { service: new LogisticsReportService(cls, {} as any), db };
+  };
+  const trip = (id: string, over: Record<string, unknown> = {}) => ({
+    trip_id: id, trip_no: `TRP-${id}`, status: 'CLOSED', vehicle_id: 'v1', driver_id: 'd1', route_id: 'r1',
+    registration_no: 'ABC 123', driver_name: 'Sam', route_code: 'R-1',
+    planned_departure: '2026-12-05 08:00:00', actual_departure: null, actual_arrival: null,
+    load_value: '10.00', load_unit: 'HEAD', capacity_pct: '80.00', estimated_cost: '100.00', ...over,
+  });
+  const Q = { from: '2026-12-01', to: '2026-12-31' };
+
+  beforeEach(() => {
+    trips = [];
+    costs = [];
+    company = [{ base_currency_id: 'cur-1' }];
+    currency = [{ iso_code: 'USD' }];
+    reads = [];
+  });
+
+  it('refuses a company other than the workspace company', async () => {
+    const { service, db } = makeService({ companyId: CO });
+    await expect(service.tripRegister({ ...Q, companyId: 'other' }, TENANT)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('refuses a reversed or malformed range before reading', async () => {
+    const { service, db } = makeService({ companyId: CO });
+    await expect(service.tripRegister({ from: '2026-12-31', to: '2026-12-01' }, TENANT)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.tripRegister({ from: 'x', to: '2026-12-01' }, TENANT)).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty report without reading when no company is in scope or requested', async () => {
+    const { service, db } = makeService({ companyId: null });
+    const out = await service.tripRegister(Q, TENANT);
+    expect(out).toMatchObject({ rows: [], left_out: 0, currency: null, totals: { trips: 0, estimated_cost: null, actual_cost: null } });
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('an empty range is an empty report, not an error', async () => {
+    const out = await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    expect(out.rows).toEqual([]);
+    expect(out.totals).toEqual({ trips: 0, estimated_cost: null, actual_cost: null });
+  });
+
+  it('reads the company\'s own, non-deleted trips of this tenant in the range, and renders the filters', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.tripRegister(
+      { ...Q, companyId: CO, truckId: 'v9', routeId: 'r9', driverId: 'd9', status: 'PLANNED' }, TENANT,
+    );
+    const r = reads.find((x) => x.table === schema.logisticsTrip)!;
+    expect(r.sql).toContain('`deleted_at` is null');
+    expect(r.sql).toContain('`tenant_id`');
+    expect(r.sql).toContain('`company_id`');
+    expect(r.sql).toContain('coalesce');
+    expect(r.sql).toContain('`vehicle_id`');
+    expect(r.sql).toContain('`route_id`');
+    expect(r.sql).toContain('`driver_id`');
+    expect(r.sql).toContain('`status`');
+    expect(r.params).toEqual(expect.arrayContaining([TENANT, CO, '2026-12-01', '2026-12-31', 'v9', 'r9', 'd9', 'PLANNED']));
+  });
+
+  it('turns decimal strings into numbers and sums only active, non-estimate, non-deleted cost lines per trip', async () => {
+    trips = [trip('a'), trip('b')];
+    costs = [{ trip_id: 'a', total: '120.50' }];
+    const out = await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    const costRead = reads.find((x) => x.table === schema.logisticsTripCost)!;
+    expect(costRead.sql).toContain('`is_estimate`');
+    expect(costRead.sql).toContain('`is_active`');
+    expect(costRead.sql).toContain('`deleted_at` is null');
+    expect(costRead.sql).toContain('`tenant_id`');
+    expect(costRead.params).toEqual(expect.arrayContaining([TENANT, 'a', 'b', false]));
+    expect(out.rows.map((r) => [r.trip_id, r.load_value, r.capacity_pct, r.estimated_cost, r.actual_cost])).toEqual([
+      ['a', 10, 80, 100, 120.5], ['b', 10, 80, 100, null],
+    ]);
+    expect(out.totals).toEqual({ trips: 2, estimated_cost: 200, actual_cost: 120.5 });
+    expect(out.currency).toBe('USD');
+  });
+
+  it('keeps a trip whose truck, driver or route is gone, with null names', async () => {
+    trips = [trip('a', { registration_no: null, driver_name: null, route_code: null, vehicle_id: null, driver_id: null, route_id: null })];
+    const out = await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    expect(out.rows[0]).toMatchObject({ registration_no: null, driver_name: null, route_code: null });
+  });
+
+  it('lists a cancelled trip but leaves it out of the totals', async () => {
+    trips = [trip('a'), trip('x', { status: 'CANCELLED', estimated_cost: '50.00' })];
+    const out = await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    expect(out.rows).toHaveLength(2);
+    expect(out.totals).toMatchObject({ trips: 1, estimated_cost: 100 });
+  });
+
+  it('gives null money columns and totals, never 0 or an error, when no base currency is known', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', total: '120.00' }];
+    company = [];
+    const out = await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    expect(out.currency).toBeNull();
+    expect(out.rows[0]).toMatchObject({ estimated_cost: null, actual_cost: null });
+    expect(out.totals).toEqual({ trips: 1, estimated_cost: null, actual_cost: null });
+  });
+
+  it('treats a company whose currency row is missing the same way', async () => {
+    trips = [trip('a')];
+    currency = [];
+    const out = await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    expect(out.currency).toBeNull();
+    expect(out.rows[0].estimated_cost).toBeNull();
   });
 });
