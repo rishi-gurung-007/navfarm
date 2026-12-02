@@ -1891,6 +1891,13 @@
       "when": 1795737600000,
       "tag": "0272_logistics_maintenance",
       "breakpoints": true
+    },
+    {
+      "idx": 270,
+      "version": "5",
+      "when": 1795824000000,
+      "tag": "0273_logistics_alerts",
+      "breakpoints": true
     }
   ]
 }

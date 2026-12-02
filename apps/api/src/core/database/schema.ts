@@ -6290,9 +6290,10 @@ export const feedAlert = mysqlTable(
     company_id: varchar('company_id', { length: 36 })
       .notNull()
       .references(() => companyMaster.company_id, { onDelete: 'cascade' }),
-    farm_id: varchar('farm_id', { length: 36 })
-      .notNull()
-      .references(() => locationMaster.location_id, { onDelete: 'cascade' }),
+    farm_id: varchar('farm_id', { length: 36 }).references(
+      () => locationMaster.location_id,
+      { onDelete: 'cascade' },
+    ),
     rule_id: varchar('rule_id', { length: 36 })
       .notNull()
       .references(() => alertRule.rule_id, { onDelete: 'cascade' }),
@@ -6326,6 +6327,11 @@ export const feedAlert = mysqlTable(
     uqActive: uniqueIndex('uq_feed_alert_active_key').on(table.active_key),
     farmStatus: index('idx_feed_alert_farm_status').on(
       table.farm_id,
+      table.status,
+    ),
+    companyStatus: index('idx_feed_alert_company_status').on(
+      table.tenant_id,
+      table.company_id,
       table.status,
     ),
   }),

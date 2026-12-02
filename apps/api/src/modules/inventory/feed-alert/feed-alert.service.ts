@@ -879,7 +879,7 @@ export class FeedAlertService {
       typeof schema.feedAlert.$inferSelect & { farm_code: string | null }
     > = [];
     for (const r of rows) {
-      if (companyOf.get(r.alert.farm_id) !== r.alert.company_id) continue;
+      if (companyOf.get(r.alert.farm_id ?? '') !== r.alert.company_id) continue;
       if (!seesAll && !rolesByCompany.has(r.alert.company_id)) {
         rolesByCompany.set(r.alert.company_id, [
           ...(await this.roleCodesOf(user?.userId, r.alert.company_id)),
@@ -909,7 +909,9 @@ export class FeedAlertService {
         ),
       )
       .limit(1);
-    if (!row) throw new NotFoundException('Alert not found.');
+    // A feed alert always has a farm; a farm-less (company-level) alert is not
+    // one this farm rule can place, so it is not found here.
+    if (!row?.farm_id) throw new NotFoundException('Alert not found.');
     // The same farm rule as the list, applied to the alert's own farm: an
     // alert of a farm (or company) the caller may not see is not found (D13).
     const resolved = await this.forecast.resolveFarm(
