@@ -40,7 +40,8 @@ export type TripRegisterRow = {
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
-const dayOf = (v: string | null): string | null => (v && DAY.test(v) ? v.slice(0, 10) : null);
+const dayOf = (v: string | null): string | null =>
+  v && DAY.test(v) ? v.slice(0, 10) : null;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
@@ -51,7 +52,12 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 export function tripRegisterRows(
   trips: TripFact[],
   range: { from: string; to: string },
-  filter: { truckId?: string; routeId?: string; status?: string; driverId?: string },
+  filter: {
+    truckId?: string;
+    routeId?: string;
+    status?: string;
+    driverId?: string;
+  },
 ): TripRegisterRow[] {
   const rows: (TripRegisterRow & { at: string })[] = [];
   for (const t of trips) {
@@ -63,24 +69,47 @@ export function tripRegisterRows(
     const placed = actual ?? dayOf(t.planned_departure);
     if (placed === null || placed < range.from || placed > range.to) continue;
     rows.push({
-      trip_id: t.trip_id, trip_no: t.trip_no, status: t.status,
-      registration_no: t.registration_no, driver_name: t.driver_name, route_code: t.route_code,
-      planned_departure: t.planned_departure, actual_departure: t.actual_departure, actual_arrival: t.actual_arrival,
-      load_value: t.load_value, load_unit: t.load_unit, capacity_pct: t.capacity_pct,
-      estimated_cost: t.estimated_cost, actual_cost: t.actual_cost, in_range_on: placed,
+      trip_id: t.trip_id,
+      trip_no: t.trip_no,
+      status: t.status,
+      registration_no: t.registration_no,
+      driver_name: t.driver_name,
+      route_code: t.route_code,
+      planned_departure: t.planned_departure,
+      actual_departure: t.actual_departure,
+      actual_arrival: t.actual_arrival,
+      load_value: t.load_value,
+      load_unit: t.load_unit,
+      capacity_pct: t.capacity_pct,
+      estimated_cost: t.estimated_cost,
+      actual_cost: t.actual_cost,
+      in_range_on: placed,
       at: actual ? t.actual_departure! : t.planned_departure!,
     });
   }
-  rows.sort((a, b) => a.in_range_on.localeCompare(b.in_range_on) || a.at.localeCompare(b.at) || a.trip_no.localeCompare(b.trip_no));
+  rows.sort(
+    (a, b) =>
+      a.in_range_on.localeCompare(b.in_range_on) ||
+      a.at.localeCompare(b.at) ||
+      a.trip_no.localeCompare(b.trip_no),
+  );
   return rows.map(({ at: _at, ...row }) => row);
 }
 
 /** Trips and money of the rows, cancelled trips left out; a money total is null when no counted trip has the figure. */
-export function tripRegisterTotals(rows: TripRegisterRow[]): { trips: number; estimated_cost: number | null; actual_cost: number | null } {
+export function tripRegisterTotals(rows: TripRegisterRow[]): {
+  trips: number;
+  estimated_cost: number | null;
+  actual_cost: number | null;
+} {
   const counted = rows.filter((r) => r.status !== 'CANCELLED');
   const sum = (pick: (r: TripRegisterRow) => number | null) => {
     const values = counted.map(pick).filter((v): v is number => v !== null);
     return values.length ? round2(values.reduce((a, b) => a + b, 0)) : null;
   };
-  return { trips: counted.length, estimated_cost: sum((r) => r.estimated_cost), actual_cost: sum((r) => r.actual_cost) };
+  return {
+    trips: counted.length,
+    estimated_cost: sum((r) => r.estimated_cost),
+    actual_cost: sum((r) => r.actual_cost),
+  };
 }

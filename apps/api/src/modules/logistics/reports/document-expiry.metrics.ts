@@ -37,13 +37,23 @@ export function documentExpiryRows(
   const rows: DocumentExpiryRow[] = [];
   for (const d of docs) {
     if (filter.truckId && d.vehicle_id !== filter.truckId) continue;
-    if (filter.documentType && d.document_type !== filter.documentType) continue;
+    if (filter.documentType && d.document_type !== filter.documentType)
+      continue;
     const left = daysBetween(today, d.expiry_date);
     if (left === null || !d.expiry_date || left > withinDays) continue;
     rows.push({
-      document_id: d.document_id, vehicle_id: d.vehicle_id, registration_no: d.registration_no,
-      document_type: d.document_type, expiry_date: d.expiry_date.slice(0, 10), days_left: left, band: bandOf(left),
+      document_id: d.document_id,
+      vehicle_id: d.vehicle_id,
+      registration_no: d.registration_no,
+      document_type: d.document_type,
+      expiry_date: d.expiry_date.slice(0, 10),
+      days_left: left,
+      band: bandOf(left),
     });
   }
-  return rows.sort((a, b) => a.days_left - b.days_left || a.registration_no.localeCompare(b.registration_no));
+  return rows.sort(
+    (a, b) =>
+      a.days_left - b.days_left ||
+      a.registration_no.localeCompare(b.registration_no),
+  );
 }

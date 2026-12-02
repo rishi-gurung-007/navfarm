@@ -1,6 +1,11 @@
 import { clipDays } from './report-common';
 
-export type UtilisationVehicle = { vehicle_id: string; registration_no: string; ownership: string; vehicle_type: string };
+export type UtilisationVehicle = {
+  vehicle_id: string;
+  registration_no: string;
+  ownership: string;
+  vehicle_type: string;
+};
 
 export type UtilisationTrip = {
   vehicle_id: string | null;
@@ -34,7 +39,8 @@ export type VehicleUtilisationRow = {
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}/;
-const dayOf = (v: string | null | undefined): string | null => (v && DAY.test(v) ? v.slice(0, 10) : null);
+const dayOf = (v: string | null | undefined): string | null =>
+  v && DAY.test(v) ? v.slice(0, 10) : null;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 const DAY_MS = 86_400_000;
 
@@ -42,7 +48,13 @@ const DAY_MS = 86_400_000;
  * The calendar days of [start,end] inside [from,to], added to `into`. A missing or reversed end counts the start day
  * only (the end is not known); a missing start counts nothing.
  */
-function addDays(into: Set<string>, start: string | null, end: string | null, from: string, to: string): void {
+function addDays(
+  into: Set<string>,
+  start: string | null,
+  end: string | null,
+  from: string,
+  to: string,
+): void {
   if (start === null) return;
   const last = end !== null && end >= start ? end : start;
   const lo = start > from ? start : from;
@@ -51,7 +63,8 @@ function addDays(into: Set<string>, start: string | null, end: string | null, fr
   const n = clipDays(lo, hi, lo, hi);
   if (n === null) return;
   const t0 = Date.parse(`${lo}T00:00:00Z`);
-  for (let i = 0; i < n; i++) into.add(new Date(t0 + i * DAY_MS).toISOString().slice(0, 10));
+  for (let i = 0; i < n; i++)
+    into.add(new Date(t0 + i * DAY_MS).toISOString().slice(0, 10));
 }
 
 /**
@@ -86,22 +99,43 @@ export function vehicleUtilisationRows(
         count += 1;
         km = km === null || t.distance_km === null ? null : km + t.distance_km;
       }
-      addDays(road, out, dayOf(t.returned_at) ?? dayOf(t.actual_arrival), range.from, range.to);
+      addDays(
+        road,
+        out,
+        dayOf(t.returned_at) ?? dayOf(t.actual_arrival),
+        range.from,
+        range.to,
+      );
     }
 
     const shop = new Set<string>();
     for (const w of workOrders) {
       if (w.vehicle_id !== v.vehicle_id || w.status === 'CANCELLED') continue;
-      addDays(shop, dayOf(w.started_at) ?? dayOf(w.planned_start), dayOf(w.completion_date) ?? dayOf(w.planned_end), range.from, range.to);
+      addDays(
+        shop,
+        dayOf(w.started_at) ?? dayOf(w.planned_start),
+        dayOf(w.completion_date) ?? dayOf(w.planned_end),
+        range.from,
+        range.to,
+      );
     }
 
     rows.push({
-      vehicle_id: v.vehicle_id, registration_no: v.registration_no, trips: count,
-      km: km === null ? null : round2(km), days_on_road: road.size, days_in_maintenance: shop.size,
-      utilisation_pct: rangeDays > 0 ? Math.min(100, round2((road.size / rangeDays) * 100)) : null,
+      vehicle_id: v.vehicle_id,
+      registration_no: v.registration_no,
+      trips: count,
+      km: km === null ? null : round2(km),
+      days_on_road: road.size,
+      days_in_maintenance: shop.size,
+      utilisation_pct:
+        rangeDays > 0
+          ? Math.min(100, round2((road.size / rangeDays) * 100))
+          : null,
     });
   }
-  return rows.sort((a, b) => a.registration_no.localeCompare(b.registration_no));
+  return rows.sort((a, b) =>
+    a.registration_no.localeCompare(b.registration_no),
+  );
 }
 
 /** Sums of the rows; a truck with an unknown km adds nothing to km and is counted in `left_out`. */

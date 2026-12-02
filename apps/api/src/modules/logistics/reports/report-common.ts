@@ -9,7 +9,11 @@ export type ReportData<Row> = {
   currency: string | null;
 };
 
-export const envelope = <Row>(message: string, data: ReportData<Row>) => ({ success: true as const, message, data });
+export const envelope = <Row>(message: string, data: ReportData<Row>) => ({
+  success: true as const,
+  message,
+  data,
+});
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
@@ -18,22 +22,34 @@ const DAY_MS = 86_400_000;
 const utcDay = (value: unknown): number | null => {
   if (typeof value !== 'string' || !DATE.test(value)) return null;
   const t = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === value ? t : null;
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === value
+    ? t
+    : null;
 };
 
 export function assertRange(from: string, to: string): void {
-  if (utcDay(from) === null) throw new BadRequestException('"from" must be a date as YYYY-MM-DD.');
-  if (utcDay(to) === null) throw new BadRequestException('"to" must be a date as YYYY-MM-DD.');
-  if (from > to) throw new BadRequestException('"from" must not be after "to".');
+  if (utcDay(from) === null)
+    throw new BadRequestException('"from" must be a date as YYYY-MM-DD.');
+  if (utcDay(to) === null)
+    throw new BadRequestException('"to" must be a date as YYYY-MM-DD.');
+  if (from > to)
+    throw new BadRequestException('"from" must not be after "to".');
 }
 
 export function assertWithinDays(n: number): void {
   if (!Number.isInteger(n) || n < 0 || n > 365)
-    throw new BadRequestException('"withinDays" must be a whole number from 0 to 365.');
+    throw new BadRequestException(
+      '"withinDays" must be a whole number from 0 to 365.',
+    );
 }
 
 /** Inclusive days of [start,end] that fall inside [from,to]; null when either end is missing or malformed; 0 when disjoint. */
-export function clipDays(start: string | null, end: string | null, from: string, to: string): number | null {
+export function clipDays(
+  start: string | null,
+  end: string | null,
+  from: string,
+  to: string,
+): number | null {
   const s = utcDay(start?.slice(0, 10));
   const e = utcDay(end?.slice(0, 10));
   const f = utcDay(from);

@@ -29,8 +29,14 @@ export type MaintenanceDueRow = {
   days_left: number | null;
 };
 
-const ORDER: Record<ServiceState, number> = { OVERDUE: 0, DUE_SOON: 1, OK: 2, NOT_RECORDED: 3 };
-const finite = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const ORDER: Record<ServiceState, number> = {
+  OVERDUE: 0,
+  DUE_SOON: 1,
+  OK: 2,
+  NOT_RECORDED: 3,
+};
+const finite = (x: unknown): number | null =>
+  typeof x === 'number' && Number.isFinite(x) ? x : null;
 const oneDecimal = (x: number) => Math.round(x * 10) / 10;
 
 /**
@@ -54,10 +60,13 @@ export function maintenanceDueRows(
       if (filter.state && p.state !== filter.state) continue;
       // Nothing recorded: no due figures, whatever the status carries.
       const recorded = p.state !== 'NOT_RECORDED';
-      const dueDate = recorded && p.dueDate ? String(p.dueDate).slice(0, 10) : null;
+      const dueDate =
+        recorded && p.dueDate ? String(p.dueDate).slice(0, 10) : null;
       const daysLeft = daysBetween(today, dueDate);
       const listed =
-        p.state === 'OVERDUE' || p.state === 'DUE_SOON' || p.state === 'NOT_RECORDED' ||
+        p.state === 'OVERDUE' ||
+        p.state === 'DUE_SOON' ||
+        p.state === 'NOT_RECORDED' ||
         (daysLeft !== null && daysLeft <= withinDays);
       if (!listed) continue;
       const dueKm = recorded ? finite(p.dueKm) : null;
@@ -69,7 +78,10 @@ export function maintenanceDueRows(
         plan_name: p.plan_name,
         state: p.state,
         due_km: dueKm,
-        km_left: dueKm !== null && odometer !== null ? oneDecimal(dueKm - odometer) : null,
+        km_left:
+          dueKm !== null && odometer !== null
+            ? oneDecimal(dueKm - odometer)
+            : null,
         due_date: daysLeft === null ? null : dueDate,
         days_left: daysLeft,
       });
