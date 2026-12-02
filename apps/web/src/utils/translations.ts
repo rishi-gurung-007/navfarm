@@ -3193,7 +3193,7 @@ export const translations = {
     lgrWeightShipped: 'Weight Shipped (kg)',
     lgrFarmTotal: 'Farm total',
     lgrCpfTotalsNote:
-      'A trip split over two farms is one trip in the total. Draft figures come from costs not yet submitted and can still change.',
+      "A trip split over two farms is one trip in the total. Once a trip's costs are submitted, this report shows the vouchers Finance has, so its total can differ from the Trip Register's actual cost if the cost lines changed after submitting. Draft figures come from costs not yet submitted and can still change.",
     lgrCpfLeftOutNote:
       'Farm parts of trips with no known weight, left out of the weight figures: {{count}}',
     lgrChartCostPerFarm: 'Actual cost per farm',

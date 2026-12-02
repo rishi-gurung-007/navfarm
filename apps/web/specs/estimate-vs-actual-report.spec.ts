@@ -120,6 +120,24 @@ describe('Estimate vs Actual report definition', () => {
     expect(column('costs').cell(row({ draft: false }))).toBe('Submitted');
   });
 
+  it('says nothing about the limit where there is no variance to judge', () => {
+    // No estimate or no actual cost: the trip was never compared with the limit.
+    const unknown = row({
+      estimated_cost: null,
+      variance: null,
+      variance_pct: null,
+      over_threshold: false,
+    });
+    expect(column('over_threshold').cell(unknown)).toBe(NA);
+    expect(column('over_threshold').excel(unknown)).toBeNull();
+    // A known variance still reads Within limit / Over limit.
+    expect(
+      column('over_threshold').cell(
+        row({ variance: 10, variance_pct: 5, over_threshold: false }),
+      ),
+    ).toBe('Within limit');
+  });
+
   it('charts estimate against actual per trip with two series, leaving out trips without both figures', () => {
     const c = chart('estimate_vs_actual');
     expect(c.kind).toBe('bar');

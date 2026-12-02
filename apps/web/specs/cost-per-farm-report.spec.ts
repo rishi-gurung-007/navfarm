@@ -94,6 +94,14 @@ describe('Cost per Farm report definition', () => {
     expect(D.leftOutNoteKey).toBe('lgrCpfLeftOutNote');
   });
 
+  it('tells the reader that submitted trips use the vouchers Finance has, so the total can differ from the Trip Register', async () => {
+    const { translations } = await import('../src/utils/translations');
+    const note = (translations.en as Record<string, string>)[D.totalsNoteKey!];
+    expect(note).toMatch(/voucher/i);
+    expect(note).toMatch(/Trip Register/);
+    expect(note).toMatch(/draft/i);
+  });
+
   it('marks only the amount column as money', () => {
     expect(D.columns.filter((c) => c.money).map((c) => c.key)).toEqual([
       'amount',

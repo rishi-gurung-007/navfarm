@@ -110,8 +110,19 @@ export const ESTIMATE_VS_ACTUAL_REPORT: ReportDef<EstimateVsActualRow> = {
     {
       key: 'over_threshold',
       labelKey: 'lgrVarianceFlag',
-      cell: (r) => (r.over_threshold ? 'Over limit' : 'Within limit'),
-      excel: (r) => (r.over_threshold ? 'Over limit' : 'Within limit'),
+      // A trip with no variance (no estimate or no actual cost yet) was never compared with the limit.
+      cell: (r) =>
+        r.variance === null
+          ? NA
+          : r.over_threshold
+            ? 'Over limit'
+            : 'Within limit',
+      excel: (r) =>
+        r.variance === null
+          ? null
+          : r.over_threshold
+            ? 'Over limit'
+            : 'Within limit',
     },
     {
       key: 'costs',
