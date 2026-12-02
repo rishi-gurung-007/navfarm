@@ -48,6 +48,14 @@ describe('maintenanceDueRows', () => {
     })]);
   });
 
+  it('gives a NOT_RECORDED plan null figures even when the status carries a due km and date', () => {
+    const s = status({ v1: [plan('p', { state: 'NOT_RECORDED', dueKm: 12_000, dueDate: '2026-12-20' })] });
+    const rows = maintenanceDueRows([truck('v1', { odometer_km: null })], s, TODAY, 30, {});
+    expect(rows).toEqual([expect.objectContaining({
+      state: 'NOT_RECORDED', due_km: null, km_left: null, due_date: null, days_left: null,
+    })]);
+  });
+
   it('km left is the due km minus the odometer, null when the odometer is unknown', () => {
     const s = status({ v1: [plan('p', { state: 'OVERDUE', dueKm: 9_500 })] });
     expect(maintenanceDueRows([truck('v1', { odometer_km: 10_000 })], s, TODAY, 30, {})[0].km_left).toBe(-500);

@@ -52,13 +52,15 @@ export function maintenanceDueRows(
     if (filter.ownership && v.ownership !== filter.ownership) continue;
     for (const p of status.get(v.vehicle_id) ?? []) {
       if (filter.state && p.state !== filter.state) continue;
-      const dueDate = p.dueDate ? String(p.dueDate).slice(0, 10) : null;
+      // Nothing recorded: no due figures, whatever the status carries.
+      const recorded = p.state !== 'NOT_RECORDED';
+      const dueDate = recorded && p.dueDate ? String(p.dueDate).slice(0, 10) : null;
       const daysLeft = daysBetween(today, dueDate);
       const listed =
         p.state === 'OVERDUE' || p.state === 'DUE_SOON' || p.state === 'NOT_RECORDED' ||
         (daysLeft !== null && daysLeft <= withinDays);
       if (!listed) continue;
-      const dueKm = finite(p.dueKm);
+      const dueKm = recorded ? finite(p.dueKm) : null;
       const odometer = finite(v.odometer_km);
       rows.push({
         vehicle_id: v.vehicle_id,
