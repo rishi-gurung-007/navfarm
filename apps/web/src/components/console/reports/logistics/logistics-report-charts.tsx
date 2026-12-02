@@ -4,8 +4,10 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -34,16 +36,39 @@ const number = (v: unknown) =>
 export default function LogisticsReportCharts<Row>({
   charts,
   rows,
+  totals = {},
 }: {
   charts: ChartDef<Row>[];
   rows: Row[];
+  /** The report's totals, for charts that draw a reference line from one (a limit). */
+  totals?: Record<string, number | null>;
 }) {
   const { t } = useLanguage();
   return (
     <div className="mop-viz grid gap-4 lg:grid-cols-2">
       {charts.map((chart) => {
-        const data = chart.series(rows);
-        const empty = data.every((p) => p.value == null);
+        const first = chart.series(rows);
+        const second = chart.second?.series(rows);
+        // The second series shares the labels of the first, so each point carries both values.
+        const data = first.map((p, i) => ({
+          label: p.label,
+          value: p.value,
+          value2: second?.[i]?.value ?? null,
+        }));
+        const empty = data.every((p) => p.value == null && p.value2 == null);
+        // A limit that is missing draws no line; a non-finite value never reaches the chart.
+        const lines = (chart.lines?.(rows, totals) ?? []).filter((v) =>
+          Number.isFinite(v),
+        );
+        const refs = lines.map((y) => (
+          <ReferenceLine
+            key={`ref-${y}`}
+            y={y}
+            stroke="var(--text-secondary)"
+            strokeDasharray="4 4"
+            ifOverflow="extendDomain"
+          />
+        ));
         const title = t(chart.titleKey);
         const unit = chart.unit ?? '';
         const axes = [
@@ -81,6 +106,7 @@ export default function LogisticsReportCharts<Row>({
                     {chart.kind === 'line' ? (
                       <LineChart data={data} margin={{ top: 8, right: 12 }}>
                         {axes}
+                        {refs}
                         <Line
                           dataKey="value"
                           name={title}
@@ -93,14 +119,30 @@ export default function LogisticsReportCharts<Row>({
                     ) : (
                       <BarChart data={data} margin={{ top: 8, right: 12 }}>
                         {axes}
+                        {chart.second && <Legend />}
+                        {refs}
                         <Bar
                           dataKey="value"
-                          name={title}
+                          name={
+                            chart.second
+                              ? t(chart.labelKey ?? chart.titleKey)
+                              : title
+                          }
                           fill="var(--viz-1)"
                           radius={[4, 4, 0, 0]}
                           maxBarSize={40}
                           isAnimationActive={false}
                         />
+                        {chart.second && (
+                          <Bar
+                            dataKey="value2"
+                            name={t(chart.second.labelKey)}
+                            fill="var(--viz-2)"
+                            radius={[4, 4, 0, 0]}
+                            maxBarSize={40}
+                            isAnimationActive={false}
+                          />
+                        )}
                       </BarChart>
                     )}
                   </ResponsiveContainer>

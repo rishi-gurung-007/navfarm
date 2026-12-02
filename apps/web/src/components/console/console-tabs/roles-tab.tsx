@@ -92,6 +92,12 @@ const DEFAULT_RESOURCES = [
   },
   {
     module_code: 'REPORTS',
+    resource: 'LOGISTICS_ESTIMATE_VS_ACTUAL',
+    name: 'Estimate vs Actual',
+    nameKey: 'lgrEstimateVsActual',
+  },
+  {
+    module_code: 'REPORTS',
     resource: 'LOGISTICS_MAINTENANCE_DUE',
     name: 'Maintenance Due',
     nameKey: 'lgrMaintenanceDue',

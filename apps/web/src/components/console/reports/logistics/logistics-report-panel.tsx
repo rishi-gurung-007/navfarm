@@ -378,7 +378,11 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
       ) : rows.length === 0 ? (
         <EmptyState title={t('lgrNoRows')} />
       ) : tab === 'charts' ? (
-        <LogisticsReportCharts charts={def.charts} rows={rows} />
+        <LogisticsReportCharts
+          charts={def.charts}
+          rows={rows}
+          totals={report.totals}
+        />
       ) : (
         <ScrollTable label={t(def.titleKey)}>
           <thead>

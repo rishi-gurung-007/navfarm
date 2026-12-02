@@ -1,12 +1,14 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull, sql, sum } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql, sum } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../core/database/schema';
+import { companyCondition } from '../../common/master-data-scope';
 import { farmScope, restrictedScopeConditions } from '../../common/farm-scope';
 import { documentExpiryRows, type DocumentExpiryFact, type DocumentExpiryRow } from './reports/document-expiry.metrics';
 import { MaintenanceChecksService } from './maintenance-checks.service';
 import { maintenanceDueRows, type MaintenanceDueRow } from './reports/maintenance-due.metrics';
+import { estimateVsActualRows, estimateVsActualTotals, type EstimateVsActualRow, type EstimateVsActualTotals } from './reports/estimate-vs-actual.metrics';
 import { tripRegisterRows, tripRegisterTotals, type TripFact, type TripRegisterRow } from './reports/trip-register.metrics';
 import type { DueQueryDto, RangeQueryDto } from './reports/logistics-report.dto';
 import { assertRange, assertWithinDays, localToday, type ReportData } from './reports/report-common';
@@ -155,6 +157,21 @@ export class LogisticsReportService {
     return out;
   }
 
+  /**
+   * The trip filters every range report shares: tenant, company, not deleted, the user's farm scope, the range (a trip is in
+   * it by its actual departure day, else its planned departure day) and the truck and route filters.
+   */
+  protected tripRangeConditions(query: RangeQueryDto, companyId: string, tenantId: string) {
+    const T = schema.logisticsTrip;
+    return [
+      eq(T.tenant_id, tenantId), eq(T.company_id, companyId), isNull(T.deleted_at),
+      ...restrictedScopeConditions(farmScope(this.cls), { companyId: T.company_id }),
+      sql`date(coalesce(${T.actual_departure}, ${T.planned_departure})) between ${query.from} and ${query.to}`,
+      ...(query.truckId ? [eq(T.vehicle_id, query.truckId)] : []),
+      ...(query.routeId ? [eq(T.route_id, query.routeId)] : []),
+    ];
+  }
+
   async tripRegister(query: RangeQueryDto, tenantId: string): Promise<ReportData<TripRegisterRow>> {
     assertRange(query.from, query.to);
     const out = { ...this.emptyReport<TripRegisterRow>(), totals: tripRegisterTotals([]) };
@@ -177,11 +194,7 @@ export class LogisticsReportService {
       .leftJoin(D, eq(D.driver_id, T.driver_id))
       .leftJoin(R, eq(R.route_id, T.route_id))
       .where(and(
-        eq(T.tenant_id, tenantId), eq(T.company_id, companyId), isNull(T.deleted_at),
-        ...restrictedScopeConditions(farmScope(this.cls), { companyId: T.company_id }),
-        sql`date(coalesce(${T.actual_departure}, ${T.planned_departure})) between ${query.from} and ${query.to}`,
-        ...(query.truckId ? [eq(T.vehicle_id, query.truckId)] : []),
-        ...(query.routeId ? [eq(T.route_id, query.routeId)] : []),
+        ...this.tripRangeConditions(query, companyId, tenantId),
         ...(query.driverId ? [eq(T.driver_id, query.driverId)] : []),
         ...(query.status ? [eq(T.status, query.status)] : []),
       ));
@@ -204,6 +217,56 @@ export class LogisticsReportService {
       truckId: query.truckId, routeId: query.routeId, status: query.status, driverId: query.driverId,
     });
     out.totals = tripRegisterTotals(out.rows);
+    out.currency = currency;
+    return out;
+  }
+
+  /** The company's cost variance limit (Logistics Settings), or null when it has no settings row. */
+  protected async varianceThreshold(companyId: string, tenantId: string): Promise<number | null> {
+    const S = schema.logisticsSetting;
+    const [setting] = await this.db.select({ cost_variance_pct: S.cost_variance_pct }).from(S)
+      .where(and(eq(S.tenant_id, tenantId), companyCondition(S.company_id, companyId), isNull(S.deleted_at))).limit(1);
+    return setting ? num(setting.cost_variance_pct) : null;
+  }
+
+  async estimateVsActual(query: RangeQueryDto, tenantId: string): Promise<ReportData<EstimateVsActualRow>> {
+    assertRange(query.from, query.to);
+    const out = { ...this.emptyReport<EstimateVsActualRow>(), totals: estimateVsActualTotals([], null) };
+    const companyId = this.companyFor(query.companyId);
+    if (!companyId) return out;
+
+    const T = schema.logisticsTrip;
+    const V = schema.logisticsVehicle;
+    const R = schema.logisticsRoute;
+    // Cancelled trips are not read; the names are left-joined so a deleted truck or route does not hide the trip.
+    const found = await this.db.select({
+      trip_id: T.trip_id, trip_no: T.trip_no, status: T.status,
+      registration_no: V.registration_no, route_code: R.route_code,
+      estimated_cost: T.estimated_cost, costs_submitted_at: T.costs_submitted_at,
+    }).from(T)
+      .leftJoin(V, eq(V.vehicle_id, T.vehicle_id))
+      .leftJoin(R, eq(R.route_id, T.route_id))
+      .where(and(...this.tripRangeConditions(query, companyId, tenantId), ne(T.status, 'CANCELLED')))
+      .orderBy(sql`date(coalesce(${T.actual_departure}, ${T.planned_departure}))`, T.trip_no);
+
+    const threshold = await this.varianceThreshold(companyId, tenantId);
+    out.totals = { ...estimateVsActualTotals([], threshold) };
+    if (!found.length) return out;
+
+    const currency = await this.baseCurrencyCode(companyId, tenantId);
+    const actual = currency ? await this.actualCostByTrip(found.map((t) => t.trip_id), tenantId) : new Map<string, number>();
+    const rows = estimateVsActualRows(found.map((t) => ({
+      trip_id: t.trip_id, trip_no: String(t.trip_no), status: String(t.status),
+      registration_no: t.registration_no ?? null, route_code: t.route_code ?? null,
+      // Money is the company's base currency only: with none known the columns stay null.
+      estimated_cost: currency ? num(t.estimated_cost) : null,
+      actual_cost: currency ? (actual.get(t.trip_id) ?? null) : null,
+      costs_submitted_at: t.costs_submitted_at ?? null,
+    })), threshold);
+    const totals = estimateVsActualTotals(rows, threshold);
+    out.rows = rows;
+    out.left_out = totals.left_out;
+    out.totals = { ...totals };
     out.currency = currency;
     return out;
   }

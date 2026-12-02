@@ -45,6 +45,15 @@ export type ChartDef<Row> = {
   unit?: string;
   /** One point per label; a chart whose values are all null shows "no data". */
   series: (rows: Row[]) => { label: string; value: number | null }[];
+  /** The name of the series, shown in a legend when the chart has a `second` one. */
+  labelKey?: TranslationKeys;
+  /** A bar chart's second series, drawn beside the first over the same labels (estimate beside actual). */
+  second?: {
+    labelKey: TranslationKeys;
+    series: (rows: Row[]) => { label: string; value: number | null }[];
+  };
+  /** Horizontal reference lines at these values (a limit); none for an empty list. Gets the report's `totals`. */
+  lines?: (rows: Row[], totals: Record<string, number | null>) => number[];
 };
 
 /** A figure of `data.totals`, shown in the strip above the rows and written to Excel. */

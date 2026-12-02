@@ -28,4 +28,11 @@ describe('LogisticsReportController', () => {
       moduleCode: 'REPORTS', resource: 'LOGISTICS_TRIP_REGISTER', action: 'view',
     });
   });
+
+  it('guards estimate-vs-actual with its own REPORTS key', () => {
+    const handler = LogisticsReportController.prototype.estimateVsActual;
+    expect(Reflect.getMetadata(REQUIRE_PERMISSION_KEY, handler)).toEqual({
+      moduleCode: 'REPORTS', resource: 'LOGISTICS_ESTIMATE_VS_ACTUAL', action: 'view',
+    });
+  });
 });

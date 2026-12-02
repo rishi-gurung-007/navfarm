@@ -3173,6 +3173,19 @@ export const translations = {
     lgrChartTripsByStatus: 'Trips by status',
     lgrChartCostPerTrip: 'Actual cost per trip (top 15)',
     lgrChartTripsPerTruck: 'Trips per truck',
+    lgrEstimateVsActualDescription:
+      "Each trip's estimated cost against its actual cost, with the variance and whether it passes the company's limit, for the active company.",
+    lgrVariance: 'Variance',
+    lgrVariancePct: 'Variance %',
+    lgrVarianceLimit: 'Variance Limit',
+    lgrVarianceFlag: 'Against Limit',
+    lgrCosts: 'Costs',
+    lgrTotalsNeedBoth:
+      'Totals count only trips with both an estimate and an actual cost. Actual figures from draft trips can still change.',
+    lgrEvaLeftOutNote:
+      'Trips left out of the totals, no estimate or no actual cost yet: {{count}}',
+    lgrChartEstimateVsActual: 'Estimate vs actual per trip (first 15)',
+    lgrChartVariancePct: 'Variance % per trip (largest 15), dashed lines mark the limit',
     lgrDocLeftOutNote:
       'Papers not listed, no readable expiry date: {{count}}',
     expExpenseVoucher: 'Expense Voucher',

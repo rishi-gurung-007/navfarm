@@ -347,3 +347,150 @@ describe('LogisticsReportService.tripRegister', () => {
     expect(out.rows[0].estimated_cost).toBeNull();
   });
 });
+
+/** Logistics Phase 7: the Estimate vs Actual read: trips of the range, their cost lines, the company's variance limit. */
+describe('LogisticsReportService.estimateVsActual', () => {
+  const TENANT = 'tenant-1';
+  const CO = 'co-1';
+  let trips: any[];
+  let costs: any[];
+  let company: any[];
+  let currency: any[];
+  let settings: any[];
+  let reads: { table: unknown; sql: string; params: unknown[] }[];
+
+  const makeService = (scope: { companyId: string | null } | null) => {
+    const rowsFor = (table: unknown) =>
+      table === schema.logisticsTrip ? trips : table === schema.logisticsTripCost ? costs
+        : table === schema.companyMaster ? company : table === schema.currencyMaster ? currency
+          : table === schema.logisticsSetting ? settings : [];
+    const db: any = {
+      select: jest.fn(() => {
+        const state: { table?: unknown } = {};
+        const chain: any = {
+          from: (table: unknown) => { state.table = table; return chain; },
+          leftJoin: () => chain,
+          where: (cond: any) => {
+            const q = new MySqlDialect().sqlToQuery(cond);
+            reads.push({ table: state.table, sql: q.sql, params: q.params });
+            const result = Promise.resolve(rowsFor(state.table).map((r) => ({ ...r })));
+            return Object.assign(result, { groupBy: () => result, orderBy: () => result, limit: () => result });
+          },
+        };
+        return chain;
+      }),
+    };
+    const cls: any = { get: (key: string) => (key === 'tenantDb' ? db : key === FARM_SCOPE_KEY ? scope : undefined) };
+    return { service: new LogisticsReportService(cls, {} as any), db };
+  };
+  const trip = (id: string, over: Record<string, unknown> = {}) => ({
+    trip_id: id, trip_no: `TRP-${id}`, status: 'CLOSED', registration_no: 'ABC 123', route_code: 'R-1',
+    estimated_cost: '100.00', costs_submitted_at: '2026-12-06 10:00:00', ...over,
+  });
+  const Q = { from: '2026-12-01', to: '2026-12-31' };
+
+  beforeEach(() => {
+    trips = [];
+    costs = [];
+    company = [{ base_currency_id: 'cur-1' }];
+    currency = [{ iso_code: 'USD' }];
+    settings = [{ cost_variance_pct: '10.00' }];
+    reads = [];
+  });
+
+  it('refuses a company other than the workspace company, and a reversed range, before reading', async () => {
+    const { service, db } = makeService({ companyId: CO });
+    await expect(service.estimateVsActual({ ...Q, companyId: 'other' }, TENANT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.estimateVsActual({ from: '2026-12-31', to: '2026-12-01' }, TENANT)).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty report without reading when no company is in scope or requested', async () => {
+    const { service, db } = makeService({ companyId: null });
+    const out = await service.estimateVsActual(Q, TENANT);
+    expect(out).toMatchObject({ rows: [], left_out: 0, currency: null });
+    expect(out.totals).toMatchObject({ estimated: null, threshold_pct: null });
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('reads the company\'s own non-deleted trips of this tenant in the range and renders the truck and route filters', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.estimateVsActual({ ...Q, companyId: CO, truckId: 'v9', routeId: 'r9' }, TENANT);
+    const r = reads.find((x) => x.table === schema.logisticsTrip)!;
+    expect(r.sql).toContain('`deleted_at` is null');
+    expect(r.sql).toContain('`tenant_id`');
+    expect(r.sql).toContain('`company_id`');
+    expect(r.sql).toContain('coalesce');
+    expect(r.sql).toContain('`vehicle_id`');
+    expect(r.sql).toContain('`route_id`');
+    expect(r.sql).toContain('`status`');
+    expect(r.params).toEqual(expect.arrayContaining([TENANT, CO, '2026-12-01', '2026-12-31', 'v9', 'r9', 'CANCELLED']));
+  });
+
+  it('reads the company\'s variance limit from its settings row, scoped to tenant and company, not deleted', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    const s = reads.find((x) => x.table === schema.logisticsSetting)!;
+    expect(s.sql).toContain('`deleted_at` is null');
+    expect(s.sql).toContain('`tenant_id`');
+    expect(s.sql).toContain('`company_id`');
+    expect(s.params).toEqual(expect.arrayContaining([TENANT, CO]));
+  });
+
+  it('sums only active, non-estimate, non-deleted cost lines, and works out variance, flag and totals', async () => {
+    trips = [trip('a'), trip('b', { costs_submitted_at: null }), trip('c')];
+    costs = [{ trip_id: 'a', total: '120.50' }, { trip_id: 'b', total: '105.00' }];
+    const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    const costRead = reads.find((x) => x.table === schema.logisticsTripCost)!;
+    expect(costRead.sql).toContain('`is_estimate`');
+    expect(costRead.sql).toContain('`is_active`');
+    expect(costRead.sql).toContain('`deleted_at` is null');
+    expect(out.rows.map((r) => [r.trip_id, r.estimated_cost, r.actual_cost, r.variance, r.variance_pct, r.over_threshold, r.draft])).toEqual([
+      ['a', 100, 120.5, 20.5, 20.5, true, false],
+      ['b', 100, 105, 5, 5, false, true],
+      ['c', 100, null, null, null, false, false],
+    ]);
+    expect(out.totals).toEqual({ estimated: 200, actual: 225.5, variance: 25.5, variance_pct: 12.75, threshold_pct: 10, left_out: 1 });
+    expect(out.left_out).toBe(1);
+    expect(out.currency).toBe('USD');
+  });
+
+  it('a company with no settings row gives a null threshold and no flag, and still returns its rows', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', total: '500.00' }];
+    settings = [];
+    const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    expect(out.totals.threshold_pct).toBeNull();
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0]).toMatchObject({ variance_pct: 400, over_threshold: false });
+    expect(out.currency).toBe('USD');
+  });
+
+  it('a company with no base currency gives null currency and null money, and still returns its rows', async () => {
+    trips = [trip('a')];
+    costs = [{ trip_id: 'a', total: '500.00' }];
+    company = [];
+    const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    expect(out.currency).toBeNull();
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0]).toMatchObject({ estimated_cost: null, actual_cost: null, variance: null, variance_pct: null, over_threshold: false });
+    expect(out.totals).toMatchObject({ estimated: null, actual: null, variance: null, variance_pct: null });
+    expect(out.left_out).toBe(1);
+  });
+
+  it('a company with neither settings nor currency gives null for both and does not fail', async () => {
+    trips = [trip('a')];
+    company = [];
+    settings = [];
+    const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    expect(out.currency).toBeNull();
+    expect(out.totals.threshold_pct).toBeNull();
+    expect(out.rows).toHaveLength(1);
+  });
+
+  it('leaves cancelled trips out', async () => {
+    trips = [trip('a'), trip('x', { status: 'CANCELLED' })];
+    const out = await makeService({ companyId: CO }).service.estimateVsActual(Q, TENANT);
+    expect(out.rows.map((r) => r.trip_id)).toEqual(['a']);
+  });
+});

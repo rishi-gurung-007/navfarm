@@ -37,7 +37,7 @@ const STATUSES = [
   'CANCELLED',
 ];
 
-const money = (n: number | null) =>
+export const money = (n: number | null) =>
   n === null
     ? NA
     : n.toLocaleString('en-US', {
@@ -71,7 +71,7 @@ async function listOf(
   }
 }
 
-const routes = ({ company }: { company: string }) =>
+export const routes = ({ company }: { company: string }) =>
   listOf('/logistics/route', company, 'route_id', 'route_code');
 const drivers = ({ company }: { company: string }) =>
   listOf('/logistics/driver', company, 'driver_id', 'driver_name');

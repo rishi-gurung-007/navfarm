@@ -36,4 +36,11 @@ export class LogisticsReportController {
     const data = await this.reports.tripRegister(query, req.user?.tenantId || req['tenantId']);
     return envelope('Trip register report retrieved successfully.', data);
   }
+
+  @Get('estimate-vs-actual') @RequirePermission('REPORTS', 'LOGISTICS_ESTIMATE_VS_ACTUAL', 'view')
+  @ApiOperation({ summary: 'Estimated against actual cost per trip, with the variance and the company limit' })
+  async estimateVsActual(@Query() query: RangeQueryDto, @Req() req: any) {
+    const data = await this.reports.estimateVsActual(query, req.user?.tenantId || req['tenantId']);
+    return envelope('Estimate vs actual report retrieved successfully.', data);
+  }
 }
