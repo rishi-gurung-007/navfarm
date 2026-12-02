@@ -47,6 +47,7 @@ import { ReportingPeriodModule } from './modules/master-data/reporting-period/re
 import { AccountingPeriodModule } from './modules/master-data/accounting-period/accounting-period.module';
 import { LogisticsModule } from './modules/logistics/logistics.module';
 import { LogisticsCostModule } from './modules/logistics/logistics-cost.module';
+import { LogisticsAlertModule } from './modules/logistics/logistics-alert.module';
 import { KpiMetricModule } from './modules/master-data/kpi-metric/kpi-metric.module';
 import { ActivityModule } from './modules/master-data/activity/activity.module';
 import { FeedFormulaModule } from './modules/master-data/feed-formula/feed-formula.module';
@@ -164,6 +165,7 @@ import { SystemController } from './system/system.controller';
     AccountingPeriodModule,
     LogisticsModule,
     LogisticsCostModule,
+    LogisticsAlertModule,
     KpiMetricModule,
     ActivityModule,
     FeedFormulaModule,

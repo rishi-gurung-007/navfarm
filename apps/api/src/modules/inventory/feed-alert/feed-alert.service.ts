@@ -51,7 +51,7 @@ const num = (v: string | null) => (v == null ? null : Number(v));
 /** Feed requisitions not yet approved — the statuses a REQ_DEADLINE reminder is about (checkpoint 20). */
 const OPEN_FEED_REQ_STATUSES = ['AUTO_DRAFT', 'DRAFT', 'PENDING_APPROVAL'];
 /** Q1: admins see every alert of a farm in their scope; everyone else by role code. */
-const SEES_ALL = [...ADMIN_USER_TYPES, 'OPERATIONAL_ADMIN'];
+export const SEES_ALL = [...ADMIN_USER_TYPES, 'OPERATIONAL_ADMIN'];
 
 export type PushedEventType =
   | 'MILL_DISPATCH'
@@ -69,7 +69,7 @@ export type PushedSubjectType =
   | 'REQUISITION'
   | 'STOCK_TAKE';
 
-type AlertUser = { userId?: string; userType?: string };
+export type AlertUser = { userId?: string; userType?: string };
 
 export function visibleTo(
   alert: {
@@ -93,6 +93,38 @@ export function visibleTo(
       normalizeFeedRecipientRole(alert.escalation_role),
     )
   );
+}
+
+/**
+ * L15: the user's role codes in one company — role codes are company-bound (role_master.company_id), so only the
+ * alert's company's roles count. Shared with the logistics alerts, which address recipients the same way.
+ */
+export async function alertRoleCodesOf(
+  db: MySql2Database<typeof schema>,
+  userId: string | undefined,
+  companyId: string,
+): Promise<string[]> {
+  if (!userId) return [];
+  const rows = await db
+    .select({ code: schema.roleMaster.role_code })
+    .from(schema.userRoleAssignment)
+    .innerJoin(
+      schema.roleMaster,
+      eq(schema.roleMaster.role_id, schema.userRoleAssignment.role_id),
+    )
+    .where(
+      and(
+        eq(schema.userRoleAssignment.user_id, userId),
+        eq(schema.userRoleAssignment.is_active, true),
+        or(
+          isNull(schema.userRoleAssignment.expires_at),
+          gt(schema.userRoleAssignment.expires_at, sql`CURRENT_TIMESTAMP`),
+        ),
+        eq(schema.roleMaster.company_id, companyId),
+        eq(schema.roleMaster.is_active, true),
+      ),
+    );
+  return rows.map((r) => r.code);
 }
 
 /**
@@ -991,27 +1023,7 @@ export class FeedAlertService {
     userId: string | undefined,
     companyId: string,
   ): Promise<string[]> {
-    if (!userId) return [];
-    const rows = await this.db
-      .select({ code: schema.roleMaster.role_code })
-      .from(schema.userRoleAssignment)
-      .innerJoin(
-        schema.roleMaster,
-        eq(schema.roleMaster.role_id, schema.userRoleAssignment.role_id),
-      )
-      .where(
-        and(
-          eq(schema.userRoleAssignment.user_id, userId),
-          eq(schema.userRoleAssignment.is_active, true),
-          or(
-            isNull(schema.userRoleAssignment.expires_at),
-            gt(schema.userRoleAssignment.expires_at, sql`CURRENT_TIMESTAMP`),
-          ),
-          eq(schema.roleMaster.company_id, companyId),
-          eq(schema.roleMaster.is_active, true),
-        ),
-      );
-    return rows.map((r) => r.code);
+    return alertRoleCodesOf(this.db, userId, companyId);
   }
 
   /** Every rule of the company that could apply to this farm — inactive ones too, but never a soft-deleted one: its open alerts resolve as RULE_OFF either way. */

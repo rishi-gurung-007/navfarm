@@ -56,6 +56,7 @@ import { WorkOrderController } from '../modules/logistics/work-order.controller'
 import { LogisticsRateApprovalController } from '../modules/logistics/logistics-rate-approval.controller';
 import { LogisticsCostController, LogisticsVoucherController } from '../modules/logistics/logistics-cost.controller';
 import { WorkOrderCompletionController } from '../modules/logistics/work-order-completion.controller';
+import { LogisticsAlertController } from '../modules/logistics/logistics-alert.controller';
 import { BudgetController } from '../modules/piggery/budget/budget.controller';
 import { FaConversionController } from '../modules/piggery/animal/fa-conversion/fa-conversion.controller';
 import { KillSheetsController } from '../modules/production/kill-sheets/kill-sheets.controller';
@@ -134,6 +135,7 @@ const SCOPED = {
   LogisticsCostController,
   LogisticsVoucherController,
   WorkOrderCompletionController,
+  LogisticsAlertController,
   BudgetController,
   FaConversionController,
   KillSheetsController,
