@@ -6,12 +6,15 @@ import { LogisticsTripController } from './logistics-trip.controller';
 import { LogisticsTripService } from './logistics-trip.service';
 import { RoadDistanceController } from './road-distance.controller';
 import { RoadDistanceService } from './road-distance.service';
+import { MaintenanceChecksService } from './maintenance-checks.service';
+import { WorkOrderController } from './work-order.controller';
+import { WorkOrderService } from './work-order.service';
 
-/** Logistics (NAVFarm TDD: Logistics Module). Phase 1: the masters a trip is planned from. Phase 2: trips. */
+/** Logistics (NAVFarm TDD: Logistics Module). Phase 1: the masters a trip is planned from. Phase 2: trips. Phase 5: work orders. */
 @Module({
   imports: [UomModule],
-  controllers: [...LOGISTICS_CONTROLLERS, RoadDistanceController, LogisticsTripController],
-  providers: [LogisticsMasterService, RoadDistanceService, LogisticsTripService],
-  exports: [LogisticsMasterService, LogisticsTripService],
+  controllers: [...LOGISTICS_CONTROLLERS, RoadDistanceController, LogisticsTripController, WorkOrderController],
+  providers: [LogisticsMasterService, RoadDistanceService, LogisticsTripService, MaintenanceChecksService, WorkOrderService],
+  exports: [LogisticsMasterService, LogisticsTripService, MaintenanceChecksService, WorkOrderService],
 })
 export class LogisticsModule {}

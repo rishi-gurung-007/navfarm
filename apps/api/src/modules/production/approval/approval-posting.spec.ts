@@ -3,6 +3,8 @@ import { ApprovalService } from './approval.service';
 import { transactionCls, useFarmScope } from '../../../test-utils/transaction-cls';
 import * as schema from '../../../core/database/schema';
 
+const noGrants: any = { innerJoin: () => noGrants, where: async () => [] };
+
 describe('approval posting', () => {
   let request: any;
   let items: any[];
@@ -28,7 +30,8 @@ describe('approval posting', () => {
         try { return await work(db); }
         catch (error) { request = before; throw error; }
       }),
-      select: () => ({ from: (table: unknown) => ({ where: (condition: any) => {
+      // The decider's role grants (userRoleAssignment, read through joins) are empty here.
+      select: () => ({ from: (table: unknown) => table === schema.userRoleAssignment ? noGrants : ({ where: (condition: any) => {
         queries.push({ table, ...new MySqlDialect().sqlToQuery(condition) });
         return {
           for: async () => {

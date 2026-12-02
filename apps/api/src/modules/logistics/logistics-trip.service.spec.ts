@@ -1,11 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ClsService } from 'nestjs-cls';
+import { getTableName } from 'drizzle-orm';
 import { MySqlDialect } from 'drizzle-orm/mysql-core';
 import { transactionCls, useFarmScope } from '../../test-utils/transaction-cls';
 import * as schema from '../../core/database/schema';
 import { AuditLogService } from '../system/audit-log/audit-log.service';
 import { UomService } from '../master-data/uom/uom.service';
 import { LogisticsTripService } from './logistics-trip.service';
+import { MaintenanceChecksService } from './maintenance-checks.service';
 
 /**
  * Logistics Phase 2, Task 4. The db double answers by table (like stock-transfer.service.spec.ts), not by call order,
@@ -25,8 +27,11 @@ describe('LogisticsTripService', () => {
   /** Locations on each farm — stands in for the database answering locationOnFarm. */
   let farmLocations: Record<string, string[]> = {};
   const render = (cond: any) => new MySqlDialect().sqlToQuery(cond);
+  /** Every read in order, with its lock mode (`update`, `share`, or none); 'BEGIN' marks a transaction opening. */
+  const reads: { table: unknown; mode?: string }[] = [];
   const chain = (table: unknown) => {
     let where: { sql: string; params: unknown[] } | undefined;
+    let mode: string | undefined;
     const result = () => {
       const all = rows.get(table) ?? [];
       // A Transfer Order read under a farm scope answers only for TOs from or to that farm, as MySQL would.
@@ -52,8 +57,15 @@ describe('LogisticsTripService', () => {
         }
         return self;
       },
-      limit: () => self, offset: () => self, for: () => self, groupBy: () => self,
-      then: (ok: any, err: any) => Promise.resolve(result()).then(ok, err),
+      limit: () => self, offset: () => self, groupBy: () => self,
+      for: (m: string) => {
+        mode = m;
+        return self;
+      },
+      then: (ok: any, err: any) => {
+        reads.push({ table, mode });
+        return Promise.resolve(result()).then(ok, err);
+      },
     };
     return self;
   };
@@ -73,7 +85,14 @@ describe('LogisticsTripService', () => {
         return { where: jest.fn().mockResolvedValue([{ affectedRows: affected.get(table) ?? 1 }]) };
       }),
     })),
+    transaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => {
+      reads.push({ table: 'BEGIN' });
+      return work(db);
+    }),
   };
+  /** The reads made inside the (last) transaction, as `table:mode`. */
+  const name = (t: unknown) => (t === 'BEGIN' ? 'BEGIN' : getTableName(t as any));
+  const inTransaction = () => reads.slice(reads.map((r) => r.table).lastIndexOf('BEGIN') + 1).map((r) => `${name(r.table)}:${r.mode ?? 'plain'}`);
 
   const company = 'co-1';
   const route = {
@@ -113,6 +132,7 @@ describe('LogisticsTripService', () => {
   beforeEach(async () => {
     rows.clear();
     lastWhere.clear();
+    reads.length = 0;
     affected.clear();
     farmLocations = {};
     inserts.length = 0;
@@ -138,10 +158,14 @@ describe('LogisticsTripService', () => {
     rows.set(schema.logisticsDriver, [driver()]);
     rows.set(schema.logisticsSetting, []);
     rows.set(schema.logisticsFreightRate, []);
+    rows.set(schema.logisticsWorkOrder, []);
+    rows.set(schema.logisticsServicePlan, []);
+    rows.set(schema.userMaster, []);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LogisticsTripService,
+        MaintenanceChecksService,
         { provide: ClsService, useValue: (cls = transactionCls(db)) },
         { provide: AuditLogService, useValue: audit },
         { provide: UomService, useValue: { resolveConversionFactor } },
@@ -437,6 +461,12 @@ describe('LogisticsTripService', () => {
       expect(updates).toHaveLength(0);
     });
 
+    it("move to CLOSED is refused: the trip closes when its costs are submitted and approved", async () => {
+      rows.set(schema.logisticsTrip, [trip({ status: 'RETURNED' })]);
+      await expect(service.move('trip-1', { to: 'CLOSED' }, 't1')).rejects.toThrow("Submit the trip's costs to close it.");
+      expect(updates).toHaveLength(0);
+    });
+
     it('a trip to Colcom needs the HQ approval reference before CONFIRMED', async () => {
       rows.set(schema.logisticsTrip, [trip({ status: 'PLANNED', vehicle_id: 'v-1', driver_id: 'dr-1' })]);
       rows.set(schema.logisticsDeliveryZone, [colcomZone]);
@@ -707,6 +737,335 @@ describe('LogisticsTripService', () => {
       await service.onBatchTransferPosted('trip-1', 't1', { userId: 'u1' });
       expect(order).toEqual(['shipped', 'arrived']);
       expect(service.onShipped).toHaveBeenCalledWith('trip-1', 't1', { userId: 'u1' });
+    });
+  });
+  describe('maintenance (Phase 5)', () => {
+    const kmPlan = {
+      plan_id: 'p-km', tenant_id: 't1', company_id: company, plan_name: '10,000 km service', vehicle_id: null, vehicle_type: 'BULK_FEED',
+      interval_km: '10000.0', interval_days: null, grace_km: '500.0', grace_days: null, is_active: true, deleted_at: null,
+    };
+    const order = (over: any = {}) => ({
+      work_order_id: 'wo-1', tenant_id: 't1', company_id: company, work_order_no: 'WO-000001', vehicle_id: 'v-1', plan_id: null,
+      status: 'SCHEDULED', planned_start: '2026-11-20', planned_end: '2026-11-20', completion_date: null, odometer_km: null,
+      deleted_at: null, ...over,
+    });
+    /** The last 10,000 km service at 42,400 km: a truck at 52,950 km is 550 km over, 50 beyond the 500 km grace. */
+    const lastService = order({ work_order_id: 'wo-0', work_order_no: 'WO-000000', plan_id: 'p-km', status: 'COMPLETED', planned_start: null, planned_end: null, completion_date: '2026-09-01', odometer_km: '42400.0' });
+    const booked = 'Maintenance WO-000001 booked 20/11/26 - 20/11/26.';
+    const overdue = '10,000 km service overdue by 550 km.';
+    const light = (over: any = {}) => trip({ load_value: '1000.00', ...over });
+    const overdueTruck = (over: any = {}) => truck({ odometer_km: '52950.0', ...over });
+    const tripUpdates = () => updates.filter((u) => u.table === schema.logisticsTrip);
+    const override = { service_override_vehicle_id: 'v-1', service_override_reason: 'Booked for Monday', service_override_by: 'u-fm', service_override_at: '2026-11-15 09:00:00' };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date(2026, 10, 15, 10) });
+      rows.set(schema.logisticsServicePlan, [kmPlan]);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    describe('find vehicle', () => {
+      it('excludes a truck with a booked work order, not overridable', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        rows.set(schema.logisticsWorkOrder, [order()]);
+        const out: any = await service.findVehicle('trip-1', 't1');
+        expect(out.eligible).toEqual([]);
+        expect(out.excluded).toEqual([expect.objectContaining({ reasons: [booked], overridable: false })]);
+      });
+
+      it('excludes a truck overdue beyond grace, overridable when that is its only reason', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService]);
+        const out: any = await service.findVehicle('trip-1', 't1');
+        expect(out.excluded).toEqual([expect.objectContaining({ reasons: [overdue], overridable: true })]);
+      });
+
+      it('a truck with a service and another reason is not overridable', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        rows.set(schema.logisticsVehicle, [overdueTruck({ is_active: false })]);
+        rows.set(schema.logisticsWorkOrder, [lastService]);
+        const out: any = await service.findVehicle('trip-1', 't1');
+        expect(out.excluded[0]).toMatchObject({ reasons: ['Vehicle is inactive.', overdue], overridable: false });
+      });
+
+      it('a running work order says "In maintenance (WO-…)" and not also the truck status', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        rows.set(schema.logisticsVehicle, [truck({ status: 'IN_MAINTENANCE' })]);
+        rows.set(schema.logisticsWorkOrder, [order({ work_order_no: 'WO-000003', status: 'IN_PROGRESS' })]);
+        const out: any = await service.findVehicle('trip-1', 't1');
+        expect(out.excluded[0].reasons).toEqual(['In maintenance (WO-000003).']);
+      });
+
+      it("the trip's override for that truck removes its service reasons only, never a work order's", async () => {
+        rows.set(schema.logisticsTrip, [light(override)]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService]);
+        let out: any = await service.findVehicle('trip-1', 't1');
+        expect(out.eligible.map((v: any) => v.vehicle_id)).toEqual(['v-1']);
+
+        rows.set(schema.logisticsWorkOrder, [lastService, order()]);
+        out = await service.findVehicle('trip-1', 't1');
+        expect(out.excluded[0]).toMatchObject({ reasons: [booked], overridable: false });
+      });
+
+      it("an override for another truck does not help this one", async () => {
+        rows.set(schema.logisticsTrip, [light({ ...override, service_override_vehicle_id: 'v-2' })]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService]);
+        const out: any = await service.findVehicle('trip-1', 't1');
+        expect(out.excluded[0].reasons).toEqual([overdue]);
+      });
+    });
+
+    describe('assign', () => {
+      it('refuses a truck with a booked work order', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        rows.set(schema.logisticsWorkOrder, [order()]);
+        await expect(service.assign('trip-1', { vehicle_id: 'v-1', driver_id: 'dr-1' }, 't1')).rejects.toThrow(`ABC 123: ${booked}`);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('refuses a truck overdue beyond grace, unless the trip has an override for it', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService]);
+        await expect(service.assign('trip-1', { vehicle_id: 'v-1', driver_id: 'dr-1' }, 't1')).rejects.toThrow(`ABC 123: ${overdue}`);
+        expect(tripUpdates()).toHaveLength(0);
+
+        rows.set(schema.logisticsTrip, [light(override)]);
+        await service.assign('trip-1', { vehicle_id: 'v-1', driver_id: 'dr-1' }, 't1');
+        const set = tripUpdates()[0].set;
+        expect(set).toMatchObject({ status: 'PLANNED', vehicle_id: 'v-1' });
+        // Same truck: the override stays.
+        expect(set).not.toHaveProperty('service_override_vehicle_id');
+      });
+
+      it('the override never covers a work order', async () => {
+        rows.set(schema.logisticsTrip, [light(override)]);
+        rows.set(schema.logisticsWorkOrder, [order()]);
+        await expect(service.assign('trip-1', { vehicle_id: 'v-1', driver_id: 'dr-1' }, 't1')).rejects.toThrow(booked);
+      });
+
+      it('assigning another truck clears the override', async () => {
+        rows.set(schema.logisticsTrip, [light({ ...override, service_override_vehicle_id: 'v-9' })]);
+        await service.assign('trip-1', { vehicle_id: 'v-1', driver_id: 'dr-1' }, 't1');
+        expect(tripUpdates()[0].set).toMatchObject({
+          vehicle_id: 'v-1', service_override_vehicle_id: null, service_override_reason: null, service_override_by: null, service_override_at: null,
+        });
+      });
+
+      it('locks the truck before anything else in its transaction (Review Focus 1)', async () => {
+        rows.set(schema.logisticsTrip, [light()]);
+        await service.assign('trip-1', { vehicle_id: 'v-1', driver_id: 'dr-1' }, 't1');
+        expect(inTransaction()[0]).toBe('logistics_vehicle:update');
+        expect(lastWhere.get(schema.logisticsVehicle)!.params).toContain('v-1');
+      });
+    });
+
+    describe('override', () => {
+      const body = { vehicle_id: 'v-1', reason: 'Service booked for Monday' };
+
+      it('records the truck, reason, who and when on the trip', async () => {
+        rows.set(schema.logisticsTrip, [light({ status: 'PLANNED', vehicle_id: 'v-1', driver_id: 'dr-1' })]);
+        await service.overrideService('trip-1', body, 't1', { userId: 'u-fm' });
+        const set = tripUpdates()[0].set;
+        expect(set).toMatchObject({ service_override_vehicle_id: 'v-1', service_override_reason: 'Service booked for Monday', service_override_by: 'u-fm' });
+        expect(set.service_override_at).toMatch(/^2026-11-15 10:00:\d\d$/);
+        expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'SERVICE_OVERRIDE', entityName: 'logistics_trip' }));
+      });
+
+      it('needs a reason and a truck of the trip company', async () => {
+        await expect(service.overrideService('trip-1', { vehicle_id: 'v-1', reason: '  ' }, 't1')).rejects.toThrow('A reason is required to override an overdue service.');
+        await expect(service.overrideService('trip-1', { vehicle_id: '', reason: 'x' }, 't1')).rejects.toThrow('Choose the vehicle the override is for.');
+        rows.set(schema.logisticsVehicle, []);
+        await expect(service.overrideService('trip-1', body, 't1')).rejects.toThrow('Vehicle is not available in this company.');
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('is allowed only while the trip is DRAFT, PLANNED or CONFIRMED, and guarded on that', async () => {
+        for (const status of ['DRAFT', 'PLANNED', 'CONFIRMED']) {
+          rows.set(schema.logisticsTrip, [light({ status })]);
+          await service.overrideService('trip-1', body, 't1');
+        }
+        expect(tripUpdates()).toHaveLength(3);
+        rows.set(schema.logisticsTrip, [light({ status: 'IN_TRANSIT' })]);
+        await expect(service.overrideService('trip-1', body, 't1')).rejects.toThrow(
+          'An overdue service can be overridden only while the trip is DRAFT, PLANNED or CONFIRMED; this trip is IN_TRANSIT.',
+        );
+        rows.set(schema.logisticsTrip, [light({ status: 'PLANNED' })]);
+        affected.set(schema.logisticsTrip, 0);
+        await expect(service.overrideService('trip-1', body, 't1')).rejects.toThrow(/moved on/);
+      });
+
+      it('the trip detail shows the override with the name of who gave it', async () => {
+        rows.set(schema.logisticsTrip, [light(override)]);
+        rows.set(schema.userMaster, [{ user_id: 'u-fm', tenant_id: 't1', full_name: 'Farai Moyo' }]);
+        const out: any = await service.findOne('trip-1', 't1');
+        expect(out.service_override).toEqual({ vehicle_id: 'v-1', reason: 'Booked for Monday', by_name: 'Farai Moyo', at: '2026-11-15 09:00:00' });
+        rows.set(schema.logisticsTrip, [light()]);
+        expect((await service.findOne('trip-1', 't1') as any).service_override).toBeNull();
+      });
+    });
+
+    describe('confirm re-checks maintenance', () => {
+      const planned = (over: any = {}) => light({ status: 'PLANNED', vehicle_id: 'v-1', driver_id: 'dr-1', ...over });
+
+      it('refuses CONFIRMED when a work order was booked after assign', async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        rows.set(schema.logisticsWorkOrder, [order()]);
+        await expect(service.move('trip-1', { to: 'CONFIRMED' }, 't1')).rejects.toThrow(`ABC 123: ${booked}`);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('refuses CONFIRMED when the service has passed its grace since, unless overridden for this truck', async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService]);
+        await expect(service.move('trip-1', { to: 'CONFIRMED' }, 't1')).rejects.toThrow(`ABC 123: ${overdue}`);
+        expect(tripUpdates()).toHaveLength(0);
+        rows.set(schema.logisticsTrip, [planned(override)]);
+        await service.move('trip-1', { to: 'CONFIRMED' }, 't1');
+        expect(tripUpdates()[0].set.status).toBe('CONFIRMED');
+      });
+
+      it('re-checks maintenance only: a truck status or a document is not re-judged at confirm', async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        rows.set(schema.logisticsVehicle, [truck({ status: 'RESERVED' })]);
+        rows.set(schema.logisticsVehicleDocument, []);
+        await service.move('trip-1', { to: 'CONFIRMED' }, 't1');
+        expect(tripUpdates()[0].set.status).toBe('CONFIRMED');
+      });
+
+      it('locks the truck first, reads maintenance with current reads, and guards the update on the truck checked', async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        await service.move('trip-1', { to: 'CONFIRMED' }, 't1');
+        const seen = inTransaction();
+        expect(seen[0]).toBe('logistics_vehicle:update');
+        expect(seen).toEqual(expect.arrayContaining(['logistics_work_order:share', 'logistics_service_plan:share']));
+        const i = db.update.mock.calls.map((c: unknown[]) => c[0]).lastIndexOf(schema.logisticsTrip);
+        const q = render(db.update.mock.results[i].value.set.mock.results[0].value.where.mock.calls[0][0]);
+        expect(q.params).toEqual(expect.arrayContaining(['trip-1', 'v-1', 'PLANNED']));
+      });
+
+      it('refuses when the trip changed truck while the confirm waited, or the guarded update finds it moved on', async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        affected.set(schema.logisticsTrip, 0);
+        await expect(service.move('trip-1', { to: 'CONFIRMED' }, 't1')).rejects.toThrow(/moved on/);
+        expect(audit.log).not.toHaveBeenCalled();
+      });
+
+      it('onShipped on a PLANNED trip is refused the same way, and nothing moves', async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        rows.set(schema.logisticsWorkOrder, [order()]);
+        await expect(service.onShipped('trip-1', 't1')).rejects.toThrow(`ABC 123: ${booked}`);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it("onShipped locks the truck, then re-reads the trip and maintenance with current reads (the shipment's snapshot is old)", async () => {
+        rows.set(schema.logisticsTrip, [planned()]);
+        await service.onShipped('trip-1', 't1');
+        const seen = inTransaction();
+        const lock = seen.indexOf('logistics_vehicle:update');
+        expect(lock).toBeGreaterThanOrEqual(0);
+        expect(seen.slice(lock + 1)).toEqual(expect.arrayContaining(['logistics_trip:update', 'logistics_work_order:share', 'logistics_service_plan:share', 'logistics_setting:share']));
+        expect(seen.slice(lock + 1).indexOf('logistics_trip:update')).toBeLessThan(seen.slice(lock + 1).indexOf('logistics_work_order:share'));
+        expect(tripUpdates().map((u) => u.set.status)).toEqual(['CONFIRMED', 'IN_TRANSIT']);
+      });
+    });
+
+    // Final review (1 Dec; Rishi: "fix all four"): a repair started after Confirm must still keep the truck home.
+    describe('a truck in the workshop does not leave', () => {
+      const confirmed = () => light({ status: 'CONFIRMED', vehicle_id: 'v-1', driver_id: 'dr-1' });
+      const running = () => order({ status: 'IN_PROGRESS' });
+      const refusal = 'ABC 123: In maintenance (WO-000001).';
+
+      it('refuses IN_TRANSIT by hand while a work order is in progress', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        rows.set(schema.logisticsWorkOrder, [running()]);
+        await expect(service.move('trip-1', { to: 'IN_TRANSIT' }, 't1')).rejects.toThrow(refusal);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('refuses a shipment on a CONFIRMED trip the same way', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        rows.set(schema.logisticsWorkOrder, [running()]);
+        await expect(service.onShipped('trip-1', 't1')).rejects.toThrow(refusal);
+        expect(tripUpdates()).toHaveLength(0);
+      });
+
+      it('only a running order stops departure: a booking or an overdue service was judged at Confirm', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        rows.set(schema.logisticsVehicle, [overdueTruck()]);
+        rows.set(schema.logisticsWorkOrder, [lastService, order()]);
+        await service.onShipped('trip-1', 't1');
+        expect(tripUpdates().map((u) => u.set.status)).toEqual(['IN_TRANSIT']);
+      });
+
+      it('by hand: locks the truck first, reads the work orders with a current read, and guards the update', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        await service.move('trip-1', { to: 'IN_TRANSIT' }, 't1');
+        const seen = inTransaction();
+        expect(seen[0]).toBe('logistics_vehicle:update');
+        expect(seen).toEqual(expect.arrayContaining(['logistics_work_order:share']));
+        const i = db.update.mock.calls.map((c: unknown[]) => c[0]).lastIndexOf(schema.logisticsTrip);
+        const q = render(db.update.mock.results[i].value.set.mock.results[0].value.where.mock.calls[0][0]);
+        expect(q.params).toEqual(expect.arrayContaining(['trip-1', 'v-1', 'CONFIRMED']));
+      });
+
+      it("a shipment locks the truck before it re-reads the trip and the work orders", async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        await service.onShipped('trip-1', 't1');
+        const seen = inTransaction();
+        const lock = seen.indexOf('logistics_vehicle:update');
+        expect(lock).toBeGreaterThanOrEqual(0);
+        const after = seen.slice(lock + 1);
+        expect(after.indexOf('logistics_trip:update')).toBeGreaterThanOrEqual(0);
+        expect(after.indexOf('logistics_work_order:share')).toBeGreaterThan(after.indexOf('logistics_trip:update'));
+      });
+
+      it('refuses departure when the guarded update finds the trip moved on', async () => {
+        rows.set(schema.logisticsTrip, [confirmed()]);
+        affected.set(schema.logisticsTrip, 0);
+        await expect(service.move('trip-1', { to: 'IN_TRANSIT' }, 't1')).rejects.toThrow(/moved on/);
+        expect(audit.log).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('odometer on RETURNED', () => {
+      const back = (over: any = {}) => light({ status: 'POD_RECEIVED', vehicle_id: 'v-1', driver_id: 'dr-1', ...over });
+      const vehicleUpdates = () => updates.filter((u) => u.table === schema.logisticsVehicle);
+
+      it('adds twice the route distance to the truck odometer, once', async () => {
+        rows.set(schema.logisticsTrip, [back()]);
+        rows.set(schema.logisticsVehicle, [truck({ odometer_km: '50000.0' })]);
+        await service.move('trip-1', { to: 'RETURNED' }, 't1', { userId: 'u1' });
+        expect(vehicleUpdates()).toEqual([expect.objectContaining({ set: expect.objectContaining({ odometer_km: '50200.0' }) })]);
+        expect(inTransaction()[0]).toBe('logistics_vehicle:update');
+        // The status move itself is guarded on the status read.
+        const i = db.update.mock.calls.map((c: unknown[]) => c[0]).lastIndexOf(schema.logisticsTrip);
+        const q = render(db.update.mock.results[i].value.set.mock.results[0].value.where.mock.calls[0][0]);
+        expect(q.params).toEqual(expect.arrayContaining(['trip-1', 'POD_RECEIVED']));
+      });
+
+      it('adds nothing when the truck has no odometer reading, or the route no distance', async () => {
+        rows.set(schema.logisticsTrip, [back()]);
+        rows.set(schema.logisticsVehicle, [truck({ odometer_km: null })]);
+        await service.move('trip-1', { to: 'RETURNED' }, 't1');
+        rows.set(schema.logisticsVehicle, [truck({ odometer_km: '50000.0' })]);
+        rows.set(schema.logisticsRoute, [{ ...route, distance_km: null }]);
+        await service.move('trip-1', { to: 'RETURNED' }, 't1');
+        expect(tripUpdates().map((u) => u.set.status)).toEqual(['RETURNED', 'RETURNED']);
+        expect(vehicleUpdates()).toHaveLength(0);
+      });
+
+      it('a second RETURNED that finds the trip already moved (affectedRows 0) adds nothing (Review Focus 2)', async () => {
+        rows.set(schema.logisticsTrip, [back()]);
+        rows.set(schema.logisticsVehicle, [truck({ odometer_km: '50000.0' })]);
+        affected.set(schema.logisticsTrip, 0);
+        await service.move('trip-1', { to: 'RETURNED' }, 't1');
+        expect(vehicleUpdates()).toHaveLength(0);
+      });
     });
   });
 });

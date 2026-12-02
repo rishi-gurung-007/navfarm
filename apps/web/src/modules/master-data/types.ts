@@ -1,3 +1,5 @@
+import type { TranslationKeys } from "@/utils/translations";
+
 export type FieldType =
   | "text"
   | "textarea"
@@ -49,6 +51,11 @@ export interface MasterDataField {
   visibleWhen?: { anyOf?: RequiredCondition[]; allOf?: RequiredCondition[] };
   /** With visibleWhen: stay hidden on edit even when the record already holds a value (it is kept, not sent). */
   hideStoredWhenHidden?: boolean;
+  /**
+   * On edit, send only a value that differs from the one the record opened with. For a figure the system also writes
+   * (a truck's odometer), so saving the form does not put back what it was when the form opened.
+   */
+  sendOnlyWhenChanged?: boolean;
   /**
    * Edited in a stacked dialog opened from a button in the record dialog's header, not in the form grid. Still part
    * of the form state and payload. `true` = the "KPIs & Alerts" dialog; a string names another dialog (and button).
@@ -581,6 +588,16 @@ export interface MasterDataConfig {
     visibleWhen?: (row: Record<string, any>) => boolean;
     reasonPrompt?: string;
     successMessage: string;
+  }>;
+  /**
+   * Extra row actions that POST to a path the row decides (e.g. Freight Rate Submit for approval), then
+   * reload the list. Shown when `visible(row)`; the API enforces the rules and its refusal is shown as is.
+   */
+  rowActions?: Array<{
+    key: string;
+    labelKey: TranslationKeys;
+    visible: (row: Record<string, any>) => boolean;
+    path: (row: Record<string, any>) => string;
   }>;
   /** Whether the table row actions render a delete / deactivate trash button. Defaults to true. */
   supportsDelete?: boolean;

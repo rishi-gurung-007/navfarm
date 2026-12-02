@@ -5,6 +5,7 @@
  * rows, or edits an existing identity/directory mapping.
  */
 import { JwtService } from '@nestjs/jwt';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/mysql2';
 import * as mysql from 'mysql2/promise';
 import * as masterSchema from '../core/database/master-schema';
@@ -57,13 +58,13 @@ async function main() {
   const masterDb = drizzle(masterPool, { schema: masterSchema, mode: 'default' });
   try {
     for (const target of TENANTS) {
-      const [tenant] = await masterDb.select().from(masterSchema.tenantMaster).where((await import('drizzle-orm')).eq(masterSchema.tenantMaster.tenant_code, target.code)).limit(1);
+      const [tenant] = await masterDb.select().from(masterSchema.tenantMaster).where(eq(masterSchema.tenantMaster.tenant_code, target.code)).limit(1);
       if (!tenant) throw new Error(`Refusing: tenant ${target.code} disappeared after planning.`);
       const pool = mysql.createPool({ host: process.env.DATABASE_HOST, port: Number(process.env.DATABASE_PORT || 3306), user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '', database: target.db });
       const tenantDb = drizzle(pool, { schema: tenantSchema, mode: 'default' });
-      const [existing] = await tenantDb.select().from(tenantSchema.userMaster).where((await import('drizzle-orm')).eq(tenantSchema.userMaster.email, target.email)).limit(1);
+      const [existing] = await tenantDb.select().from(tenantSchema.userMaster).where(eq(tenantSchema.userMaster.email, target.email)).limit(1);
       if (!existing) {
-        const [bootstrapUser] = await tenantDb.select().from(tenantSchema.userMaster).where((await import('drizzle-orm')).eq(tenantSchema.userMaster.user_type, 'TENANT_ADMIN')).limit(1);
+        const [bootstrapUser] = await tenantDb.select().from(tenantSchema.userMaster).where(eq(tenantSchema.userMaster.user_type, 'TENANT_ADMIN')).limit(1);
         const [company] = await tenantDb.select().from(tenantSchema.companyMaster).limit(1);
         if (!bootstrapUser || !company) throw new Error(`Refusing: ${target.code} lacks its seeded admin or company.`);
         const jwt = new JwtService({ secret: process.env.JWT_SECRET || 'navfarm-local-development-jwt-secret-change-before-sharing' });

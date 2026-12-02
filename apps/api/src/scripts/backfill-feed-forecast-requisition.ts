@@ -12,6 +12,7 @@
  * - --verify: executes inside a transaction, prints verified state, and rolls back
  * - --apply: executes inside a transaction and commits
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
 interface RequisitionRow extends RowDataPacket {
@@ -43,7 +44,7 @@ const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
 const tenantArg = process.argv.find((a) => a.startsWith('--tenant='))?.split('=')[1];
-const database = tenantArg || process.env.TENANT_DB || 'nf_devco';
+const database = tenantArg || process.env.TENANT_DB || tenantDatabaseName('devco');
 
 async function run() {
   const apply = process.argv.includes('--apply');

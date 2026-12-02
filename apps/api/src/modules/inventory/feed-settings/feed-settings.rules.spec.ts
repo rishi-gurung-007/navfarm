@@ -7,6 +7,13 @@ import {
 } from './feed-settings.rules';
 
 describe('feed settings rules', () => {
+  it('has no daily order limit until one is configured, and refuses one that is not positive', () => {
+    expect(resolvePlanningRules(null).dailyOrderLimitKg).toBeNull();
+    expect(resolvePlanningRules({ daily_order_limit_kg: '12000.00' }).dailyOrderLimitKg).toBe(12000);
+    expect(() => resolvePlanningRules({ daily_order_limit_kg: 0 })).toThrow('Daily order limit must be greater than zero.');
+    expect(() => resolvePlanningRules({ daily_order_limit_kg: -1 })).toThrow('Daily order limit must be greater than zero.');
+  });
+
   it('uses only the documented system fallbacks when a company has no settings row', () => {
     expect(resolvePlanningRules(null)).toEqual(expect.objectContaining({
       defaultForecastDays: 7,

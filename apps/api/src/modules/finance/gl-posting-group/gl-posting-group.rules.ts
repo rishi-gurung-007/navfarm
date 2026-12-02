@@ -94,7 +94,7 @@ export function accountsContradictingGroup(group: { kind: string } & GroupAccoun
 }
 
 /**
- * The changed accounts that the "already charged" lock holds. Naming a fair value adjustment account for the first time is not held (0268): runs record the
+ * The changed accounts that the "already charged" lock holds. Naming a fair value adjustment account for the first time is not held (0270): runs record the
  * account they posted to, so earlier fair value stays in the acquisition account and an exit moves only what reached the new one.
  */
 export function lockedAccountChanges(before: GroupAccounts, changed: AccountField[]): AccountField[] {

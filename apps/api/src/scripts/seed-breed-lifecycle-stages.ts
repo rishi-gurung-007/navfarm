@@ -1,3 +1,4 @@
+import { masterDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 import { randomUUID } from 'crypto';
 
@@ -353,7 +354,7 @@ async function seedTenantDatabase(dbName: string, tenantId: string) {
 }
 
 async function main() {
-  const masterDatabases = ['navfarm_dev_master', 'nf_master'];
+  const masterDatabases = [masterDatabaseName()];
 
   for (const masterDb of masterDatabases) {
     try {

@@ -6,10 +6,11 @@
  * the operator is refused "Not authorized for this operational area". Requested
  * by Rishi on 2026-09-14. This is an existing-row repair, not a seed.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'crypto';
 
-const TENANT_DB = 'nf_devco';
+const TENANT_DB = tenantDatabaseName('devco');
 const OPERATOR_EMAIL = 'user@triplec.local';
 const AREA_CODE = 'PIGGERY-01';
 

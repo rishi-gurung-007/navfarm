@@ -54,6 +54,7 @@ describe('BatchService — one animal leaving or joining a batch', () => {
       { record } as any,
       {} as any,
       {} as any,
+      undefined as any, undefined as any, undefined as any,
     );
   });
 

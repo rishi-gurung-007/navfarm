@@ -2729,6 +2729,11 @@ export function MasterDataTable({
         }
         if (v === '' || v === undefined || v === null) continue;
         if (f.type === 'number') v = Number(v);
+        if (f.sendOnlyWhenChanged && editing) {
+          const opened = editing[f.key];
+          const stored = opened !== undefined && opened !== null && opened !== '';
+          if (stored && (f.type === 'number' ? Number(opened) === v : String(opened) === String(v))) continue;
+        }
         if (f.type === 'json') {
           try {
             v = JSON.parse(v);
@@ -3024,6 +3029,18 @@ export function MasterDataTable({
         body ?? {},
       );
       showToast.success(command.successMessage);
+      load();
+    } catch (err: any) {
+      showToast.error(err?.message || t('mdFailedToSave'));
+    }
+  };
+
+  const runRowAction = async (
+    row: Row,
+    action: NonNullable<MasterDataConfig['rowActions']>[number],
+  ) => {
+    try {
+      await api.post(action.path(row), {});
       load();
     } catch (err: any) {
       showToast.error(err?.message || t('mdFailedToSave'));
@@ -5776,6 +5793,19 @@ export function MasterDataTable({
                                                 }
                                               >
                                                 {c.label}
+                                              </MenuItem>
+                                            ))}
+                                        {!readOnly &&
+                                          (config.rowActions ?? [])
+                                            .filter((a) => a.visible(row))
+                                            .map((a) => (
+                                              <MenuItem
+                                                key={a.key}
+                                                onSelect={() =>
+                                                  runRowAction(row, a)
+                                                }
+                                              >
+                                                {t(a.labelKey)}
                                               </MenuItem>
                                             ))}
                                         {!readOnly &&

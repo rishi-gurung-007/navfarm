@@ -9,7 +9,7 @@ import * as master from '../core/database/master-schema';
 import * as tenant from '../core/database/schema';
 import { assertDatabaseAllowed } from '../core/database/database-allowlist';
 import { CURRENCY_SEED_ROWS, defaultCurrencyIdFor } from './lib/currency-seed-data';
-import { DEFAULT_MASTER_DATABASE, DEFAULT_SYSTEM_DATABASE } from '../core/database/database-names';
+import { masterDatabaseName, systemDatabaseName } from '../core/database/database-names';
 
 /**
  * Upsert payload with the primary key stripped.
@@ -38,8 +38,8 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || DEFAULT_MASTER_DATABASE;
-const systemDatabase = process.env.SYSTEM_TENANT_DATABASE || DEFAULT_SYSTEM_DATABASE;
+const masterDatabase = masterDatabaseName();
+const systemDatabase = systemDatabaseName();
 const adminEmail = process.env.SYSTEM_ADMIN_EMAIL || 'admin@navfarm.local';
 const adminPassword = process.env.SYSTEM_ADMIN_PASSWORD;
 

@@ -28,6 +28,7 @@
  *   pnpm db:fresh-full-seed
  */
 
+import { masterDatabaseName, systemDatabaseName, tenantDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 import { execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -40,9 +41,9 @@ const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
 
-const masterDatabase = process.env.DATABASE_NAME || 'navfarm_master';
-const systemDatabase = process.env.SYSTEM_TENANT_DATABASE || 'tenant_system';
-const tenantDatabase = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+const masterDatabase = masterDatabaseName();
+const systemDatabase = systemDatabaseName();
+const tenantDatabase = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
 
 function runStep(title: string, scriptFileWithArgs: string) {
   console.log(`\n⏳ ${title}...`);
@@ -66,9 +67,6 @@ async function dropAllDatabases() {
       masterDatabase,
       systemDatabase,
       tenantDatabase,
-      'nf_master',
-      'nf_system',
-      'nf_devco',
     ];
     for (const db of Array.from(new Set(dbsToDrop))) {
       console.log(`   - Dropping \`${db}\`...`);

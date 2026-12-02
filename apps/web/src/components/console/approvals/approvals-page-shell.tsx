@@ -17,6 +17,7 @@ import {
   Stethoscope,
   Building2,
   ClipboardList,
+  Truck,
 } from "lucide-react";
 import { getStoredUser, NavUser, getActiveCompanyId, getActiveOperationalAreaId } from "@/hooks/useAuth";
 import { api } from "@/services/api-client";
@@ -30,6 +31,7 @@ import { useCompanyCurrency, formatMoney, type CompanyCurrency } from "@/hooks/u
 import { FeedRequisitionApprovalDetail } from "./feed-requisition-approval-detail";
 import { RequisitionApprovalDetail } from "./requisition-approval-detail";
 import { formatAmount } from "@/lib/utils";
+import type { TranslationKeys } from "@/utils/translations";
 
 export type ApprovalStatus = "PENDING" | "APPROVED" | "REJECTED";
 
@@ -253,8 +255,12 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
     }
   };
 
+  // A trip voucher cannot be rejected without saying why; the API refuses it too.
+  const rejectNeedsReason = rejectItem?.doc_type === "LOGISTICS_VOUCHER" || rejectItem?.doc_type === "LOGISTICS_VOUCHER_HOF";
+  const rejectReasonMissing = rejectNeedsReason && !rejectReason.trim();
+
   const handleRejectConfirm = async () => {
-    if (!rejectItem) return;
+    if (!rejectItem || rejectReasonMissing) return;
     setBusy(true);
     try {
       await api.post(`/approval/${rejectItem.id}/reject`, { rejection_reason: rejectReason || undefined });
@@ -305,6 +311,10 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
         return <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-[var(--radius-xs)] bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"><Wheat className="h-3 w-3" /> {t("apDocType_FEED_REQUISITION")}</span>;
       case "REQUISITION":
         return <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-[var(--radius-xs)] bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20"><ClipboardList className="h-3 w-3" /> {t("apDocType_REQUISITION")}</span>;
+      case "LOGISTICS_FREIGHT_RATE":
+      case "LOGISTICS_VOUCHER":
+      case "LOGISTICS_VOUCHER_HOF":
+        return <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-[var(--radius-xs)] bg-teal-500/10 text-teal-700 dark:text-teal-400 border border-teal-500/20"><Truck className="h-3 w-3" /> {t(`apDocType_${type}` as TranslationKeys)}</span>;
       default:
         return <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-[var(--radius-xs)] bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20"><Stethoscope className="h-3 w-3" /> {t("apDocType_VET_DISPOSAL")}</span>;
     }
@@ -602,7 +612,9 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
               {t("apRejectPrompt", { docNo: rejectItem.doc_no })}
             </p>
             <div>
-              <label className="font-semibold block mb-1">{t("apRejectionRemarks")}</label>
+              <label className="font-semibold block mb-1">
+                {t("apRejectionRemarks")}{rejectNeedsReason ? " *" : ""}
+              </label>
               <textarea
                 rows={3}
                 value={rejectReason}
@@ -612,7 +624,7 @@ export function ApprovalsPageShell({ activeTab }: { activeTab: ApprovalStatus })
               />
             </div>
             <div className="flex justify-end pt-2 border-t" style={{ borderColor: "var(--border)" }}>
-              <Button variant="destructive" onClick={handleRejectConfirm} disabled={busy}>
+              <Button variant="destructive" onClick={handleRejectConfirm} disabled={busy || rejectReasonMissing}>
                 {t("apConfirmRejection")}
               </Button>
             </div>

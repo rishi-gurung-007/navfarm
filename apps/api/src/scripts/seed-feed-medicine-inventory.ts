@@ -1,7 +1,8 @@
+import { tenantDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 import { randomUUID } from 'crypto';
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 
 async function main() {
   const conn = await mysql.createConnection({

@@ -28,6 +28,7 @@
  * Default is read-only (prints the plan); --verify applies and rolls back;
  * --apply commits. Local databases only — a non-local host is refused.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 
@@ -85,7 +86,7 @@ async function run() {
     throw new Error(`Refusing non-local host '${host}' — this script may only touch local demo databases.`);
   }
 
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({
     host, port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '',

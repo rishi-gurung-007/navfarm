@@ -32,6 +32,12 @@ type SheetLine = {
   transfer_id: string | null; transfer_no: string | null; loading_sheet_id: string | null; loading_sheet_no: string | null;
 };
 type SheetDetail = Sheet & { feed_mill_manager_name: string | null; lines: SheetLine[] };
+/** Plan 2026-11-26-feed-send-rest-later, Task 5: GET consolidations/outstanding. */
+type OwedRow = {
+  consolidation_line_id?: string; requisition_id: string; req_no: string; farm_code: string | null; silo_code: string | null; item_code: string;
+  mill_approved_kg: number; sent_kg: number; outstanding_kg: number; first_production_date: string | null;
+  open_part: { loading_sheet_id: string; loading_sheet_no: string; production_date: string | null; status: string } | null;
+};
 const kgText = (value: string | number | null | undefined, na: string) => value == null ? na : Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /** A consolidation sheet opens in the Feed Forecast → Mill Consolidation tab. */
@@ -64,6 +70,9 @@ export function FeedConsolidationsPanel() {
   const [consolidateOpen, setConsolidateOpen] = useState(false);
   const loadEligible = () => api.get("/feed-requisition/consolidations/eligible").then((response) => setEligibleCount(unwrap<unknown[]>(response).length)).catch(() => setEligibleCount(0));
   useEffect(() => { void loadEligible(); }, []);
+  // Plan 2026-11-26-feed-send-rest-later, Task 5/6: what the mill still owes, oldest first.
+  const [owed, setOwed] = useState<OwedRow[]>([]);
+  useEffect(() => { api.get("/feed-requisition/consolidations/outstanding").then((response) => setOwed(unwrap<OwedRow[]>(response))).catch(() => setOwed([])); }, []);
   const load = () => api.get(`/feed-requisition/consolidations${status ? `?status=${encodeURIComponent(status)}` : ""}`).then((response) => setSheets(unwrap<Sheet[]>(response))).catch((err: any) => showToast.error(err?.message || t("fcsLoadFailed")));
   useEffect(() => { load(); }, [status]);
   const open = async (id: string) => { try { setSelected(unwrap<SheetDetail>(await api.get(`/feed-requisition/consolidations/${id}`))); } catch (err: any) { showToast.error(err?.message || t("fcsSheetLoadFailed")); } };
@@ -91,6 +100,29 @@ export function FeedConsolidationsPanel() {
         </Field>
         {eligibleCount > 0 && <Button size="sm" onClick={() => setConsolidateOpen(true)}>{t("rqConsolidate", { count: eligibleCount })}</Button>}
       </div>
+      {owed.length > 0 && (
+        <div className="mt-4 max-h-[30vh] shrink-0 overflow-x-auto overflow-y-auto rounded-md border border-(--border) bg-(--surface)">
+          <table aria-label={t("fcsOwedLabel")} className="w-max min-w-full border-separate border-spacing-0 text-left">
+            <thead><tr>
+              {([["fcsColRequisition", ""], ["fcsColFarm", ""], ["fcsOwedColSilo", ""], ["fcsOwedColDiet", ""], ["fcsColApproved", "text-right"], ["fcsOwedColSent", "text-right"], ["fcsOwedColOwed", "text-right"], ["fcsOwedColNextLoad", ""]] as const).map(([key, cls]) => <th key={key} className={`${TH} ${cls}`}>{t(key)}</th>)}
+            </tr></thead>
+            <tbody>
+              {owed.map((row) => (
+                <tr key={row.consolidation_line_id ?? row.requisition_id}>
+                  <td className={`${TD} whitespace-nowrap`}><RecordLink code={row.req_no} href={requisitionHref("FEED", row.requisition_id)} /></td>
+                  <td className={`${TD} whitespace-nowrap`}>{row.farm_code || na}</td>
+                  <td className={`${TD} whitespace-nowrap`}>{row.silo_code || na}</td>
+                  <td className={`${TD} whitespace-nowrap`}>{row.item_code}</td>
+                  <td className={`${TD} ${NUM}`}>{kgText(row.mill_approved_kg, na)} KG</td>
+                  <td className={`${TD} ${NUM}`}>{kgText(row.sent_kg, na)} KG</td>
+                  <td className={`${TD} ${NUM}`}>{kgText(row.outstanding_kg, na)} KG</td>
+                  <td className={`${TD} whitespace-nowrap`}>{row.open_part ? <RecordLink code={row.open_part.loading_sheet_no} href={loadingSheetHref(row.open_part.loading_sheet_id)} /> : t("fcsOwedNotScheduled")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {sheets.length === 0 ? (
         <EmptyState icon={Layers} title={t("fcsEmpty")} />
       ) : (
@@ -129,7 +161,7 @@ export function FeedConsolidationsPanel() {
             <div className="max-h-[50vh] shrink-0 overflow-x-auto overflow-y-auto rounded-md border border-(--border) bg-(--surface)">
               <table aria-label={t("fcsLinesLabel")} className="w-max min-w-full border-separate border-spacing-0 text-left">
                 <thead><tr>
-                  {([["fcsColRequisition", ""], ["fcsColFarm", ""], ["fcsColDestination", ""], ["fcsColItem", "min-w-48"], ["fcsColBin", "min-w-40"], ["fcsColRequested", "text-right"], ["fcsColDietTotal", "text-right"], ["fcsColCapacity", "text-right"], ["fcsColApproved", "text-right"], ["fcsColReason", "min-w-40"], ["fcsColTransfer", ""], ["fcsColLoadingSheet", ""]] as const).map(([key, cls]) => <th key={key} className={`${TH} ${cls}`}>{t(key)}</th>)}
+                  {([["fcsColRequisition", ""], ["fcsColFarm", ""], ["fcsColDestination", ""], ["fcsColItem", "min-w-48"], ["fcsColRequested", "text-right"], ["fcsColApproved", "text-right"], ["fcsColReason", "min-w-40"], ["fcsColTransfer", ""], ["fcsColLoadingSheet", ""], ["fcsColCapacity", "text-right"], ["fcsColDietTotal", "text-right"], ["fcsColBin", "min-w-40"]] as const).map(([key, cls]) => <th key={key} className={`${TH} ${cls}`}>{t(key)}</th>)}
                 </tr></thead>
                 <tbody>
                   {selected.lines?.map((line) => (
@@ -141,14 +173,14 @@ export function FeedConsolidationsPanel() {
                         <div>{line.item_code ? <RecordLink code={line.item_code} href={itemHref(line.item_id)} /> : na}{line.diet_no == null ? null : <span className="ml-1 text-xs text-(--text-secondary)">{t("fcdDiet", { no: line.diet_no })}</span>}</div>
                         <div className="text-xs text-(--text-secondary)">{line.item_name || t("fcsNoDescription")}</div>
                       </td>
-                      <td className={`${TD} whitespace-normal break-words`}>{line.mill_loading_bin_code ? <><RecordLink code={line.mill_loading_bin_code} href={line.mill_loading_bin_id ? locationHref(line.mill_loading_bin_id) : null} /><div className="text-xs text-(--text-secondary)">{line.mill_loading_bin_name || ""}</div></> : t("flsNotConfigured")}</td>
                       <td className={`${TD} ${NUM}`}>{kgText(line.requested_qty_kg, na)} KG</td>
-                      <td className={`${TD} ${NUM}`}>{kgText(line.total_all_farms_kg, na)} KG</td>
-                      <td className={`${TD} ${NUM}`}>{millCapacityText(line.mill_capacity_state, line.available_mill_output_kg, t)}</td>
                       <td className={`${TD} ${NUM}`}>{kgText(line.mill_approved_qty_kg, na)} KG</td>
                       <td className={`${TD} min-w-40 whitespace-normal break-words`}>{line.adjustment_reason || t("fcsNoAdjustment")}</td>
                       <td className={`${TD} whitespace-nowrap`}>{line.transfer_no ? <RecordLink code={line.transfer_no} href={line.transfer_id ? transferHref(line.transfer_id) : null} /> : t("fcsNotReleased")}</td>
                       <td className={`${TD} whitespace-nowrap`}>{line.loading_sheet_no ? <RecordLink code={line.loading_sheet_no} href={line.loading_sheet_id ? loadingSheetHref(line.loading_sheet_id) : null} /> : t("fcsNotCreated")}</td>
+                      <td className={`${TD} ${NUM}`}>{millCapacityText(line.mill_capacity_state, line.available_mill_output_kg, t)}</td>
+                      <td className={`${TD} ${NUM}`}>{kgText(line.total_all_farms_kg, na)} KG</td>
+                      <td className={`${TD} whitespace-normal break-words`}>{line.mill_loading_bin_code ? <><RecordLink code={line.mill_loading_bin_code} href={line.mill_loading_bin_id ? locationHref(line.mill_loading_bin_id) : null} /><div className="text-xs text-(--text-secondary)">{line.mill_loading_bin_name || ""}</div></> : t("flsNotConfigured")}</td>
                     </tr>
                   ))}
                 </tbody>

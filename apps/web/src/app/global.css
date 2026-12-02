@@ -2005,3 +2005,38 @@ html[data-theme='dark'] {
   color: var(--text-primary) !important;
   opacity: 1 !important;
 }
+
+/* Monthly Ops charts: categorical series (--viz-1…7) and the parity ramp (--viz-ord-1…7), each validated for
+   colour-vision deficiency against its theme's surface (dataviz palette check, 30 Nov). */
+.mop-viz {
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-4: #eda100;
+  --viz-5: #e87ba4;
+  --viz-6: #008300;
+  --viz-7: #6250d6;
+  --viz-ord-1: #86b6ef;
+  --viz-ord-2: #639fe6;
+  --viz-ord-3: #4588da;
+  --viz-ord-4: #2d72c6;
+  --viz-ord-5: #1f5ca7;
+  --viz-ord-6: #154785;
+  --viz-ord-7: #0b3262;
+}
+html[data-theme='dark'] .mop-viz {
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --viz-4: #c98500;
+  --viz-5: #d55181;
+  --viz-6: #0ca30c;
+  --viz-7: #9085e9;
+  --viz-ord-1: #e0edfd;
+  --viz-ord-2: #bdd8f8;
+  --viz-ord-3: #99c2f2;
+  --viz-ord-4: #76abea;
+  --viz-ord-5: #5493df;
+  --viz-ord-6: #387bc9;
+  --viz-ord-7: #2663a8;
+}

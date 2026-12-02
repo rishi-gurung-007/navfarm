@@ -13,6 +13,7 @@
  *   pnpm nx run api:db-check-bio-asset-reconciliation                  # nf_devco
  *   pnpm nx run api:db-check-bio-asset-reconciliation -- --database=nf_x
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { BOOK_VALUE_EVENTS } from '../modules/inventory/bio-asset-ledger/animal-book-value.service';
 import { bioEventSql } from '../modules/inventory/bio-asset-ledger/bio-asset-ledger.types';
@@ -22,7 +23,7 @@ const TOL = 0.005;
 
 async function run() {
   const flags = process.argv.slice(2);
-  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || 'nf_devco';
+  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || tenantDatabaseName('devco');
   const db = await mysql.createConnection({
     host: process.env.DATABASE_HOST || '127.0.0.1', port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '', database,

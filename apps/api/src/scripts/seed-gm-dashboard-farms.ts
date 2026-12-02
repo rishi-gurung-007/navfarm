@@ -12,6 +12,7 @@
  * database already has is left alone, so the script is safe to run twice. A new farm has no sheds, sows or batches,
  * so its column stays empty until records are posted for it.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
@@ -31,7 +32,7 @@ const host = process.env.DATABASE_HOST || '127.0.0.1';
 const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
-const database = process.env.DEV_TENANT_DATABASE || 'nf_ccc';
+const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('ccc');
 
 /** What describes one particular farm, so a copy must not carry it. */
 const FARM_SPECIFIC = ['area_size', 'area_unit', 'max_capacity', 'capacity_uom', 'location_address', 'gps_latitude', 'gps_longitude'];

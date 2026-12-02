@@ -7,8 +7,8 @@ https://claude.ai/artifact/WCQ5ZN6eYxrfcbm9r9Q6bu
 Answers go in that doc. Copy them here once they are final, so the repo keeps the record
 (as `QUESTIONS-2026-11-13-costing-bbp.md` does).
 
-Built before asking (needs only figures): CDM dressing % on Fair Value Rates (migration 0267) and a
-separate Fair Value Adjustment account for local breeders (migration 0268).
+Built before asking (needs only figures): CDM dressing % on Fair Value Rates (migration 0269) and a
+separate Fair Value Adjustment account for local breeders (migration 0270).
 
 | # | Question | Who | Answer |
 |---|---|---|---|

@@ -18,13 +18,15 @@
  *
  *   node --env-file-if-exists=.env --import tsx src/scripts/seed-triplec-import.ts <file.sql.gz> --apply
  */
+import { assertDatabaseAllowed } from '../core/database/database-allowlist';
+import { masterDatabaseName } from '../core/database/database-names';
 import * as fs from 'node:fs';
 import * as zlib from 'node:zlib';
 import * as readline from 'node:readline';
 import { basename, resolve } from 'node:path';
 import * as mysql from 'mysql2/promise';
 
-const MASTER_DB = process.env.DATABASE_NAME || 'nf_master';
+const MASTER_DB = masterDatabaseName();
 const END_MARK = '-- @@end';
 
 function connect(database?: string) {
@@ -97,6 +99,7 @@ async function main() {
   console.log(
     `Export of ${meta.tenant_code} (${meta.db_name}) taken ${meta.exported_on}, posted to ${meta.last_posted_day}.`,
   );
+  assertDatabaseAllowed(meta.db_name, 'the export file');
   if (!apply) {
     console.log(
       `Plan only. --apply DROPS database ${meta.db_name} on ${process.env.DATABASE_HOST || 'localhost'} if it exists and replaces tenant ${meta.tenant_code}.`,
@@ -111,6 +114,8 @@ async function main() {
     'SELECT tenant_id, tenant_code, db_name, db_host, db_port, db_user, db_password FROM tenant_master WHERE tenant_code = ? OR tenant_id = ?',
     [meta.tenant_code, meta.tenant_id],
   );
+  // Every name is checked before the first drop.
+  for (const t of present) assertDatabaseAllowed(t.db_name, `registry row of ${t.tenant_code}`);
   for (const t of present) {
     await master.query(`DROP DATABASE IF EXISTS \`${t.db_name}\``);
     for (const table of [

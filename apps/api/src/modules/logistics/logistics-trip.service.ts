@@ -12,9 +12,10 @@ import { UomService } from '../master-data/uom/uom.service';
 import { quantityInKilograms } from '../inventory/stock-transfer/kilograms';
 import { CAPACITY_BY_VEHICLE_TYPE, VEHICLE_TYPES } from './logistics.rules';
 import {
-  baseFreight, canMove, capacityCheck, estimateArrival, pickRate, shareByWeight, TRIP_STATUSES, type RateRow, type TripStatus,
+  baseFreight, canMove, capacityCheck, estimateArrival, pickRate, shareByWeight, TRIP_STATUSES, tripWindowEnd, type RateRow, type TripStatus,
 } from './trip.rules';
 import { driverExclusions, vehicleExclusions, type DriverFacts, type Interval, type VehicleFacts, type VehicleType } from './trip-eligibility';
+import { MaintenanceChecksService } from './maintenance-checks.service';
 
 type Row = Record<string, any>;
 type RouteRow = typeof schema.logisticsRoute.$inferSelect;
@@ -35,6 +36,7 @@ export type PlanBatchTripInput = {
 };
 export type AssignTripInput = { vehicle_id: string; driver_id: string; carrier_supplier_id?: string | null };
 export type MoveTripInput = { to: string; reason?: string; hq_approval_ref?: string; at?: string };
+export type ServiceOverrideInput = { vehicle_id: string; reason: string };
 export type TripListQuery = { status?: string; limit?: number | string; offset?: number | string };
 
 /** A trip's place in no truck's or driver's diary once it is over. */
@@ -45,6 +47,14 @@ const ASSIGN_FIRST = 'Assign a vehicle to estimate cost.';
 const NO_WEIGHT = 'No line has a weight; cost shared equally between lines.';
 /** Statuses that say the load has reached the farm; a TO still DRAFT on the trip cannot be there (final review I1). */
 const DELIVERED: TripStatus[] = ['ARRIVED', 'POD_RECEIVED', 'RETURNED', 'CLOSED'];
+/** Phase 5: the statuses an overdue service may be overridden in (the truck is not yet on the road). */
+const OVERRIDABLE: TripStatus[] = ['DRAFT', 'PLANNED', 'CONFIRMED'];
+/** The truck status reason a running work order already says better ("In maintenance (WO-000003)."). */
+const IN_MAINTENANCE_STATUS = 'Vehicle is In maintenance.';
+const NO_VEHICLE = 'Vehicle is not available in this company.';
+const MOVED_ON = 'This trip has moved on since it was opened; open it again before confirming it.';
+const MOVED_ON_DEPARTURE = 'This trip has moved on since it was opened; open it again before it leaves.';
+const OVERRIDE_CLEARED = { service_override_vehicle_id: null, service_override_reason: null, service_override_by: null, service_override_at: null };
 
 /** What the planner says the load is (Ruling, 12 Nov): the truck type, and the measure its capacity is in. */
 const LOAD_UNIT: Record<VehicleType, 'KG' | 'BAGS' | 'HEAD'> = { BULK_FEED: 'KG', BAGGED_FEED: 'BAGS', LIVESTOCK: 'HEAD' };
@@ -68,7 +78,6 @@ const fromDb = (v: unknown): string | null => (v ? naive(String(v).slice(0, 19))
 const toDb = (v: string) => v.replace('T', ' ');
 const asDate = (v: string) => new Date(Date.parse(`${v}Z`));
 const fromDate = (d: Date) => d.toISOString().slice(0, 19);
-const addMinutes = (v: string, minutes: number) => fromDate(new Date(asDate(v).getTime() + Math.round(minutes * 60000)));
 const day = (v: unknown) => String(v ?? '').slice(0, 10);
 /** Audit columns, written the way the Phase 1 masters write them. */
 const nowTs = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -100,6 +109,7 @@ export class LogisticsTripService {
     private readonly cls: ClsService,
     private readonly audit: AuditLogService,
     private readonly uomService: UomService,
+    private readonly maintenance: MaintenanceChecksService,
   ) {}
 
   private get db() {
@@ -169,7 +179,7 @@ export class LogisticsTripService {
     return out;
   }
 
-  private async loadTrip(id: string, tenantId: string): Promise<Row> {
+  async loadTrip(id: string, tenantId: string): Promise<Row> {
     const [trip] = await this.db.select().from(schema.logisticsTrip)
       .where(and(eq(schema.logisticsTrip.trip_id, id), eq(schema.logisticsTrip.tenant_id, tenantId), isNull(schema.logisticsTrip.deleted_at), ...this.scope()))
       .limit(1);
@@ -274,7 +284,7 @@ export class LogisticsTripService {
     };
   }
 
-  /** The trip with its lines, estimate rows, truck, driver, route, and the estimate split by destination farm. */
+  /** The trip with its lines, cost rows (estimate and actual: is_estimate tells them apart), truck, driver, route, and the estimate split by destination farm. */
   async findOne(id: string, tenantId: string) {
     const trip = await this.loadTrip(id, tenantId);
     const lines = await this.linesOf(id, tenantId);
@@ -291,6 +301,10 @@ export class LogisticsTripService {
     const [route] = trip.route_id
       ? await this.db.select({ route_code: schema.logisticsRoute.route_code }).from(schema.logisticsRoute)
         .where(and(eq(schema.logisticsRoute.route_id, trip.route_id), eq(schema.logisticsRoute.tenant_id, tenantId))).limit(1)
+      : [];
+    const [overrideBy] = trip.service_override_vehicle_id && trip.service_override_by
+      ? await this.db.select({ full_name: schema.userMaster.full_name }).from(schema.userMaster)
+        .where(and(eq(schema.userMaster.user_id, trip.service_override_by), eq(schema.userMaster.tenant_id, tenantId))).limit(1)
       : [];
 
     const transferIds = [...new Set(lines.map((l) => l.transfer_id).filter(Boolean))];
@@ -338,6 +352,12 @@ export class LogisticsTripService {
       vehicle_no: vehicle?.registration_no ?? null,
       driver_name: driver?.driver_name ?? null,
       route_code: route?.route_code ?? null,
+      service_override: trip.service_override_vehicle_id
+        ? {
+          vehicle_id: trip.service_override_vehicle_id, reason: trip.service_override_reason ?? null,
+          by_name: overrideBy?.full_name ?? null, at: trip.service_override_at ?? null,
+        }
+        : null,
       lines: lines.map((l) => ({
         ...l,
         transfer_no: (l.transfer_id
@@ -651,20 +671,10 @@ export class LogisticsTripService {
 
   // ── Find vehicle / assign ─────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The trip's time window: departure to arrival plus the drive back empty (Ruling, 12 Nov). */
-  private windowEnd(trip: Row, route: RouteRow | undefined): string | null {
-    const departure = fromDb(trip.planned_departure);
-    if (!departure) return null;
-    const arrival = fromDb(trip.estimated_arrival) ?? (route ? fromDate(estimateArrival(asDate(departure), route)) : departure);
-    const speed = Number(route?.speed_kmh ?? 0);
-    const back = speed > 0 ? (Number(route?.distance_km ?? 0) / speed) * 60 : 0;
-    return addMinutes(arrival, back);
-  }
-
   private async context(trip: Row, route: RouteRow, tenantId: string) {
     const type = TYPE_OF_UNIT[String(trip.load_unit)];
     const departure = fromDb(trip.planned_departure);
-    const end = this.windowEnd(trip, route);
+    const end = tripWindowEnd(trip, route);
     if (!type || !departure || !end) throw new BadRequestException('This trip has no load type or departure time.');
     const [setting] = await this.db.select({ pct: schema.logisticsSetting.capacity_warning_pct }).from(schema.logisticsSetting)
       .where(and(
@@ -693,7 +703,7 @@ export class LogisticsTripService {
       : [];
     for (const o of others) {
       const start = fromDb(o.planned_departure);
-      const end = this.windowEnd(o, routes.find((r) => r.route_id === o.route_id));
+      const end = tripWindowEnd(o, routes.find((r) => r.route_id === o.route_id));
       if (!start || !end) continue;
       const key = o[column] as string;
       out.set(key, [...(out.get(key) ?? []), { trip_no: o.trip_no, start, end }]);
@@ -738,6 +748,30 @@ export class LogisticsTripService {
     return driverExclusions(facts, { departure: ctx.departure, returnDate: ctx.returnDate, returnAt: ctx.returnAt }, busy);
   }
 
+  /**
+   * Phase 5: why booked, running or overdue maintenance keeps each truck off this trip. The trip's override (for one
+   * truck) takes that truck's service reasons away, never its work-order ones. `current` asks for locking reads, for a
+   * transaction whose snapshot predates the truck lock (a shipment's).
+   */
+  private async maintenanceOf(
+    trip: Row, vehicles: Row[], window: { departure: string; returnDate: string }, tenantId: string, current = false,
+  ): Promise<Map<string, { workOrder: string[]; service: string[] }>> {
+    const out = await this.maintenance.reasonsFor(
+      vehicles, { departureDate: day(window.departure), returnDate: day(window.returnDate) }, tenantId, trip.company_id ?? null, { current },
+    );
+    const overridden = trip.service_override_vehicle_id as string | null | undefined;
+    const own = overridden ? out.get(overridden) : undefined;
+    if (own) out.set(overridden!, { workOrder: own.workOrder, service: [] });
+    return out;
+  }
+
+  /** The truck's other reasons and its maintenance ones; a running work order replaces the "In maintenance" status. */
+  private withMaintenance(reasons: string[], m: { workOrder: string[]; service: string[] } | undefined): string[] {
+    if (!m) return reasons;
+    const running = m.workOrder.some((r) => r.startsWith('In maintenance ('));
+    return [...(running ? reasons.filter((r) => r !== IN_MAINTENANCE_STATUS) : reasons), ...m.workOrder, ...m.service];
+  }
+
   async findVehicle(id: string, tenantId: string) {
     const trip = await this.loadTrip(id, tenantId);
     const route = await this.routeOf(trip.route_id, trip.company_id, tenantId);
@@ -753,6 +787,7 @@ export class LogisticsTripService {
       .where(and(eq(DR.tenant_id, tenantId), companyCondition(DR.company_id, trip.company_id), isNull(DR.deleted_at)))
       .orderBy(asc(DR.driver_name));
     const busyD = await this.busy('driver_id', drivers.map((d) => d.driver_id), trip, tenantId);
+    const maintenance = await this.maintenanceOf(trip, vehicles, ctx, tenantId);
 
     const split = <T extends Row>(rows: T[], reasonsOf: (r: T) => string[], key: 'vehicle' | 'driver') => {
       const eligible: T[] = [];
@@ -764,14 +799,25 @@ export class LogisticsTripService {
       }
       return { eligible, excluded };
     };
-    const v = split(vehicles, (r) => this.vehicleReasons(r, docs, ctx, busyV.get(r.vehicle_id) ?? []), 'vehicle');
+    const v = split(
+      vehicles, (r) => this.withMaintenance(this.vehicleReasons(r, docs, ctx, busyV.get(r.vehicle_id) ?? []), maintenance.get(r.vehicle_id)), 'vehicle',
+    );
+    // Overridable: every reason is an overdue service, which the Fleet Manager may override for this trip.
+    const excluded = v.excluded.map((e) => {
+      const service = maintenance.get(e.vehicle.vehicle_id)?.service ?? [];
+      return { ...e, overridable: service.length > 0 && e.reasons.every((r: string) => service.includes(r)) };
+    });
     const d = split(drivers, (r) => this.driverReasons(r, ctx, busyD.get(r.driver_id) ?? []), 'driver');
-    return { eligible: v.eligible, excluded: v.excluded, drivers: d };
+    return { eligible: v.eligible, excluded, drivers: d };
   }
 
   async assign(id: string, dto: AssignTripInput, tenantId: string, user?: any) {
     if (!dto?.vehicle_id || !dto?.driver_id) throw new BadRequestException('Choose a vehicle and a driver.');
     return withTenantTransaction(this.cls, async () => {
+      // The truck first (Review Focus 1): before this transaction's first plain read, which fixes its REPEATABLE READ
+      // snapshot, and before any trip row lock. Two people assigning, booking or starting one truck go one at a time,
+      // and the second sees what the first committed.
+      await this.maintenance.lockVehicle(dto.vehicle_id, tenantId);
       const trip = await this.loadTrip(id, tenantId);
       if (trip.status === 'CLOSED') throw new BadRequestException(LOCKED);
       if (!['DRAFT', 'PLANNED'].includes(trip.status))
@@ -783,7 +829,7 @@ export class LogisticsTripService {
       const [vehicle] = await this.db.select().from(V)
         .where(and(eq(V.vehicle_id, dto.vehicle_id), eq(V.tenant_id, tenantId), companyCondition(V.company_id, trip.company_id), isNull(V.deleted_at)))
         .limit(1);
-      if (!vehicle) throw new NotFoundException('Vehicle is not available in this company.');
+      if (!vehicle) throw new NotFoundException(NO_VEHICLE);
       const DR = schema.logisticsDriver;
       const [driver] = await this.db.select().from(DR)
         .where(and(eq(DR.driver_id, dto.driver_id), eq(DR.tenant_id, tenantId), companyCondition(DR.company_id, trip.company_id), isNull(DR.deleted_at)))
@@ -793,7 +839,8 @@ export class LogisticsTripService {
       const docs = await this.documentsOf([vehicle.vehicle_id], tenantId);
       const busyV = await this.busy('vehicle_id', [vehicle.vehicle_id], trip, tenantId);
       const busyD = await this.busy('driver_id', [driver.driver_id], trip, tenantId);
-      const vr = this.vehicleReasons(vehicle, docs, ctx, busyV.get(vehicle.vehicle_id) ?? []);
+      const maintenance = await this.maintenanceOf(trip, [vehicle], ctx, tenantId);
+      const vr = this.withMaintenance(this.vehicleReasons(vehicle, docs, ctx, busyV.get(vehicle.vehicle_id) ?? []), maintenance.get(vehicle.vehicle_id));
       const dr = this.driverReasons(driver, ctx, busyD.get(driver.driver_id) ?? []);
       if (vr.length || dr.length)
         throw new BadRequestException(notes(
@@ -813,6 +860,8 @@ export class LogisticsTripService {
           check?.level === 'WARN' ? check.message : null, ctx.load === null ? UNMEASURED[trip.load_unit] : null, this.weightNote(lines), est.note,
         ),
         updated_by: user?.userId, updated_at: nowTs(),
+        // An override is for one truck: another truck drops it.
+        ...(trip.service_override_vehicle_id && trip.service_override_vehicle_id !== vehicle.vehicle_id ? OVERRIDE_CLEARED : {}),
       };
       // Guarded: a shipment that committed meanwhile has moved the trip on, and must not be set back to PLANNED.
       const T = schema.logisticsTrip;
@@ -849,26 +898,87 @@ export class LogisticsTripService {
     return zone?.zone_type === 'COLCOM';
   }
 
-  /** Writes one status step. Callers have already decided the step is allowed. */
+  /**
+   * The trip's truck, row-locked for the rest of the transaction, by tenant and id only: the trip has already been
+   * found in the caller's scope (or, from a shipment, deliberately outside it), and its truck is of its company. Taken
+   * before the trip row is locked, the order assign and the work orders take them in.
+   */
+  private async lockTruck(vehicleId: string, tenantId: string): Promise<Row | null> {
+    const V = schema.logisticsVehicle;
+    const [vehicle] = await this.db.select().from(V).where(and(eq(V.vehicle_id, vehicleId), eq(V.tenant_id, tenantId))).for('update');
+    return vehicle ?? null;
+  }
+
+  /**
+   * Phase 5, at Confirm (by hand, or a shipment confirming a PLANNED trip): maintenance only is checked again — a work
+   * order booked, or a service gone beyond its grace, since the truck was assigned. The other eligibility checks stay
+   * as they were at assign. `truck` is the trip's truck, locked by the caller; the plans, work orders and settings are
+   * read with locking reads, so a caller whose snapshot is older than its lock still sees what is committed.
+   */
+  private async assertFitToConfirm(trip: Row, truck: Row | null | undefined) {
+    if (!trip.vehicle_id) return;
+    this.assertLockedTruck(trip, truck, MOVED_ON);
+    const R = schema.logisticsRoute;
+    const [route] = trip.route_id
+      ? await this.db.select().from(R).where(and(eq(R.route_id, trip.route_id), eq(R.tenant_id, trip.tenant_id))).for('share')
+      : [];
+    const departure = fromDb(trip.planned_departure) ?? localNow().replace(' ', 'T');
+    const end = tripWindowEnd(trip, route) ?? departure;
+    const m = (await this.maintenanceOf(trip, [truck], { departure, returnDate: end }, trip.tenant_id, true)).get(truck.vehicle_id);
+    const reasons = [...(m?.workOrder ?? []), ...(m?.service ?? [])];
+    if (reasons.length) throw new BadRequestException(`${truck.registration_no}: ${reasons.join(' ')}`);
+  }
+
+  /** The trip's truck was locked by the caller; it must still be the trip's truck. */
+  private assertLockedTruck(trip: Row, truck: Row | null | undefined, movedOn: string): asserts truck is Row {
+    if (!truck) throw new NotFoundException(NO_VEHICLE);
+    // The trip was given another truck after this one was locked.
+    if (truck.vehicle_id !== trip.vehicle_id) throw new BadRequestException(movedOn);
+  }
+
+  /**
+   * At departure (by hand or by shipment): a truck in the workshop does not leave, though its trip was confirmed before
+   * the work started. Only a running work order stops it; bookings and overdue service are judged up to Confirm.
+   */
+  private async assertNotInWorkshop(trip: Row, truck: Row | null | undefined) {
+    if (!trip.vehicle_id) return;
+    this.assertLockedTruck(trip, truck, MOVED_ON_DEPARTURE);
+    const running = await this.maintenance.runningWorkOrderOf(truck.vehicle_id, trip.tenant_id);
+    if (running) throw new BadRequestException(`${truck.registration_no}: In maintenance (${running.work_order_no}).`);
+  }
+
+  /** Writes one status step. Callers have already decided the step is allowed; to CONFIRMED and IN_TRANSIT they pass the locked truck. */
   private async applyMove(
-    trip: Row, to: TripStatus, opts: { at?: string | null; hq?: string; reason?: string; onlyFrom?: TripStatus }, user?: any,
+    trip: Row, to: TripStatus,
+    opts: { at?: string | null; hq?: string; reason?: string; onlyFrom?: TripStatus; truck?: Row | null }, user?: any,
   ): Promise<Row> {
     const set: Row = { status: to, updated_by: user?.userId, updated_at: nowTs() };
+    const T = schema.logisticsTrip;
+    const where: SQL[] = [eq(T.trip_id, trip.trip_id)];
+    if (opts.onlyFrom) where.push(eq(T.status, opts.onlyFrom));
     if (to === 'CONFIRMED') {
       const given = String(opts.hq ?? '').trim();
       // Slaughter rule: a trip to Colcom goes only with HQ's approval reference.
       if (!given && !String(trip.hq_approval_ref ?? '').trim() && (await this.toColcom(trip, trip.tenant_id)))
         throw new BadRequestException('A trip to Colcom needs the HQ approval reference before it is confirmed.');
       if (given) set.hq_approval_ref = given.slice(0, 100);
+      await this.assertFitToConfirm(trip, opts.truck);
+    }
+    if (to === 'IN_TRANSIT') await this.assertNotInWorkshop(trip, opts.truck);
+    const checked = to === 'CONFIRMED' || to === 'IN_TRANSIT';
+    if (checked) {
+      // Guarded on what was checked: the status, and the truck (assign may have changed it while this waited).
+      where.push(eq(T.status, trip.status));
+      if (trip.vehicle_id) where.push(eq(T.vehicle_id, trip.vehicle_id));
     }
     const stamp = STAMP[to];
     if (stamp) set[stamp] = opts.at ? toDb(opts.at) : localNow();
     if (to === 'CLOSED') set.closed_at = localNow();
-    const T = schema.logisticsTrip;
-    const [res] = await this.db.update(T).set(set as never)
-      .where(opts.onlyFrom ? and(eq(T.trip_id, trip.trip_id), eq(T.status, opts.onlyFrom)) : eq(T.trip_id, trip.trip_id));
+    const [res] = await this.db.update(T).set(set as never).where(and(...where));
+    const missed = (res as { affectedRows?: number } | undefined)?.affectedRows === 0;
+    if (checked && missed) throw new BadRequestException(to === 'CONFIRMED' ? MOVED_ON : MOVED_ON_DEPARTURE);
     // A guarded move that found the trip already moved on changes nothing, and logs nothing.
-    if (opts.onlyFrom && (res as { affectedRows?: number } | undefined)?.affectedRows === 0) return trip;
+    if (opts.onlyFrom && missed) return trip;
     const after = { ...trip, ...set };
     await this.log('STATUS_CHANGE', after, user, trip, opts.reason ? { reason: opts.reason } : undefined);
     return after;
@@ -878,14 +988,85 @@ export class LogisticsTripService {
     const to = String(dto?.to ?? '') as TripStatus;
     if (!TRIP_STATUSES.includes(to)) throw new BadRequestException(`Status must be one of ${TRIP_STATUSES.join(', ')}.`);
     if (to === 'CANCELLED') return this.cancel(id, { reason: dto.reason ?? '' }, tenantId, user);
+    if (to === 'CLOSED') throw new BadRequestException("Submit the trip's costs to close it.");
     const at = dto.at ? naive(dto.at) : null;
     if (dto.at && !at) throw new BadRequestException('The time must be a local date and time (YYYY-MM-DDTHH:mm).');
+    // CONFIRMED and IN_TRANSIT check the truck's maintenance and RETURNED adds to its odometer: all lock the truck, and
+    // it must be locked before the transaction's first plain read and before the trip row. Its id is read first, outside.
+    const locksTruck = to === 'CONFIRMED' || to === 'IN_TRANSIT' || to === 'RETURNED';
+    const truckId = locksTruck ? (await this.loadTrip(id, tenantId)).vehicle_id ?? null : null;
     return withTenantTransaction(this.cls, async () => {
+      const truck = truckId ? await this.lockTruck(truckId, tenantId) : null;
       const trip = await this.loadTrip(id, tenantId);
       const refused = canMove(trip.status as TripStatus, to);
       if (refused) throw new BadRequestException(refused);
       if (DELIVERED.includes(to)) await this.assertAllShipped(trip, tenantId);
-      await this.applyMove(trip, to, { at, hq: dto.hq_approval_ref, reason: dto.reason }, user);
+      if (to === 'RETURNED') {
+        // Guarded on the status read, so a second RETURNED at once adds nothing (Review Focus 2).
+        const moved = await this.applyMove(trip, to, { at, reason: dto.reason, onlyFrom: trip.status as TripStatus }, user);
+        if (moved !== trip) await this.addReturnKm(trip, truck, user);
+      } else {
+        await this.applyMove(trip, to, { at, hq: dto.hq_approval_ref, reason: dto.reason, truck }, user);
+      }
+      return this.findOne(id, tenantId);
+    });
+  }
+
+  /**
+   * Phase 5: a trip back at the mill adds its route's distance out and back to the truck's odometer. Nothing when the
+   * trip has no route or the route no distance, or the truck no odometer reading. `truck` is locked by the caller.
+   */
+  private async addReturnKm(trip: Row, truck: Row | null, user?: any) {
+    if (!truck || truck.vehicle_id !== trip.vehicle_id || !trip.route_id) return;
+    const odometer = num(truck.odometer_km);
+    if (odometer === null || !Number.isFinite(odometer)) return;
+    const R = schema.logisticsRoute;
+    const [route] = await this.db.select({ distance_km: R.distance_km }).from(R)
+      .where(and(eq(R.route_id, trip.route_id), eq(R.tenant_id, trip.tenant_id))).limit(1);
+    const km = num(route?.distance_km);
+    if (km === null || !Number.isFinite(km) || km <= 0) return;
+    const after = (odometer + 2 * km).toFixed(1);
+    const V = schema.logisticsVehicle;
+    await this.db.update(V).set({ odometer_km: after, updated_by: user?.userId, updated_at: nowTs() } as never)
+      .where(and(eq(V.vehicle_id, truck.vehicle_id), eq(V.tenant_id, trip.tenant_id)));
+    await this.audit.log({
+      tenantId: trip.tenant_id, companyId: truck.company_id || undefined, userId: user?.userId, action: 'UPDATE',
+      entityName: 'logistics_vehicle', entityId: truck.vehicle_id,
+      oldValues: { odometer_km: truck.odometer_km }, newValues: { odometer_km: after, trip_id: trip.trip_id, trip_no: trip.trip_no },
+    });
+  }
+
+  /**
+   * Phase 5: the Fleet Manager's override of an overdue service, for this trip and one truck, with a reason; who and
+   * when are recorded. It covers overdue service only: a booked or running work order still excludes the truck.
+   * Allowed until the trip leaves. Assigning another truck drops it.
+   */
+  async overrideService(id: string, dto: ServiceOverrideInput, tenantId: string, user?: any) {
+    const vehicleId = String(dto?.vehicle_id ?? '').trim();
+    const reason = String(dto?.reason ?? '').trim();
+    if (!vehicleId) throw new BadRequestException('Choose the vehicle the override is for.');
+    if (!reason) throw new BadRequestException('A reason is required to override an overdue service.');
+    return withTenantTransaction(this.cls, async () => {
+      const trip = await this.loadTrip(id, tenantId);
+      if (trip.status === 'CLOSED') throw new BadRequestException(LOCKED);
+      if (!OVERRIDABLE.includes(trip.status as TripStatus))
+        throw new BadRequestException(
+          `An overdue service can be overridden only while the trip is DRAFT, PLANNED or CONFIRMED; this trip is ${trip.status}.`,
+        );
+      const V = schema.logisticsVehicle;
+      const [vehicle] = await this.db.select({ vehicle_id: V.vehicle_id }).from(V)
+        .where(and(eq(V.vehicle_id, vehicleId), eq(V.tenant_id, tenantId), companyCondition(V.company_id, trip.company_id), isNull(V.deleted_at)))
+        .limit(1);
+      if (!vehicle) throw new NotFoundException(NO_VEHICLE);
+      const set = {
+        service_override_vehicle_id: vehicleId, service_override_reason: reason.slice(0, 500), service_override_by: user?.userId ?? null,
+        service_override_at: localNow(), updated_by: user?.userId, updated_at: nowTs(),
+      };
+      const T = schema.logisticsTrip;
+      const [res] = await this.db.update(T).set(set as never).where(and(eq(T.trip_id, id), inArray(T.status, OVERRIDABLE)));
+      if ((res as { affectedRows?: number } | undefined)?.affectedRows === 0)
+        throw new BadRequestException('This trip has moved on since it was opened; the service can no longer be overridden.');
+      await this.log('SERVICE_OVERRIDE', { ...trip, ...set }, user, trip);
       return this.findOne(id, tenantId);
     });
   }
@@ -950,10 +1131,11 @@ export class LogisticsTripService {
    * caller may act on the TO (a requisition's shipment deliberately skips the caller's TO scope), so the caller's trip
    * scope must not refuse it here, after the stock has moved. The HTTP-facing methods keep loadTrip's scope.
    */
-  private async tripById(id: string, tenantId: string): Promise<Row | null> {
+  private async tripById(id: string, tenantId: string, forUpdate = false): Promise<Row | null> {
     const T = schema.logisticsTrip;
-    const [trip] = await this.db.select().from(T)
+    const query = this.db.select().from(T)
       .where(and(eq(T.trip_id, id), eq(T.tenant_id, tenantId), isNull(T.deleted_at))).limit(1);
+    const [trip] = await (forUpdate ? query.for('update') : query);
     return trip ?? null;
   }
 
@@ -968,8 +1150,17 @@ export class LogisticsTripService {
       if (!trip) throw new NotFoundException('Trip not found.');
       this.assertLive(trip);
       if (trip.status === 'DRAFT') throw new BadRequestException('Assign a vehicle and a driver to this trip before it ships.');
-      if (trip.status === 'PLANNED') trip = await this.applyMove(trip, 'CONFIRMED', {}, userPayload);
-      if (trip.status === 'CONFIRMED') trip = await this.applyMove(trip, 'IN_TRANSIT', {}, userPayload);
+      if (trip.status === 'PLANNED' || trip.status === 'CONFIRMED') {
+        // Confirming and leaving both check maintenance (Phase 5). This runs inside the shipment's transaction, which
+        // has made plain reads already, so its snapshot is older than this point: the truck is locked first (before the
+        // trip row), then the trip is read again with a locking read, and the checks use locking reads — all current.
+        const truck = trip.vehicle_id ? await this.lockTruck(trip.vehicle_id, tenantId) : null;
+        trip = await this.tripById(tripId, tenantId, true);
+        if (!trip) throw new NotFoundException('Trip not found.');
+        this.assertLive(trip);
+        if (trip.status === 'PLANNED') trip = await this.applyMove(trip, 'CONFIRMED', { truck }, userPayload);
+        if (trip.status === 'CONFIRMED') trip = await this.applyMove(trip, 'IN_TRANSIT', { truck }, userPayload);
+      }
       return trip;
     });
   }

@@ -1,3 +1,4 @@
+import { masterDatabaseName } from '../core/database/database-names';
 import { drizzle } from 'drizzle-orm/mysql2';
 import * as mysql from 'mysql2/promise';
 import * as master from '../core/database/master-schema';
@@ -20,7 +21,7 @@ const password = process.env.DATABASE_PASSWORD || '';
 const ssl = process.env.DATABASE_SSL === 'true'
   ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
   : undefined;
-const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+const masterDatabase = masterDatabaseName();
 
 async function run() {
   const masterPool = mysql.createPool({ host, port, user, password, database: masterDatabase, ssl });

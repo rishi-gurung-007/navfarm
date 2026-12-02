@@ -3,7 +3,7 @@ import { REQUIRED_GL, costingStartDate, fairValueAssetAccount, residualFor, reso
 // The terms of the sow item (TDD Item Card): week 33, 36 months, residual 150 kg x 2.05.
 const sow = { costing_method: 'AMORTIZATION', start_age_weeks: 33, useful_life_months: 36, residual_rule: 'WEIGHT_X_PRICE', residual_weight_kg: 150, residual_price_per_kg: 2.05 };
 
-describe('fairValueAssetAccount (0268)', () => {
+describe('fairValueAssetAccount (0270)', () => {
   it('moves the adjustment account where the item names one, so cost stays in acquisition; else the acquisition account as before', () => {
     expect(fairValueAssetAccount({ acquisition_gl_id: 'acq', fv_adjustment_gl_id: 'adj' })).toBe('adj');
     expect(fairValueAssetAccount({ acquisition_gl_id: 'acq', fv_adjustment_gl_id: null })).toBe('acq');

@@ -71,7 +71,8 @@ const vehicle: MasterDataConfig = {
     { key: 'capacity_bags', label: 'Capacity Bags', type: 'number', required: true, visibleWhen: { anyOf: [{ key: 'vehicle_type', equals: 'BAGGED_FEED' }] }, hideStoredWhenHidden: true, helpText: 'How many bags fit on the deck.' },
     { key: 'capacity_tonnes', label: 'Capacity Tonnes', type: 'number', step: '0.001', helpText: 'The truck\'s rated payload. Asked of every type; leave it blank if it is not on the papers.' },
     { key: 'compartments', label: 'Compartments', type: 'number' },
-    { key: 'odometer_km', label: 'Odometer KM', type: 'number', step: '0.1' },
+    // Returned trips and completed work orders move it, so an edit sends it only when it was changed here.
+    { key: 'odometer_km', label: 'Odometer KM', type: 'number', step: '0.1', sendOnlyWhenChanged: true },
     { key: 'remarks', label: 'Remarks', type: 'textarea' },
   ],
 };
@@ -294,6 +295,14 @@ const freightRate: MasterDataConfig = {
     { key: 'valid_from', label: 'Valid From', type: 'date', required: true },
     { key: 'valid_to', label: 'Valid To', type: 'date', helpText: 'Leave blank for no end date.' },
   ],
+  rowActions: [
+    {
+      key: 'submit',
+      labelKey: 'lgSubmitForApproval',
+      visible: (row) => row.approval_status === 'DRAFT',
+      path: (row) => `/logistics/freight-rate/${row.rate_id}/submit`,
+    },
+  ],
 };
 
 const servicePlan: MasterDataConfig = {
@@ -366,6 +375,7 @@ const logisticsSetting: MasterDataConfig = {
     { key: 'pod_reminder_hours', label: 'POD Reminder Hours', type: 'number', helpText: 'Alert when a delivery has no proof of delivery after this many hours. Default 24.' },
     { key: 'freight_expense_account_id', label: 'Freight Expense Account', ...glLookup },
     { key: 'maintenance_expense_account_id', label: 'Maintenance Expense Account', ...glLookup },
+    { key: 'paid_from_account_id', label: 'Paid From Account', ...glLookup },
     { key: 'trip_required_to_ship', label: 'Trip Required to Ship', type: 'boolean', helpText: 'Off until trips are in use: transfers ship as they do today.' },
   ],
 };

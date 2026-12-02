@@ -1,6 +1,8 @@
 import {
   computeMonthlyOps,
+  isZLine,
   monthDays,
+  monthLabel,
   OpsFarrowing,
   OpsService,
   OpsSow,
@@ -311,5 +313,68 @@ describe('R12 Monthly Ops — one farm, one accounting month, one breed', () => 
     expect(m.parity_distribution.find((p) => p.parity === '6+')).toMatchObject({
       sows: 1,
     });
+  });
+});
+
+// Rishi, 30 Nov: total born and born alive per sow, as numbers and a percentage; the Z-line on its own and pooled.
+describe('Monthly Ops — per sow, born alive %, Z-line and all lines', () => {
+  it('divides the piglets by the sows farrowed, and born alive by total born', () => {
+    const m = run({
+      farrowings: [
+        litter({ piglets_born_total: 16, piglets_born_live: 15 }),
+        litter({
+          sow_animal_id: 's2',
+          piglets_born_total: 13,
+          piglets_born_live: 12,
+        }),
+      ],
+    });
+    expect(m).toMatchObject({
+      total_born_per_sow: 14.5,
+      born_alive_per_sow: 13.5,
+      born_alive_pct: 93.1,
+    });
+  });
+
+  it('has no per-sow figure or percentage in a month with no litter', () => {
+    expect(run({})).toMatchObject({
+      total_born_per_sow: null,
+      born_alive_per_sow: null,
+      born_alive_pct: null,
+    });
+  });
+
+  it("dates each pooled service back by its own breed's gestation", () => {
+    // 114 days back the window is 5 Jun to 2 Jul; 116 days back it is 3 Jun to 30 Jun.
+    const m = run({
+      services: [
+        service({ mating_date: '2026-07-02', gestation_days: 114 }),
+        service({
+          breeding_id: 'b2',
+          mating_date: '2026-07-02',
+          gestation_days: 116,
+        }),
+      ],
+    });
+    expect(m.sows_served_one_gestation_earlier).toBe(1);
+  });
+
+  it('knows a Z-line breed by its code or name', () => {
+    expect(['Z-LINE', 'Z-Line-Sow', 'z line', 'ZLINE'].every(isZLine)).toBe(
+      true,
+    );
+    expect(['TN-70-SOW', 'L-Line', null].some(isZLine)).toBe(false);
+  });
+});
+
+// Rishi, 30 Nov: every accounting month of the year is listed, each with its calendar year.
+describe('Monthly Ops — month labels', () => {
+  it('gives a month the year most of it falls in, not the year of a start date late in December', () => {
+    expect(monthLabel('July', '2026-06-28')).toBe('July 2026');
+    expect(monthLabel('January', '2026-12-27')).toBe('January 2027');
+  });
+
+  it('leaves a name that already carries a year alone', () => {
+    expect(monthLabel('Apr 2026', '2026-04-01')).toBe('Apr 2026');
   });
 });

@@ -143,6 +143,11 @@ export interface PopoverProps {
   floating?: boolean;
   /** When true, forces the panel's width to exactly match its trigger's width. */
   matchTriggerWidth?: boolean;
+  /**
+   * Floating only: leave the panel as wide as its content, however wide the trigger is. For a surface with a size of its own
+   * (a calendar), where stretching to a wide field only adds empty space.
+   */
+  sizeToContent?: boolean;
 }
 
 export function Popover({
@@ -159,6 +164,7 @@ export function Popover({
   panelClassName,
   floating = false,
   matchTriggerWidth = false,
+  sizeToContent = false,
 }: PopoverProps) {
   const panelId = `nf-popover-${useId()}`;
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -313,7 +319,7 @@ export function Popover({
         panel.style.width = `${a.width}px`;
         panel.style.minWidth = `${a.width}px`;
         panel.style.maxWidth = `${Math.min(maxPanelWidth, a.width)}px`;
-      } else {
+      } else if (!sizeToContent) {
         // A full-width field's panel must be at least as wide as the field; the
         // stylesheet floor wins where it is larger, so a menu stays a menu.
         panel.style.minWidth = `${Math.min(maxPanelWidth, Math.max(a.width, baseMinWidth))}px`;
@@ -370,7 +376,7 @@ export function Popover({
       window.removeEventListener("scroll", schedule, true);
       observer?.disconnect();
     };
-  }, [floating, open, side, align, portalReady]);
+  }, [floating, open, side, align, portalReady, matchTriggerWidth, sizeToContent]);
 
   const triggerProps: PopoverTriggerProps = {
     ref: triggerRef,

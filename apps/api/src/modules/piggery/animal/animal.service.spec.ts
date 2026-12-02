@@ -2469,10 +2469,10 @@ describe('AnimalService', () => {
 
       const entries = await service.getBioAssetLedger('a-1');
       expect(entries).toHaveLength(2);
-      expect(entries[0].entry_type).toBe('ACQUISITION');
-      expect(entries[1].entry_type).toBe('DISPOSAL');
+      expect((entries[0] as { entry_type?: string }).entry_type).toBe('ACQUISITION');
+      expect((entries[1] as { entry_type?: string }).entry_type).toBe('DISPOSAL');
       // Each posting says the stage she was in on its date; no parity for an animal that is not a female.
-      expect(entries.map((e: any) => [e.parity_number, e.stage_name])).toEqual([[null, 'Quarantine'], [null, 'Quarantine']]);
+      expect(entries.map((e) => [(e as { parity_number?: number | null }).parity_number, (e as { stage_name?: string }).stage_name])).toEqual([[null, 'Quarantine'], [null, 'Quarantine']]);
     });
   });
 

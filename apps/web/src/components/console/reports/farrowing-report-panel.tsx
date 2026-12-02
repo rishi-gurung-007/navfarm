@@ -21,8 +21,10 @@ import {
   groupStarts,
   NA,
   type FarrowingReport,
+  type FarrowingReportRow,
 } from './farrowing-report-columns';
 import { exportFarrowingExcel } from './farrowing-report-excel';
+import { FarrowingBatchDialog } from './farrowing-batch-dialog';
 
 type Row = Record<string, any>;
 
@@ -94,6 +96,9 @@ export default function FarrowingReportPanel() {
   const [report, setReport] = useState<FarrowingReport | null>(null);
   /** The filters the shown report was generated with: the button reads Generated while they still match. */
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+  /** The query of the shown report, and the batch row whose dialog is open. */
+  const [generatedQuery, setGeneratedQuery] = useState('');
+  const [openRow, setOpenRow] = useState<FarrowingReportRow | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
@@ -115,6 +120,7 @@ export default function FarrowingReportPanel() {
     setBatchId('');
     setSowId('');
     setReport(null);
+    setOpenRow(null);
     if (!farmId) {
       setOptions({ batches: [], sows: [] });
       return;
@@ -174,6 +180,7 @@ export default function FarrowingReportPanel() {
       const res = await api.get(`/reports/farrowing?${qs.toString()}`);
       setReport(unwrap<FarrowingReport>(res));
       setGeneratedKey(filtersKey);
+      setGeneratedQuery(qs.toString());
     } catch (err: any) {
       setReport(null);
       setGeneratedKey(null);
@@ -451,7 +458,19 @@ export default function FarrowingReportPanel() {
                     }}
                   >
                     {/* Rishi, 2 Nov: the prior year's batch number is not shown; its figures stay in the Prior YR columns. */}
-                    {row.is_total ? t('rptFarmTotal') : row.batch_no}
+                    {row.is_total ? (
+                      t('rptFarmTotal')
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setOpenRow(row)}
+                        title={t('rptViewBatch')}
+                        className="cursor-pointer rounded-sm font-semibold hover:underline focus-visible:underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        {row.batch_no}
+                      </button>
+                    )}
                   </td>
                   {FARROWING_COLUMNS.map((c, i) => {
                     const text = c.cell(row, t);
@@ -485,6 +504,18 @@ export default function FarrowingReportPanel() {
           <p className="text-[11px]" style={S.muted}>
             {t('rptPriorYearNote')}
           </p>
+          {openRow && (
+            <FarrowingBatchDialog
+              report={report}
+              row={openRow}
+              query={generatedQuery}
+              batchStatus={
+                options.batches.find((b) => b.batch_id === openRow.batch_id)
+                  ?.status
+              }
+              onClose={() => setOpenRow(null)}
+            />
+          )}
         </div>
       )}
     </div>

@@ -205,6 +205,40 @@ it('accepts API-valid whole and decimal feed quantities and submits them', async
   );
 });
 
+it('shows the daily order limit and saves a blank one as no limit', async () => {
+  const base = get.getMockImplementation()!;
+  get.mockImplementation(async (url: string) => {
+    const response: any = await base(url);
+    return url === '/feed-settings?companyId=co-1'
+      ? { data: { ...response.data, dailyOrderLimitKg: 12000 } }
+      : response;
+  });
+  render(
+    <CompanyTab
+      activeCompany={company}
+      companies={[company]}
+      currencies={currencies}
+      tenantId="tenant-1"
+      currentUser={{ userType: 'COMPANY_ADMIN' }}
+      skipDirectory
+      section="feed"
+    />,
+  );
+  const limit = await waitFor(() => {
+    const el = document.getElementById('feed-daily-order-limit') as HTMLInputElement | null;
+    if (!el || el.value !== '12000') throw new Error('limit not loaded yet');
+    return el;
+  });
+  fireEvent.change(limit, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'saveChanges' }));
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/feed-settings',
+      expect.objectContaining({ dailyOrderLimitKg: null }),
+    ),
+  );
+});
+
 // Mill Planning replaced Feed Plan (spec 2026-11-03): the scheduled tentative plan is gone, and so are its settings.
 it('no longer shows or saves the tentative-plan day and time', async () => {
   render(

@@ -23,6 +23,7 @@
  * mapped by code, else nulled (nullable) or the row skipped. Never touches
  * transactions, users, roles or other companies.
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { and, eq, getTableColumns, getTableName, inArray, isNull, count, is, or } from 'drizzle-orm';
 import { AnyMySqlTable, MySqlTable, getTableConfig } from 'drizzle-orm/mysql-core';
 import { drizzle } from 'drizzle-orm/mysql2';
@@ -60,7 +61,7 @@ async function run() {
     host, port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '', database,
   });
-  const master = await connect(process.env.DATABASE_NAME || 'nf_master');
+  const master = await connect(masterDatabaseName());
   let tenants: { tenant_code: string; db_name: string }[];
   try {
     [tenants] = await master.query<RowDataPacket[]>('SELECT tenant_code, db_name FROM tenant_master') as any;

@@ -128,5 +128,5 @@ const same = (a: unknown, b: unknown): boolean => {
 export function changedLockedBioColumns(stored: BioCostingTerms, change: BioCostingTerms): BioCostingColumn[] {
   return BIO_LOCKED_COLUMNS.filter((c) => c in change && !same(stored[c], change[c]) && !(c === 'bio_fv_adjustment_gl_id' && !present(stored[c])));
 }
-// The fair value adjustment account may be named for the first time on an item already charged (0268): each fair value run records the account it posted to,
+// The fair value adjustment account may be named for the first time on an item already charged (0270): each fair value run records the account it posted to,
 // so the runs before it stay in the acquisition account and an exit moves only what reached the new one. Changing or clearing it once named stays locked.

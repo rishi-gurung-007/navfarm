@@ -22,7 +22,7 @@ describe('posting group rules', () => {
     expect(accountRoleConflicts('INVENTORY', { inventory_gl_id: 'ACC' }, [accum])).toEqual([]);
   });
 
-  it('keeps the fair value adjustment account apart from the acquisition account, copies it to the item, and lets it be named once on a charged group (0268)', () => {
+  it('keeps the fair value adjustment account apart from the acquisition account, copies it to the item, and lets it be named once on a charged group (0270)', () => {
     expect(validateGroup('BIOLOGICAL', 'G', 'n', { asset_gl_id: 'A', fv_adjustment_gl_id: 'A' })).toEqual([
       'The fair value adjustment account must be a different account from the acquisition cost account, or be left empty.',
     ]);

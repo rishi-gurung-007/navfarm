@@ -118,7 +118,50 @@ export class MillCapacityService {
         requestedKg: Number(row.quantity) || 0, millApprovedKg: num(row.mill_approved),
       });
     }
+    // The rest of a part-sent line is produced on its own day (plan 2026-11-26-feed-send-rest-later).
+    for (const part of await this.restDemand(tenantId, scope.companyIds ?? null, { from, to }, scope.farmIds)) {
+      diets.set(part.itemId, { itemId: part.itemId, itemCode: part.itemCode, itemName: part.itemName, dietNo: part.dietNo });
+      lines.push({ productionDate: part.productionDate, farmId: part.farmId, itemId: part.itemId, requestedKg: part.kg, millApprovedKg: part.kg });
+    }
     return { lines, diets };
+  }
+
+  /**
+   * Send the rest (plan 2026-11-26-feed-send-rest-later): loading sheet parts after the first carry what the mill still owed on a
+   * line, produced on their own production date. Every part that is not cancelled counts on that day, as the mill makes it then.
+   */
+  async restDemand(
+    tenantId: string,
+    companyIds: string[] | null,
+    when: string[] | { from: string; to: string },
+    farmIds?: string[],
+  ): Promise<Array<{ productionDate: string; farmId: string; itemId: string; kg: number; itemCode: string; itemName: string; dietNo: number | null }>> {
+    if (Array.isArray(when) && !when.length) return [];
+    if (companyIds && !companyIds.length) return [];
+    if (farmIds && !farmIds.length) return [];
+    const S = schema.feedLoadingSheet;
+    const conditions = [
+      eq(S.tenant_id, tenantId),
+      sql`${S.part_no} > 1`,
+      sql`${S.status} <> 'CANCELLED'`,
+      Array.isArray(when) ? inArray(S.production_date, when) : sql`${S.production_date} >= ${when.from} AND ${S.production_date} <= ${when.to}`,
+    ];
+    if (companyIds) conditions.push(inArray(S.company_id, companyIds));
+    if (farmIds) conditions.push(inArray(S.farm_id, farmIds));
+    const rows = await this.db
+      .select({
+        production_date: S.production_date, farm_id: S.farm_id, item_id: S.item_id, kg: S.scheduled_qty_kg,
+        item_code: schema.itemMaster.item_code, item_name: schema.itemMaster.item_name, diet_no: schema.itemMaster.diet_no,
+      })
+      .from(S)
+      .innerJoin(schema.itemMaster, eq(schema.itemMaster.item_id, S.item_id))
+      // A part on a deleted requisition is not produced.
+      .innerJoin(schema.requisition, and(eq(schema.requisition.requisition_id, S.requisition_id), isNull(schema.requisition.deleted_at)))
+      .where(and(...conditions));
+    return rows.map((row) => ({
+      productionDate: String(row.production_date).slice(0, 10), farmId: row.farm_id, itemId: row.item_id, kg: Number(row.kg) || 0,
+      itemCode: row.item_code, itemName: row.item_name, dietNo: row.diet_no ?? null,
+    }));
   }
 
   /** Mill-approved KG already on consolidation sheets for these production dates. */
@@ -131,7 +174,11 @@ export class MillCapacityService {
     if (excludeConsolidationId) conditions.push(sql`${H.consolidation_id} <> ${excludeConsolidationId}`);
     const rows = await this.db.select({ production_date: productionDate, item_id: C.item_id, approved: C.mill_approved_qty_kg })
       .from(C).innerJoin(H, eq(H.consolidation_id, C.consolidation_id)).where(and(...conditions));
-    return rows.map((row) => ({ productionDate: String(row.production_date).slice(0, 10), itemId: row.item_id, millApprovedKg: Number(row.approved) || 0 }));
+    const rest = await this.restDemand(tenantId, companyIds, dates);
+    return [
+      ...rows.map((row) => ({ productionDate: String(row.production_date).slice(0, 10), itemId: row.item_id, millApprovedKg: Number(row.approved) || 0 })),
+      ...rest.map((part) => ({ productionDate: part.productionDate, itemId: part.itemId, millApprovedKg: part.kg })),
+    ];
   }
 
   /** Mill Capacity Available per diet on one production date for a company's mills. */

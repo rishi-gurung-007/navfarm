@@ -18,9 +18,10 @@
  *   pnpm nx run api:db-seed-triplec-breed-lifecycles -- --verify  # apply in a rolled-back tx
  *   pnpm nx run api:db-seed-triplec-breed-lifecycles -- --apply   # commit
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 
 const FARM_BREED_CODES = ['Z-Line-Sow', 'TN-70-Sow'];
 /** Template breed whose lifecycle rows are copied. */

@@ -1,4 +1,4 @@
-import { TRIP_STATUSES, RateRow, baseFreight, canMove, capacityCheck, estimateArrival, pickRate, shareByWeight } from './trip.rules';
+import { TRIP_STATUSES, RateRow, baseFreight, canMove, capacityCheck, estimateArrival, pickRate, shareByWeight, tripWindowEnd } from './trip.rules';
 
 const rate = (o: Partial<RateRow> = {}): RateRow => ({
   id: 'r',
@@ -141,5 +141,22 @@ describe('canMove', () => {
   it('locks closed and cancelled trips', () => {
     expect(canMove('CLOSED', 'CANCELLED')).toBe('This trip is closed and locked.');
     expect(canMove('CANCELLED', 'DRAFT')).toBe('This trip is cancelled.');
+  });
+});
+
+describe('tripWindowEnd', () => {
+  const route = { distance_km: '100.0', speed_kmh: '50.0', loading_minutes: 60, offloading_minutes: 60, break_minutes: 0 };
+
+  it('is the estimated arrival plus the drive back empty', () => {
+    expect(tripWindowEnd({ planned_departure: '2026-11-20 06:00:00', estimated_arrival: '2026-11-20 10:00:00' }, route)).toBe('2026-11-20T12:00:00');
+  });
+
+  it('estimates the arrival from the route when the trip has none, and can run past midnight', () => {
+    expect(tripWindowEnd({ planned_departure: '2026-11-20 20:00:00', estimated_arrival: null }, route)).toBe('2026-11-21T02:00:00');
+  });
+
+  it('is the departure itself with no route and no arrival, and null with no departure', () => {
+    expect(tripWindowEnd({ planned_departure: '2026-11-20 06:00:00', estimated_arrival: null }, undefined)).toBe('2026-11-20T06:00:00');
+    expect(tripWindowEnd({ planned_departure: null, estimated_arrival: null }, route)).toBeNull();
   });
 });

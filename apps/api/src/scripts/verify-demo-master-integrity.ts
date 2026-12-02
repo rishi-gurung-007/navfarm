@@ -1,4 +1,5 @@
 /** Real MySQL/service verification; all writes, audit rows and counters roll back. */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +16,7 @@ import { isDuplicateEntry } from '../common/filters/http-exception.filter';
 async function run() {
   if (process.argv.length > 2) throw new Error('This verifier accepts no flags and never commits.');
   const tenantCode = (process.env.DEV_TENANT_CODE || 'devco').toLowerCase();
-  const database = `nf_${tenantCode}`;
+  const database = tenantDatabaseName(tenantCode);
   if (!/^[A-Za-z0-9_]+$/.test(database)) throw new Error(`Unsafe database name: ${database}`);
   const db = await mysql.createConnection({
     host: process.env.DATABASE_HOST || '127.0.0.1',

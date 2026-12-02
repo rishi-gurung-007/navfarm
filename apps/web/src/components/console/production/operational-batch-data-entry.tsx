@@ -71,10 +71,10 @@ import { EntityLookupField } from '@/modules/master-data/EntityLookupField';
 import {
   fetchAllPages,
   usePagedOptions,
-  usePickedRow,
   withPicked,
 } from '@/hooks/usePagedOptions';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { LinkedBatchBlocked, useLinkedBatch } from './linked-batch';
 import { ReasonSelect } from '@/components/ui/reason-select';
 import {
   MortalityAnimalsField,
@@ -216,6 +216,25 @@ interface BatchMeta {
 
 // No static batch data — all data is fetched live from the database.
 
+const batchOption = (b: BatchMeta) => ({
+  value: b.id,
+  label: `${b.code}${b.parentBatchId ? ' ↳ split group' : ''} — ${b.name} (${b.breed})`,
+});
+
+function LoadingBatches() {
+  const { t } = useLanguage();
+  return (
+    <div className="space-y-6 animate-fade-in text-[var(--text-primary)]">
+      <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
+        <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-3 text-[var(--accent)]" />
+        <p className="text-sm font-medium text-[var(--text-muted)]">
+          {t('bdeLoadingBatches')}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function OperationalBatchDataEntry() {
   const { t } = useLanguage();
   const searchParams = useSearchParams();
@@ -236,16 +255,8 @@ export default function OperationalBatchDataEntry() {
     if (!allStatuses && pagedBatches.ready && !pagedBatches.searching && pagedBatches.options.length === 0 && !pagedBatches.error)
       setAllStatuses(true);
   }, [allStatuses, pagedBatches.ready, pagedBatches.searching, pagedBatches.options.length, pagedBatches.error]);
-  // A deep link from Batches may name a batch past the loaded pages.
-  const linkedBatchId = searchParams.get('batchId');
-  const linkedBatchRow = usePickedRow({
-    path: '/batch',
-    idParam: 'batchId',
-    idKey: 'batch_id',
-    id: linkedBatchId,
-    loaded: pagedBatches.options,
-    params: { companyId: companyIdForBatches, status: 'ACTIVE' },
-  });
+  // A link may name any batch: past the loaded pages, or no longer active.
+  const link = useLinkedBatch(searchParams.get('batchId'), companyIdForBatches);
   // Stage, counts and mortality read back from the batch on screen, laid over its list row.
   const [batchPatches, setBatchPatches] = useState<Record<string, Partial<BatchMeta>>>({});
   const batchesLoading = !!companyIdForBatches && !pagedBatches.ready;
@@ -351,30 +362,24 @@ export default function OperationalBatchDataEntry() {
             trackingMode: b.tracking_mode || 'BATCH_WISE',
           };
         };
-    return withPicked(pagedBatches.options, linkedBatchRow, 'batch_id').map(
+    return withPicked(pagedBatches.options, link.row, 'batch_id').map(
       (b: any) => ({ ...toMeta(b), ...batchPatches[b.batch_id] }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagedBatches.options, linkedBatchRow, breeds, batchPatches]);
+  }, [pagedBatches.options, link.row, breeds, batchPatches]);
 
-  // The linked batch when it is ACTIVE, otherwise the first loaded one; a
-  // linked batch that arrives after the default was chosen still wins.
-  const autoPickedRef = React.useRef(false);
+  // The linked batch, otherwise the first loaded one. A link that cannot be
+  // opened leaves nothing selected until the user picks a batch themselves.
+  const linkedId = link.row?.batch_id ? String(link.row.batch_id) : '';
   useEffect(() => {
-    if (linkedBatchId && linkedBatchRow && (!selectedBatchId || autoPickedRef.current)) {
-      autoPickedRef.current = false;
-      if (selectedBatchId !== linkedBatchId) setSelectedBatchId(linkedBatchId);
-      return;
-    }
-    if (!selectedBatchId && batches.length) {
-      autoPickedRef.current = true;
-      setSelectedBatchId(batches[0].id);
-    }
-  }, [linkedBatchId, linkedBatchRow, selectedBatchId, batches]);
+    if (selectedBatchId || link.held) return;
+    const next = linkedId || batches[0]?.id;
+    if (next) setSelectedBatchId(next);
+  }, [selectedBatchId, link.held, linkedId, batches]);
 
   const currentBatch = useMemo(
-    () => batches.find((b) => b.id === selectedBatchId) || batches[0],
-    [batches, selectedBatchId],
+    () => (link.held ? undefined : batches.find((b) => b.id === selectedBatchId) || batches[0]),
+    [batches, selectedBatchId, link.held],
   );
   const schedulerPrompt = useSystemSchedulerPrompt();
   /** Asks whether to copy the destination stage's system scheduler; null = the user backed out. */
@@ -1953,16 +1958,7 @@ export default function OperationalBatchDataEntry() {
   };
 
   if (batchesLoading) {
-    return (
-      <div className="space-y-6 animate-fade-in text-[var(--text-primary)]">
-        <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-          <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-3 text-[var(--accent)]" />
-          <p className="text-sm font-medium text-[var(--text-muted)]">
-            {t('bdeLoadingBatches')}
-          </p>
-        </div>
-      </div>
-    );
+    return <LoadingBatches />;
   }
 
   if (batchesError) {
@@ -1988,6 +1984,24 @@ export default function OperationalBatchDataEntry() {
         </div>
       </div>
     );
+  }
+
+  if (link.problem) {
+    return (
+      <LinkedBatchBlocked
+        problem={link.problem}
+        options={batches.map(batchOption)}
+        remote={pagedBatches}
+        onPick={(id) => {
+          setSelectedBatchId(id);
+          link.dismiss();
+        }}
+      />
+    );
+  }
+
+  if (link.held) {
+    return <LoadingBatches />;
   }
 
   if (batches.length === 0 || !currentBatch) {
@@ -2648,10 +2662,7 @@ export default function OperationalBatchDataEntry() {
                       setSelectedStageId(null);
                       setSelectedBatchId(val);
                     }}
-                    options={batches.map((b) => ({
-                      value: b.id,
-                      label: `${b.code}${b.parentBatchId ? ' ↳ split group' : ''} — ${b.name} (${b.breed})`,
-                    }))}
+                    options={batches.map(batchOption)}
                     placeholder={t('activeProductionBatch')}
                     searchPlaceholder="Search batches…"
                     remote={pagedBatches}

@@ -5170,3 +5170,147 @@ The bio-asset ledger postings, their CSV and the inventory ledger now say which 
 6. **The CSV also changed:** the column of what the posting was (Acquisition, Consumption, Amortization) is headed `Transaction type`, on the card too (it said Entry type, which in the ledgers means Positive / Negative); the `Journal id` column (an internal key) is gone, `Journal entry` stays; Item and UOM are filled on capitalised feed rows (the ledger row keeps the consumed item in `bio_asset_item_id` and no unit); every figure is written to four places.
 
 Code: `piggery/animal/animal-parity-expense.ts` (the rule, pure, with its spec), `animal-posting-context.ts` (the loader and the stage lookup). Proved on the running app against nf_devco: PIG-2026-T02's 315 postings split P0 / Quarantine 191 (3,237.50) and P1 / Insemination 124 (1,214.30), the same split MySQL gives by date; nothing written.
+
+## 25 Nov 2026 — Feed requisition: send only on Sunday, after that day's posted stock count (Rishi)
+
+**Decided.** A feed requisition is checked at one point, Submit for approval. It is sent only when the farm's today is a
+Sunday (fixed; `physical_count_weekday` is not read) and each silo line's feed is in a **POSTED** stock count whose
+`counted_at` is that same farm day. Store lines need no count. This replaces his earlier choices (blocking creation,
+using the farm's configurable count day). Creating, editing and saving drafts work on any day. No midweek override.
+
+**Approved exception (spec rule 4).** A count only has lines for silo and item pairs with ledger history, so: a pair with
+history must be counted; a new item in a silo with other history needs that silo counted; a silo that never held feed
+needs no count. Otherwise the first order of a new diet could never be sent.
+
+**Reason.** Ordering follows a weekly cycle anchored to a verified count. Spec:
+`docs/superpowers/specs/2026-11-25-feed-requisition-stock-count-sunday-gate-design.md`.
+
+## 26 Nov 2026 — Rishi's five 25 Nov asks, live-verified against the running app
+
+Posted through the API and clicked through the browser, not read from the code. All five tie to the 25 Nov commits.
+
+1. **GM Dashboard clickable items (691e5dad, 5e46778f).** On `nf_ccc` (the only local tenant with GM Dashboard data —
+   `nf_triplec` is masters-only), clicking the Pigs to Slaughter month figure navigated to
+   `/batches/kill-sheets?status=IMPORTED&from=2026-09-27&to=2026-10-24`, matching the dashboard's own period. Clicking
+   a Farrowing Rate figure in the Breeding & Farrowing matrix did not navigate — matches the commit's own "stage 2,
+   not linked yet" for Farrowing Rate and the Weaner-Grower measures.
+2. **Average animal age on the Animals Fed card (0609b132).** Grasmere Farm Norton → shed MUDSW 1-1 → silo MDSW1-S1
+   showed "ANIMALS FED: 6 head, Average Age: 946 days", matching the `feed-forecast/silo-status` API's
+   `averageAgeDays: 946.2`.
+3. **Daily Need per Animal, new card (0609b132).** Same silo showed a separate "DAILY NEED PER ANIMAL: 2.5 kg" card,
+   matching the API's `dailyNeedPerAnimalKg: 2.5`.
+4. **Feed requisition Sunday gate (7c7b6db7).** Created a real draft requisition on `nf_devco` (farm POR100) and
+   called `submit`: refused with "Feed requisitions can be sent only on Sunday. It is Thursday on this farm." and
+   MySQL confirmed the requisition was left untouched (still DRAFT). The allowed path (submitting on an actual
+   Sunday with a posted count) could not be tested — no farm's local day is Sunday today.
+5. **Mill Consolidation column order (414ffe71).** On the new-consolidation review dialog, columns now run Silo →
+   Item → Requested → Recommended → Mill approved KG → Adjustment reason → Mill Capacity → Priority No. → Notes,
+   then the day-by-day columns. The saved sheet (`CONS-202644-001`) shows Requested KG beside Approved KG, followed
+   by the reason and the release links (Transfer order, Loading sheet), with capacity, diet total and loading BIN
+   last — both exactly as the commit describes.
+
+**Found and fixed along the way, unrelated to the five asks:** 6 of 8 local tenant databases (`system`, `triplec`,
+`tcdemo`, `portatestnavfarm`, `devco`, `frtest`) were silently 8-9 migrations behind main (stuck at 0257) from a
+MySQL DDL-auto-commit-vs-transaction-rollback drift — several `ALTER`/`CREATE TABLE` statements had physically landed
+while `__drizzle_migrations` never recorded them, which meant `requisition.breed_id` (yesterday's semen-requisition
+migration, 0265) didn't exist locally and creating any requisition 500'd. Backed up all 6 databases, verified via
+`information_schema` that the physically-applied schema matched each pending migration exactly, backfilled the
+missing journal rows one at a time, and let the real migrator apply the genuinely-pending ones. All 8 local tenants
+are now at migration 0266. Recipe and root cause: memory `navfarm-migration-drift-0258-0262-fixed`.
+
+## 26 Nov 2026 — same five items re-verified against `nf_cccshow` (the "CCC Showcase" tenant)
+
+Rishi pointed at `tenant.admin@cccshow.local` / `company.admin@cccshow.local` (password `12345678`) instead of
+`nf_ccc`. One company "Triple C" (company_id intentionally the zero UUID, per the known signup pattern), 1,481
+locations, 1,828 animal records, 3,062 head of live population across 75 active batches on 2 farms (Grasmere Farm
+Norton, Porta Farm) — more activity than `nf_ccc` (894 head / 42 batches), and its GM Dashboard carries real figures
+for the *current* reporting period (2026-11, "2 of 2 farms reporting"), where `nf_ccc` was only complete through
+October.
+
+1. **GM Dashboard clickable items.** Clicking the Pigs to Slaughter month figure navigated to
+   `/inventory/bio-asset-ledger?salesOnly=true&from=2026-10-25&to=2026-11-21`, a real, populated Assets Ledger (4
+   SLAUGHTER DISPATCH entries) — same behaviour as on `nf_ccc`.
+2. **Average animal age.** Grasmere Farm Norton → Weaner House → silo MWH1 (454 head) showed "ANIMALS FED: 454 head,
+   Average Age: 77 days **(estimated)**" — this tenant's data happens to trigger the estimated-age fallback label,
+   which `nf_ccc`'s data never did, so that path is now covered too.
+3. **Daily Need per Animal.** Same silo: "DAILY NEED PER ANIMAL: 1.7 kg", matching the API's `dailyNeedPerAnimalKg`.
+4. **Mill Consolidation column order.** Opened `CONS-202647-001` (status **Reviewed**, not yet finalized — a
+   different lifecycle stage than the `CONS-202644-001` sheet checked on `nf_ccc`): same order, Requisition → Farm
+   → Destination → Feed item → Requested KG → Approved KG → Adjustment reason. Did not click "Finalize
+   consolidation" — that would have been a real state change outside the scope of a verification pass.
+
+Nothing created or changed; test servers stopped afterward.
+
+## 26 Nov 2026 — Task 9 run: full GM Dashboard quick-access verification
+
+Plan `docs/superpowers/plans/2026-11-25-gm-dashboard-quick-access-stage-1.md`, Task 9 ("Verify in the running app")
+had never actually been run — its checkboxes were all unticked even though Stage 1 shipped (691e5dad, 5e46778f).
+Run in full on `nf_cccshow`, All Farms and GRASMERE FARM NORTON, Month and YTD, with every link enumerated through
+the page's own accessibility tree rather than clicking blind, and a representative sample followed through to a
+MySQL/page-data cross-check.
+
+**Every link matched the plan's routing table exactly**, in both All Farms and farm-scoped view:
+- `pigs_to_slaughter`, `cost_of_sales`, `gross_margin`, `gross_margin_pct` → Bio-Asset Ledger, `salesOnly=true`.
+- `avg_cdm`, `cos_per_tonne` ("COS $/kg CDM"), `kg_sold_per_sow_year` → Kill Sheets, `status=IMPORTED`.
+- `other_overheads` / `staff_overheads` → Journal, `accounts=4600` / `4610`.
+- The six Stage 1 breeding measures (Total Born/Litter, Born Alive/Litter, Pre-wean Mortality, Avg Weaned/Sow, Avg
+  Wean Weight, Total Litter Mass) → Farrowing Report. **Farrowing Rate and the whole Weaner–Grower matrix carry no
+  link**, confirmed both in the accessibility tree (absent) and visually (not underlined, unlike the Stage 1 rows).
+- Budget links drop `filter[period_code]` on YTD and add `filter[farm_name]` only once a farm is chosen, exactly as
+  specified; the PBT progress chart's link (`/finance/profit-loss`) disappears entirely once a farm is chosen (it is
+  All-Farms-only), while the chart itself still renders.
+- Alerts: 13 live alerts enumerated via "View All" — every Stage 1 metric's alert is a link carrying the correct
+  farm_id, route and params; the three Stage 2 alerts present (Farrowing Rate x2, Avg 70 Day Weight x2, FCE Grower)
+  render identically (same chevron) but are plain text, confirmed in a screenshot, not links.
+
+**Cross-checks against the data itself** (not just the API's own numbers):
+- Pigs to Slaughter (580) = the Bio-Asset Ledger's own listed quantities (165+64+187+164). Cost of Sales (1,423) =
+  its listed cost amounts (1,325.28+98.07+0+0). Same arithmetic held at farm scope (64+164=228 for Grasmere).
+- Total Born/Litter (13.74) and Born Alive/Litter (12.94) for Grasmere matched the Farrowing Report's own Farm Total
+  row exactly.
+- A YTD Budget link for Grasmere's Pigs to Slaughter showed 5 separate period lines (159.8+164.9+170+175.1+180.2 =
+  850.0) summing to the dashboard's own YTD Budget figure (850) — confirms the plan's own documented limit ("not
+  one YTD total") is accurate, not a bug.
+- **Review Focus 5 (Overheads on All Farms), measured, not assumed:** the unfiltered Journal (no farmId) for
+  Other Overheads returned exactly 2 entries (7,200 + 5,040 = 12,240), identical to the dashboard's All-Farms total
+  and to the sum of the two farms' own figures. No discrepancy in this dataset; a tenant with overhead postings on
+  a cost centre outside the two farms would show one.
+
+**One real finding for Rishi, not in the plan's "Limits" list:** the PBT progress chart's own figure (Revenue −
+Cost of Sales − Other Overheads − Staff Overheads = 127,672.19 − 1,423.36 − 12,240 − 47,175 = **66,833.83**, matching
+the dashboard's API response exactly) will **not** match the Net Income a user sees after clicking into the P&L
+page it links to (**5,437,347.53** for the same date range), because the P&L page sums every GL account, including
+a 5.4M Inventory Adjustment Gain and a 65.8K Inventory Adjustment Loss that have nothing to do with the dashboard's
+PBT formula. Worth a line of context on the chart, or the user will think the numbers don't reconcile.
+
+**Mobile (375px):** clean after the first paint settles — the very first render after resizing briefly showed the
+sidebar overlapping content, but this resolved itself once the hamburger menu was used and was not reproducible as
+a persistent bug; every card, the breeding matrix and a drill-link all worked correctly at that width on a retest.
+
+**Not tested:** a farm-restricted user opening a link naming another farm's id (Review Focus 3) — no such user
+existed on `nf_cccshow` and creating one was outside this pass's scope.
+
+**Regression check (not a full suite run — only the files this plan touches):** `nx test web` on the 8
+plan-specific spec files — 89/89 passed. `nx test api` on the 5 plan-specific spec files — 77/77 passed. Builds and
+the full suite were not rerun.
+
+Nothing changed in the app or the database; test servers stopped afterward.
+
+## 30 Nov 2026 — Monthly Ops: per sow, Z-line, charts, filters (Rishi)
+
+Rishi's list: "include total born & alive per sow percentage and numbers", "show as graphs & charts", "Z-line: separate;
+Z-line + other lines: together", "filters for the report". He accepted these readings of it:
+
+- **Per sow** = piglets of the litters farrowed in the month ÷ those litters (as R07 reads "per sow"), for total born
+  and born alive; the piglet counts stay. **Born Alive %** = born alive ÷ total born.
+- **Two views:** the Z-line alone, and All lines pooled. Pooled figures are computed from the pooled records, never
+  averaged from the breeds'; each service is dated back by its own breed's gestation. No view per other breed except
+  through the Line filter. **The Z-line is the breeds whose code or name starts "Z-Line"**; there is no master field.
+- **All lines covers every pig sold and every death on the farm**, including breeds with no sows there, so it can be
+  more than the sum of the breeds.
+- **Charts** (a Table / Charts switch): lines for total born/sow, born alive/sow, born alive %, farrowing rate, avg wean
+  weight, litter mass, kg sold/sow/year and CDM; bars for empty days, culls and standovers %; stacked bars for
+  mortality by category and parity. Z-line and All lines are two series; the stacked two follow the chosen view.
+- **Filters:** Year, Farm, Month From, Month To, Line (a breed). The Excel export is the view on screen.
+- **Every accounting month of the year is listed**, each with its calendar year ("January 2027"); a month not yet
+  started shows no figures. This replaces "up to today".

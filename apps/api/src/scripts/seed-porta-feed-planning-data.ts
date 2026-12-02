@@ -6,6 +6,7 @@
  * Default is read-only; --verify applies and rolls back; --apply commits.
  * Farm-silo stock feeds the forecast; mill-bin stock feeds requisition shipment tests.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
@@ -13,7 +14,7 @@ const host = process.env.DATABASE_HOST || '127.0.0.1';
 const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
-const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
 const VERIFY_ROLLBACK = Symbol('seed-porta-feed-planning-data:verify-rollback');
 
 const FEED_ITEMS = [

@@ -120,6 +120,23 @@ export function minusOneYear(date: string): string {
   return prior.toISOString().slice(0, 10);
 }
 
+/** Piglets lost from a litter's lot up to its weaning, or all of them while it is still nursing. */
+export function preWeanMortality(
+  farrowings: FarrowingRow[],
+  mortality: MortalityRow[],
+): MortalityRow[] {
+  const weaningOf = new Map(
+    farrowings
+      .filter((f) => f.piglet_batch_id)
+      .map((f) => [f.piglet_batch_id as string, f.weaning_date]),
+  );
+  return mortality.filter((m) => {
+    if (!weaningOf.has(m.piglet_batch_id)) return false;
+    const weaned = weaningOf.get(m.piglet_batch_id);
+    return !weaned || m.transaction_date <= weaned;
+  });
+}
+
 export function computeFarrowingMetrics(
   services: ServiceRow[],
   farrowings: FarrowingRow[],
@@ -132,20 +149,13 @@ export function computeFarrowingMetrics(
   const served = services.length;
   const farrowed = farrowings.length;
 
-  // Pre-wean mortality: piglets lost from the litter's lot up to its weaning (or to date, while still nursing),
-  // over the lot it started with — born live, plus fostered in, less fostered out.
-  const weaningOf = new Map(
-    farrowings
-      .filter((f) => f.piglet_batch_id)
-      .map((f) => [f.piglet_batch_id as string, f.weaning_date]),
+  // Pre-wean mortality: the pre-weaning deaths over the lot each litter started with — born live, plus fostered in,
+  // less fostered out.
+  const lots = new Set(farrowings.map((f) => f.piglet_batch_id));
+  const preWeanDeaths = preWeanMortality(farrowings, mortality).reduce(
+    (acc, m) => acc + m.quantity,
+    0,
   );
-  const preWeanDeaths = mortality
-    .filter((m) => weaningOf.has(m.piglet_batch_id))
-    .filter((m) => {
-      const weaned = weaningOf.get(m.piglet_batch_id);
-      return !weaned || m.transaction_date <= weaned;
-    })
-    .reduce((acc, m) => acc + m.quantity, 0);
   const startingLot = sum(
     farrowings,
     (f) => f.piglets_born_live + f.foster_received - f.fostered_out,
@@ -155,7 +165,7 @@ export function computeFarrowingMetrics(
   const activeWeek = mortality
     .filter(
       (m) =>
-        weaningOf.has(m.piglet_batch_id) &&
+        lots.has(m.piglet_batch_id) &&
         m.transaction_date >= activeFrom &&
         m.transaction_date <= dateTo,
     )

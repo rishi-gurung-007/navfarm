@@ -9,7 +9,10 @@
  * Read order per call, as in transfer-execution.service.spec.ts, plus the trip's:
  *   tripRequiredToShip (untripped TO only) → logisticsSetting ×1 (then cached)
  *   assertTripFor                         → stockTransfer, logisticsTrip, logisticsVehicle, logisticsDriver
- *   onShipped                             → logisticsTrip (by tenant and id), logisticsRoute (Colcom check, on CONFIRMED)
+ *   onShipped                             → logisticsTrip (by tenant and id); on a PLANNED trip then logisticsVehicle (the
+ *                                           truck lock), logisticsTrip again (locking read), logisticsRoute + zone (Colcom),
+ *                                           and the Phase 5 maintenance re-check: logisticsRoute, service plans, work
+ *                                           orders, logisticsSetting
  *   onArrived                             → logisticsTrip (by tenant and id), stockTransfer (every TO on the trip)
  */
 import { BadRequestException } from '@nestjs/common';
@@ -24,6 +27,7 @@ import { UomService } from '../../master-data/uom/uom.service';
 import { NumberSeriesService } from '../../system/number-series/number-series.service';
 import { SiloFeedService } from '../silo-feed/silo-feed.service';
 import { LogisticsTripService } from '../../logistics/logistics-trip.service';
+import { MaintenanceChecksService } from '../../logistics/maintenance-checks.service';
 import { StockTransferService } from './stock-transfer.service';
 
 const SCOPE: FarmScope = { farmId: null, companyId: 'co-1', restricted: false, lobId: null };
@@ -58,6 +62,8 @@ const TRIP = {
   estimated_arrival: '2026-10-02 12:00:00', deleted_at: null,
 };
 const VEHICLE = { registration_no: 'ABC 123' };
+/** The trip's truck as onShipped locks it before confirming a PLANNED trip (Phase 5). */
+const LOCKED_VEHICLE = { vehicle_id: 'v-1', company_id: 'co-1', registration_no: 'ABC 123', vehicle_type: 'BULK_FEED', odometer_km: null };
 const DRIVER = { driver_name: 'Tendai' };
 const ROUTE = { to_zone_id: 'z-farm' };
 const ZONE = { zone_type: 'FARM' };
@@ -110,7 +116,9 @@ function setup(queues: Map<unknown, unknown[][]>, opts: { withLogistics?: boolea
     writeNegativeEntry: jest.fn().mockResolvedValue({ ledger_id: 'led-neg' }),
     writePositiveEntry: jest.fn().mockResolvedValue({ ledger_id: 'led-pos' }),
   };
-  const trips = new LogisticsTripService(cls, { log: jest.fn().mockResolvedValue({}) } as unknown as AuditLogService, {} as UomService);
+  const trips = new LogisticsTripService(
+    cls, { log: jest.fn().mockResolvedValue({}) } as unknown as AuditLogService, {} as UomService, new MaintenanceChecksService(cls),
+  );
   jest.spyOn(trips, 'tripRequiredToShip');
   jest.spyOn(trips, 'assertTripFor');
   jest.spyOn(trips, 'onShipped');
@@ -153,7 +161,7 @@ function shipmentQueues(transfer: Record<string, unknown> = TRANSFER): Map<unkno
 function withTrip(queues: Map<unknown, unknown[][]>, trip: Record<string, unknown>, transfer: Record<string, unknown>) {
   queues.get(schema.stockTransfer)!.push([{ ...transfer }]); // assertTripFor's own read of the TO
   queues.set(schema.logisticsTrip, [[{ ...trip }], [{ ...trip }], [{ ...trip }]]);
-  queues.set(schema.logisticsVehicle, [[{ ...VEHICLE }]]);
+  queues.set(schema.logisticsVehicle, [[{ ...VEHICLE }], [{ ...LOCKED_VEHICLE }]]);
   queues.set(schema.logisticsDriver, [[{ ...DRIVER }]]);
   queues.set(schema.logisticsRoute, [[{ ...ROUTE }]]);
   queues.set(schema.logisticsDeliveryZone, [[{ ...ZONE }]]);
@@ -288,6 +296,35 @@ describe('Task 5 — (d) a PLANNED or CONFIRMED trip: the TO ships, takes the tr
     await expect(as(() => service.postShipment('tr-1', shipBody, 'tenant-1', ADMIN))).rejects.toThrow('HQ approval reference');
     // One transaction opened, never a second: onShipped joins the shipment's, so MySQL rolls both back together.
     expect(db.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("Phase 5: a work order booked on the truck after assign fails the shipment, in the shipment's one transaction", async () => {
+    const queues = withTrip(shipmentQueues(TRIPPED), TRIP, TRIPPED);
+    queues.set(schema.logisticsWorkOrder, [[{
+      work_order_no: 'WO-000001', vehicle_id: 'v-1', status: 'IN_PROGRESS', plan_id: null, planned_start: null, planned_end: null,
+      completion_date: null, odometer_km: null,
+    }]]);
+    const { service, as, db, updatesOf } = setup(queues);
+    await expect(as(() => service.postShipment('tr-1', shipBody, 'tenant-1', ADMIN))).rejects.toThrow('ABC 123: In maintenance (WO-000001).');
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(updatesOf(schema.logisticsTrip)).toHaveLength(0);
+  });
+
+  it('Phase 5: a CONFIRMED trip does not ship while its truck is in the workshop', async () => {
+    const queues = withTrip(shipmentQueues(TRIPPED), { ...TRIP, status: 'CONFIRMED' }, TRIPPED);
+    queues.set(schema.logisticsWorkOrder, [[{ work_order_no: 'WO-000001', vehicle_id: 'v-1', status: 'IN_PROGRESS' }]]);
+    const { service, as, updatesOf } = setup(queues);
+    await expect(as(() => service.postShipment('tr-1', shipBody, 'tenant-1', ADMIN))).rejects.toThrow('In maintenance (WO-000001).');
+    expect(updatesOf(schema.logisticsTrip)).toHaveLength(0);
+  });
+
+  it('Phase 5: a CONFIRMED trip with no running work order ships', async () => {
+    const queues = withTrip(shipmentQueues(TRIPPED), { ...TRIP, status: 'CONFIRMED' }, TRIPPED);
+    queues.set(schema.logisticsWorkOrder, [[]]);
+    const { service, as, selects, updatesOf } = setup(queues);
+    await as(() => service.postShipment('tr-1', shipBody, 'tenant-1', ADMIN));
+    expect(selects(schema.logisticsWorkOrder)).toBe(1);
+    expect(updatesOf(schema.logisticsTrip).map((u) => u.status)).toEqual(['IN_TRANSIT']);
   });
 });
 
@@ -462,10 +499,11 @@ describe('Task 5 — (f) postDirectTransfer follows the same rule', () => {
     queues.set(schema.logisticsTrip, [
       [{ ...TRIP }],                            // assertTripFor
       [{ ...TRIP }],                            // onShipped's loadTrip
+      [{ ...TRIP }],                            // onShipped's locking re-read, after the truck lock (Phase 5)
       [{ ...TRIP, status: 'IN_TRANSIT' }],      // onArrived's loadTrip
       [{ ...TRIP, status: 'ARRIVED' }],         // findOne's trip summary
     ]);
-    queues.set(schema.logisticsVehicle, [[{ ...VEHICLE }], [{ ...VEHICLE }]]);
+    queues.set(schema.logisticsVehicle, [[{ ...VEHICLE }], [{ ...LOCKED_VEHICLE }], [{ ...VEHICLE }]]);
     queues.set(schema.logisticsDriver, [[{ ...DRIVER }], [{ ...DRIVER }]]);
     queues.set(schema.logisticsRoute, [[{ ...ROUTE }]]);
     queues.set(schema.logisticsDeliveryZone, [[{ ...ZONE }]]);

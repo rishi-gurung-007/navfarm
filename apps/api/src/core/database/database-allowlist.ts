@@ -1,6 +1,8 @@
 /**
  * Opt-in runtime isolation guard. See database-allowlist.spec.ts for why.
  */
+import { assertOwnDatabase } from './database-names';
+
 export const DB_ALLOWLIST_ENV = 'NAVFARM_DB_ALLOWLIST';
 
 export function assertDatabaseAllowed(
@@ -8,6 +10,7 @@ export function assertDatabaseAllowed(
   context: string,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
+  assertOwnDatabase(database, context, env);
   const raw = env[DB_ALLOWLIST_ENV];
   if (raw === undefined) return;
 

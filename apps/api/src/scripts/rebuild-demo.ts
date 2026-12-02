@@ -31,7 +31,7 @@
 import { execFileSync } from 'node:child_process';
 import * as mysql from 'mysql2/promise';
 import { assertSafeRebuildTarget, parseRebuildArgs } from './lib/rebuild-guards';
-import { DEFAULT_MASTER_DATABASE, DEFAULT_SYSTEM_DATABASE, NAVFARM_DB_PREFIX, NEVER_DROP_DATABASES } from '../core/database/database-names';
+import { masterDatabaseName, systemDatabaseName, tenantDatabaseName, NEVER_DROP_DATABASES } from '../core/database/database-names';
 
 const host = process.env.DATABASE_HOST || '127.0.0.1';
 const port = Number(process.env.DATABASE_PORT || 3306);
@@ -272,17 +272,17 @@ export interface ResetTargets {
  * loudly, until it is deliberately supported.
  */
 export function deriveResetTargets(env: NodeJS.ProcessEnv): ResetTargets {
-  const masterDatabase = env.DATABASE_NAME || DEFAULT_MASTER_DATABASE;
+  const masterDatabase = masterDatabaseName(env);
   const isPiggeryIsolated = masterDatabase.startsWith('piggery_');
   if (isPiggeryIsolated) {
     throw new Error(
       `Demo rebuild does not support piggery-isolated database naming (DATABASE_NAME=${masterDatabase}). ` +
-      'It only targets nf_master/nf_system/nf_<tenant code>. Refusing to run rather than silently ' +
+      'It only targets <prefix>master/<prefix>system/<prefix><tenant code>. Refusing to run rather than silently ' +
       'missing what setup-fresh-database.ts would drop under that naming.',
     );
   }
-  const systemDatabase = env.SYSTEM_TENANT_DATABASE || DEFAULT_SYSTEM_DATABASE;
-  const demoTenantDatabase = env.DEMO_TENANT_DATABASE || `${NAVFARM_DB_PREFIX}devco`;
+  const systemDatabase = systemDatabaseName(env);
+  const demoTenantDatabase = env.DEMO_TENANT_DATABASE || tenantDatabaseName('devco', env);
   return { masterDatabase, systemDatabase, demoTenantDatabase };
 }
 

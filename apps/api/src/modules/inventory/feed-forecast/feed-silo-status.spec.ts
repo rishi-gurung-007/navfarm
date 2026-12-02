@@ -450,6 +450,8 @@ describe('buildSelectedSiloDashboard', () => {
       nextDietFeedType: null,
       nextDietSiloId: null,
       nextDietSiloCode: null,
+      nextDietAvailableKg: null,
+      nextDietRequiredKg: null,
     };
     const source = (
       itemId: string,

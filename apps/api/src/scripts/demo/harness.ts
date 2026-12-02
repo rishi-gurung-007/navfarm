@@ -10,6 +10,7 @@
  * operational row. Masters and identity stay raw (the seed chain owns them);
  * everything a posting is created through the services the chapters call.
  */
+import { masterDatabaseName } from '../../core/database/database-names';
 import { NestFactory } from '@nestjs/core';
 import type { INestApplicationContext } from '@nestjs/common';
 import { ClsService } from 'nestjs-cls';
@@ -56,7 +57,7 @@ export async function buildDemoContext(
     .from(masterSchema.tenantMaster)
     .where(eq(masterSchema.tenantMaster.tenant_code, DEMO_TENANT_CODE))
     .limit(1);
-  if (!tenant) throw new Error(`Demo tenant '${DEMO_TENANT_CODE}' not found in nf_master — run the master stages of the rebuild first.`);
+  if (!tenant) throw new Error(`Demo tenant '${DEMO_TENANT_CODE}' not found in ${masterDatabaseName()} — run the master stages of the rebuild first.`);
   if (!tenant.is_active) throw new Error(`Demo tenant '${DEMO_TENANT_CODE}' is inactive.`);
 
   const tenantDb = await app.get(ConnectionManagerService).getTenantConnection(tenant);

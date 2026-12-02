@@ -8,6 +8,7 @@
  * Default is read-only; --verify applies and rolls back; --apply commits.
  * DEV_TENANT_DATABASE picks the tenant database (default nf_devco).
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
 const host = process.env.DATABASE_HOST || '127.0.0.1';
@@ -28,7 +29,7 @@ async function run() {
   ) {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({
     host,
     port,

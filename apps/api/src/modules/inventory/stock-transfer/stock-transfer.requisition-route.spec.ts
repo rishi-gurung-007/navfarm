@@ -5,7 +5,7 @@ import { StockTransferController } from './stock-transfer.controller';
  * and receipt too (27 Nov: TR-000001 was shipped here, left no shipment record, and the requisition then had nothing to receive against).
  */
 describe('StockTransferController - a requisition transfer on the Transfer Order screen', () => {
-  const service = { ship: jest.fn(), receive: jest.fn(), findOne: jest.fn().mockResolvedValue({ transfer_id: 't1', status: 'IN_TRANSIT' }) };
+  const service = { ship: jest.fn(), receive: jest.fn(), findOne: jest.fn().mockResolvedValue({ transfer_id: 't1', status: 'IN_TRANSIT' }), assertNotRequisitionTransfer: jest.fn() };
   const requisitions = { shipFromTransfer: jest.fn(), receiveFromTransfer: jest.fn() };
   const moduleRef = { get: jest.fn(() => requisitions) };
   const controller = new StockTransferController(service as any, moduleRef as any);

@@ -5,6 +5,7 @@ import { RolesGuard } from '../../../common/guards/roles.guard';
 import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
 import { FarmScoped } from '../../../common/farm-scope';
 import {
+  FarrowingBatchDetailQueryDto,
   FarrowingReportFiltersQueryDto,
   FarrowingReportQueryDto,
 } from './farrowing-report.dto';
@@ -45,6 +46,21 @@ export class FarrowingReportController {
     const tenantId = req.user?.tenantId || req['tenantId'];
     const data = await this.reportService.getFilterOptions(tenantId, query);
     return { success: true, message: 'Farrowing Report filters.', data };
+  }
+
+  @Get('farrowing/batch-detail')
+  @RequirePermission('REPORTS', 'FARROWING', 'view')
+  @ApiOperation({
+    summary:
+      'One batch of the Farrowing Report — its sow records and weekly pre-weaning deaths, under the same filters',
+  })
+  async farrowingBatchDetail(
+    @Query() query: FarrowingBatchDetailQueryDto,
+    @Req() req: any,
+  ) {
+    const tenantId = req.user?.tenantId || req['tenantId'];
+    const data = await this.reportService.getBatchDetail(tenantId, query);
+    return { success: true, message: 'Farrowing batch detail.', data };
   }
 
   @Get('farrowing')

@@ -4228,6 +4228,12 @@ const ALERT_EVENT_TYPES = [
   { value: 'AUTO_DRAFTED', label: 'Requisition auto-drafted' },
   { value: 'STOCK_TAKE_DUE', label: 'Monthly stock take due' },
   { value: 'CHANGEOVER', label: 'Silo changeover needed' },
+  { value: 'VEHICLE_DOC_EXPIRY', label: 'Vehicle document expiring' },
+  { value: 'SERVICE_DUE_SOON', label: 'Vehicle service due soon' },
+  { value: 'SERVICE_OVERDUE', label: 'Vehicle service overdue' },
+  { value: 'WORK_ORDER_LATE', label: 'Work order past its due date' },
+  { value: 'POD_OVERDUE', label: 'Proof of delivery overdue' },
+  { value: 'TRIP_NOT_LEFT', label: 'Trip has not left on time' },
 ];
 const ALERT_TRIGGER_ENTITIES = [
   { value: 'SILO', label: 'Silo' },
@@ -4238,6 +4244,10 @@ const ALERT_TRIGGER_ENTITIES = [
   { value: 'CONSOLIDATION', label: 'Consolidation' },
   { value: 'RECEIPT', label: 'Feed receipt' },
   { value: 'BATCH', label: 'Batch' },
+  { value: 'VEHICLE_DOCUMENT', label: 'Vehicle document' },
+  { value: 'SERVICE_PLAN', label: 'Service plan' },
+  { value: 'WORK_ORDER', label: 'Work order' },
+  { value: 'TRIP', label: 'Trip' },
 ];
 const ALERT_THRESHOLD_REFERENCES = [
   { value: 'SILO_BELOW', label: "Silo's low level" },
@@ -4320,7 +4330,7 @@ const alertRule: MasterDataConfig = {
       required: true,
       options: ALERT_TRIGGER_ENTITIES,
       helpText:
-        'FEED_BELOW_L1 and FEED_ABOVE: SILO. DIET_CHANGE, PLAN_AVAILABLE and NEXT_DIET_NO_SILO: FEED_PLAN. REQ_DEADLINE: REQUISITION. MILL_DISPATCH: LOADING_SHEET. MILL_ADJUSTED and CAPACITY_EXCEEDED: CONSOLIDATION. RECEIPT_VARIANCE: RECEIPT. NO_NEXT_FEED_ROW: BATCH. SHORTFALL and NOT_DRAFTED: SILO. TRUCK_TARGET: FEED_PLAN. AUTO_DRAFTED and CHANGEOVER: REQUISITION. STOCK_TAKE_DUE: STOCK_TAKE.',
+        'FEED_BELOW_L1 and FEED_ABOVE: SILO. DIET_CHANGE, PLAN_AVAILABLE and NEXT_DIET_NO_SILO: FEED_PLAN. REQ_DEADLINE: REQUISITION. MILL_DISPATCH: LOADING_SHEET. MILL_ADJUSTED and CAPACITY_EXCEEDED: CONSOLIDATION. RECEIPT_VARIANCE: RECEIPT. NO_NEXT_FEED_ROW: BATCH. SHORTFALL and NOT_DRAFTED: SILO. TRUCK_TARGET: FEED_PLAN. AUTO_DRAFTED and CHANGEOVER: REQUISITION. STOCK_TAKE_DUE: STOCK_TAKE. VEHICLE_DOC_EXPIRY: VEHICLE_DOCUMENT. SERVICE_DUE_SOON and SERVICE_OVERDUE: SERVICE_PLAN. WORK_ORDER_LATE: WORK_ORDER. POD_OVERDUE and TRIP_NOT_LEFT: TRIP.',
     },
     {
       key: 'threshold_reference',
@@ -4341,7 +4351,7 @@ const alertRule: MasterDataConfig = {
         anyOf: [{ key: 'threshold_reference', equals: 'FIXED_VALUE' }],
       },
       helpText:
-        'KG for a silo rule; days before the diet change for DIET_CHANGE; days before the submission deadline for REQ_DEADLINE; days ahead to look for NO_NEXT_FEED_ROW and NEXT_DIET_NO_SILO (default 7); days before the stock take date for STOCK_TAKE_DUE (default 3); KG the shortfall must exceed for SHORTFALL and NOT_DRAFTED (0 = any); 0 for the other events.',
+        'KG for a silo rule; days before the diet change for DIET_CHANGE; days before the submission deadline for REQ_DEADLINE; days ahead to look for NO_NEXT_FEED_ROW and NEXT_DIET_NO_SILO (default 7); days before the stock take date for STOCK_TAKE_DUE (default 3); KG the shortfall must exceed for SHORTFALL and NOT_DRAFTED (0 = any); days before expiry for VEHICLE_DOC_EXPIRY; hours past the planned departure for TRIP_NOT_LEFT; 0 for the other events.',
     },
     {
       key: 'priority_level',

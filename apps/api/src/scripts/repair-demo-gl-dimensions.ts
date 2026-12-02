@@ -2,6 +2,7 @@
  * Read-only by default; --verify writes and rolls back; --apply commits.
  * This is an existing-row repair explicitly requested by Rishi, not a seed.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 
 async function run() {
@@ -11,7 +12,7 @@ async function run() {
     host: process.env.DATABASE_HOST || '127.0.0.1',
     port: Number(process.env.DATABASE_PORT || 3306),
     user: process.env.DATABASE_USERNAME || 'root', password: process.env.DATABASE_PASSWORD || '',
-    database: 'nf_devco',
+    database: tenantDatabaseName('devco'),
   });
   try {
     await db.beginTransaction();

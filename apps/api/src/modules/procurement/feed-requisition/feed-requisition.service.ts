@@ -27,10 +27,13 @@ import {
   desc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   like,
   notInArray,
+  or,
   sql,
+  ne,
 } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
@@ -46,6 +49,8 @@ import { isFarmBoundUserType } from '../../../common/user-type-hierarchy';
 import { userHasPermission } from '../../../common/permissions';
 import { resolveItemFeedForm } from '../../../common/feed-form';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
+import { AuditLogService } from '../../system/audit-log/audit-log.service';
+import { closeShortProblem, settledShortfallKg } from './feed-rest.rules';
 import { isDuplicateEntry } from '../../../common/filters/http-exception.filter';
 import {
   draftForecastRange,
@@ -56,6 +61,7 @@ import {
 import {
   addDays,
   utcTimestamp,
+  todayInZone,
   type ForecastSource,
 } from '../../inventory/feed-forecast/feed-forecast.engine';
 import {
@@ -98,6 +104,9 @@ import {
   lifecycleRefLabel,
   lineChangeProblems,
   lineKey,
+  isSundayDay,
+  sendGateProblems,
+  dailyLimitProblems,
   runLineEvidence,
   countedRequisitions,
   requisitionCover,
@@ -125,6 +134,7 @@ import {
   UpdateFeedRequisitionDto,
   FeedRequisitionReceiptDto,
   FeedRequisitionShipmentDto,
+  CloseShortDto,
 } from './dto/feed-requisition.dto';
 import { activeBinAssignments as activeBinAssignmentsQuery } from './feed-bin-assignments.query';
 import {
@@ -168,6 +178,12 @@ export function isEditableFeedRequisition(row: {
 }
 /** Statuses that take a requisition out of its cycle: its lines no longer cover a silo and item (row 9). */
 const DEAD_FEED_STATUSES = ['REJECTED', 'CANCELLED'];
+/** Statuses that do not count toward the daily order limit: not sent yet, or refused. */
+const UNSENT_OR_DEAD_FEED_STATUSES = [
+  'DRAFT',
+  'AUTO_DRAFT',
+  ...DEAD_FEED_STATUSES,
+];
 export const NUMBERING_CLASH =
   'Another requisition was numbered at the same moment — try again.';
 
@@ -255,6 +271,7 @@ export class FeedRequisitionService implements OnModuleInit {
     private readonly feedSettings: FeedSettingsService,
     @Optional() private readonly stockTransfers?: StockTransferService,
     @Optional() private readonly loading?: FeedLoadingService,
+    @Optional() private readonly audit?: AuditLogService,
   ) {}
 
   private get db(): MySql2Database<typeof schema> {
@@ -2872,6 +2889,11 @@ export class FeedRequisitionService implements OnModuleInit {
         dto.transfer_id,
         tenantId,
       );
+      // A shipment goes out on an open loading sheet part; the rest of a part-sent line is scheduled first (scheduleRest).
+      const shippedLineIds = dto.lines
+        .filter((line) => Number(line.quantity) > 0)
+        .map((line) => line.requisition_line_id);
+      await this.loading?.assertCanShip(requisitionId, tenantId, shippedLineIds);
       const shipment = await this.stockTransfers.postShipment(
         dto.transfer_id,
         {
@@ -2888,7 +2910,183 @@ export class FeedRequisitionService implements OnModuleInit {
           shipment.shipment_id,
           shipment.shipment_no,
           tenantId,
+          shippedLineIds,
         );
+      return this.readView(requisitionId, tenantId, user);
+    });
+  }
+
+  /**
+   * The receipt shortfalls a Close (short) counts as settled (settledShortfallKg), per requisition and per transfer: for each
+   * feed transfer line, its in-transit and its latest receipt's recorded variance and reason.
+   */
+  private async settledShortfalls(requisitionId: string, transferIds: string[]) {
+    const byTransfer = new Map<string, { kg: number; reasons: string[] }>();
+    if (!transferIds.length) return { totalKg: 0, byTransfer };
+    const TL = schema.stockTransferLine;
+    const RL = schema.requisitionLine;
+    const lines = await this.db
+      .select({
+        line_id: TL.line_id,
+        transfer_id: TL.transfer_id,
+        qty_shipped: RL.qty_shipped,
+        qty_received: RL.qty_received,
+      })
+      .from(TL)
+      .innerJoin(RL, eq(RL.line_id, TL.requisition_line_id))
+      .where(and(inArray(TL.transfer_id, transferIds), eq(RL.requisition_id, requisitionId)));
+    if (!lines?.length) return { totalKg: 0, byTransfer };
+    const RCL = schema.transferReceiptLine;
+    const RC = schema.transferReceipt;
+    const receipts = await this.db
+      .select({
+        line_id: RCL.line_id,
+        variance_qty: RCL.variance_qty,
+        variance_reason: RCL.variance_reason,
+        created_at: RC.created_at,
+        receipt_no: RC.receipt_no,
+      })
+      .from(RCL)
+      .innerJoin(RC, eq(RC.receipt_id, RCL.receipt_id))
+      .where(and(inArray(RCL.line_id, lines.map((l) => l.line_id)), isNull(RC.deleted_at)));
+    const latest = new Map<string, { variance_qty: string | null; variance_reason: string | null; key: string }>();
+    for (const r of receipts ?? []) {
+      const key = `${r.created_at ?? ''}|${r.receipt_no}`;
+      const current = latest.get(r.line_id);
+      if (!current || key > current.key) latest.set(r.line_id, { ...r, key });
+    }
+    let totalKg = 0;
+    for (const line of lines) {
+      const receipt = latest.get(line.line_id);
+      const kg = settledShortfallKg([
+        {
+          inTransitKg: Number(line.qty_shipped ?? 0) - Number(line.qty_received ?? 0),
+          latestReceipt: receipt
+            ? { varianceKg: receipt.variance_qty == null ? null : Number(receipt.variance_qty), varianceReason: receipt.variance_reason }
+            : null,
+        },
+      ]);
+      if (!(kg > 0)) continue;
+      totalKg += kg;
+      const entry = byTransfer.get(line.transfer_id) ?? { kg: 0, reasons: [] };
+      entry.kg += kg;
+      if (receipt?.variance_reason && !entry.reasons.includes(receipt.variance_reason.trim()))
+        entry.reasons.push(receipt.variance_reason.trim());
+      byTransfer.set(line.transfer_id, entry);
+    }
+    return { totalKg, byTransfer };
+  }
+
+  /**
+   * Close (short), plan 2026-11-26-feed-send-rest-later: the requestor ends a partly received requisition at what arrived. The
+   * transfer's unshipped balance is cancelled, open loading sheet parts are cancelled so the mill does not send them, and the
+   * requisition is RECEIVED with who closed it and why, which frees its silo and feed for a new requisition. Feed still on the
+   * road is received first, never written off here.
+   */
+  async closeShort(requisitionId: string, dto: CloseShortDto, tenantId: string, user: UserCtx) {
+    const { farmId, companyId } = await this.resolveOwnFarm(requisitionId, tenantId, user);
+    return this.forecast.withFarmScope(farmId, companyId, async () => {
+      if (!this.stockTransfers)
+        throw new InternalServerErrorException('Stock transfer service is unavailable.');
+      await withTenantTransaction(this.cls, async () => {
+        const R = schema.requisition;
+        const L = schema.requisitionLine;
+        const [row] = await this.db
+          .select({
+            req_no: R.req_no,
+            fulfilment_status: R.fulfilment_status,
+            short_closed_at: R.short_closed_at,
+            qty_shipped: sql<string>`COALESCE(SUM(${L.qty_shipped}), 0)`,
+            qty_received: sql<string>`COALESCE(SUM(${L.qty_received}), 0)`,
+          })
+          .from(R)
+          .innerJoin(L, eq(L.requisition_id, R.requisition_id))
+          .where(and(eq(R.requisition_id, requisitionId), eq(R.tenant_id, tenantId)))
+          .groupBy(R.requisition_id, R.req_no, R.fulfilment_status, R.short_closed_at)
+          .for('update');
+        if (!row) throw new NotFoundException(`Requisition '${requisitionId}' not found.`);
+        const reason = dto.reason?.trim() ?? '';
+        // Release can make one transfer per line; each still open has its unshipped balance cancelled. One already POSTED
+        // (everything on it received) or CANCELLED has nothing left to close.
+        const links = await this.db
+          .select({ transfer_id: schema.feedRequisitionTransfer.transfer_id, status: schema.stockTransfer.status })
+          .from(schema.feedRequisitionTransfer)
+          .innerJoin(schema.stockTransfer, eq(schema.stockTransfer.transfer_id, schema.feedRequisitionTransfer.transfer_id))
+          .where(and(eq(schema.feedRequisitionTransfer.requisition_id, requisitionId), eq(schema.feedRequisitionTransfer.tenant_id, tenantId)));
+        const settled = await this.settledShortfalls(requisitionId, (links ?? []).map((l) => l.transfer_id));
+        const problem = closeShortProblem({
+          fulfilmentStatus: row.fulfilment_status,
+          shortClosed: !!row.short_closed_at,
+          qtyShipped: Number(row.qty_shipped),
+          qtyReceived: Number(row.qty_received),
+          settledKg: settled.totalKg,
+          reason,
+        });
+        if (problem) throw new BadRequestException(problem);
+        for (const link of links ?? []) {
+          if (link.status === 'POSTED' || link.status === 'CANCELLED') continue;
+          const shortfall = settled.byTransfer.get(link.transfer_id);
+          // A shortfall its receipt explained is written off on the transfer under that receipt's reason, at the value it holds
+          // in GL Inventory in Transit; nothing else is (anything unexplained was refused above).
+          await this.stockTransfers!.close(
+            link.transfer_id,
+            tenantId,
+            user,
+            shortfall
+              ? { reason: `${reason} (receipt shortfall: ${shortfall.reasons.join('; ')})`, writeOffInTransit: true }
+              : { reason },
+          );
+        }
+        const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        await this.db
+          .update(R)
+          .set({
+            fulfilment_status: 'RECEIVED',
+            document_status: 'RECEIVED',
+            short_closed_at: now,
+            short_closed_by: user?.userId ?? null,
+            short_close_reason: reason,
+            updated_by: user?.userId ?? null,
+          })
+          .where(eq(R.requisition_id, requisitionId));
+        // Nothing is on the road (closeShortProblem), so a part that went out has arrived: it is RECEIVED, as a full receipt
+        // would leave it. An open part that never carried a shipment is cancelled so the mill does not send it; one that did
+        // carry a (now received) shipment arrived too.
+        const LS = schema.feedLoadingSheet;
+        await this.db
+          .update(LS)
+          .set({ status: 'RECEIVED' })
+          .where(
+            and(
+              eq(LS.tenant_id, tenantId),
+              eq(LS.requisition_id, requisitionId),
+              or(
+                eq(LS.status, 'DISPATCHED'),
+                and(inArray(LS.status, ['DRAFT', 'LOADED']), isNotNull(LS.shipment_id)),
+              ),
+            ),
+          );
+        await this.db
+          .update(LS)
+          .set({ status: 'CANCELLED' })
+          .where(
+            and(
+              eq(LS.tenant_id, tenantId),
+              eq(LS.requisition_id, requisitionId),
+              inArray(LS.status, ['DRAFT', 'LOADED']),
+              isNull(LS.shipment_id),
+            ),
+          );
+        await this.audit?.log({
+          tenantId,
+          companyId,
+          userId: user?.userId,
+          action: 'FEED_REQUISITION_CLOSED_SHORT',
+          entityName: 'requisition',
+          entityId: requisitionId,
+          newValues: { req_no: row.req_no, received_kg: Number(row.qty_received), reason },
+        });
+      });
       return this.readView(requisitionId, tenantId, user);
     });
   }
@@ -3609,6 +3807,8 @@ export class FeedRequisitionService implements OnModuleInit {
     const { farmId, companyId } = await this.resolveOwnFarm(id, tenantId, user);
     await this.forecast.withFarmScope(farmId, companyId, () =>
       withTenantTransaction(this.cls, async () => {
+        // The farm first, as createManual locks: two requisitions of one farm cannot both pass the daily limit.
+        await this.lockFarm(farmId, tenantId);
         const row = await this.lockOpen(id, tenantId, farmId, companyId);
         await this.applyLineEdits(id, dto.lines, farmId, companyId, tenantId);
         const lines = await this.linesForCheck(id);
@@ -3630,6 +3830,10 @@ export class FeedRequisitionService implements OnModuleInit {
           companyId,
           tenantId,
         );
+        // Inside the transaction and after the edits: a refusal rolls them back, and the pair checked is the one sent.
+        const gate = await this.sendGate(id, farmId, companyId, tenantId);
+        if (gate.problems.length)
+          throw new BadRequestException(gate.problems.join(' '));
         const totalKg = lines.reduce((sum, l) => sum + l.quantityKg, 0);
         const requestId = await this.approvals.submitFarmDocument(
           {
@@ -3668,6 +3872,204 @@ export class FeedRequisitionService implements OnModuleInit {
     );
     await this.afterSubmitAlerts(view, id, { farmId, companyId, tenantId });
     return view;
+  }
+
+  /** Whether the saved lines could be sent now, so the open requisition can say why not. Reads only. */
+  async submitGate(id: string, tenantId: string, user: UserCtx) {
+    const { farmId, companyId } = await this.resolveOwnFarm(id, tenantId, user);
+    return this.forecast.withFarmScope(farmId, companyId, () =>
+      this.sendGate(id, farmId, companyId, tenantId),
+    );
+  }
+
+  /**
+   * Client rule (29 Nov): dailyLimitProblems over the saved lines and the farm's other sent feed orders for their
+   * delivery dates. Only submit and approval make an order count, and both take the farm lock before their first
+   * plain read, so the REPEATABLE READ snapshot these reads answer from already holds every order committed under
+   * that lock. Keep that order. The reads lock nothing: a locking sum takes requisition then line, the reverse of
+   * shipment and receipt posting (syncRequisitionFulfilment), and the two deadlock. The submit gate only reads.
+   */
+  private async dailyLimitCheck(
+    requisitionId: string,
+    farmId: string,
+    companyId: string,
+    tenantId: string,
+  ): Promise<string[]> {
+    const { dailyOrderLimitKg } =
+      await this.feedSettings.resolveForFeedPlanning(companyId, farmId);
+    if (dailyOrderLimitKg == null) return [];
+    const L = schema.requisitionLine;
+    const R = schema.requisition;
+    const fields = {
+      deliveryDate: L.proposed_delivery_date,
+      quantity: L.quantity,
+    };
+    const dated = (
+      rows: Array<{ deliveryDate: string | null; quantity: string }>,
+    ) =>
+      rows.map((r) => ({
+        deliveryDate: r.deliveryDate,
+        quantityKg: Number(r.quantity),
+      }));
+    const lines = dated(
+      await this.db
+        .select(fields)
+        .from(L)
+        .where(eq(L.requisition_id, requisitionId)),
+    );
+    const dates = [
+      ...new Set(
+        lines.flatMap((l) => (l.deliveryDate ? [l.deliveryDate] : [])),
+      ),
+    ];
+    if (!dates.length) return [];
+    const ordered = dated(
+      await this.db
+        .select(fields)
+        .from(L)
+        .innerJoin(R, eq(R.requisition_id, L.requisition_id))
+        .where(
+          and(
+            eq(R.tenant_id, tenantId),
+            eq(R.company_id, companyId),
+            eq(R.farm_id, farmId),
+            eq(R.doc_type, FEED_DOC_TYPE),
+            isNull(R.deleted_at),
+            ne(R.requisition_id, requisitionId),
+            notInArray(R.status, UNSENT_OR_DEAD_FEED_STATUSES),
+            inArray(L.proposed_delivery_date, dates),
+          ),
+        ),
+    );
+    return dailyLimitProblems({ limitKg: dailyOrderLimitKg, lines, ordered });
+  }
+
+  /** The facts sendGateProblems reads: the saved lines, today's posted counts and the silos' ledger history. */
+  private async sendGate(
+    requisitionId: string,
+    farmId: string,
+    companyId: string,
+    tenantId: string,
+  ): Promise<{ allowed: boolean; today: string; problems: string[] }> {
+    const { today, timeZone } = await this.forecast.farmToday(
+      companyId,
+      tenantId,
+    );
+    const overLimit = await this.dailyLimitCheck(
+      requisitionId,
+      farmId,
+      companyId,
+      tenantId,
+    );
+    const countedPairs = new Set<string>();
+    const countedSilos = new Set<string>();
+    const countablePairs = new Set<string>();
+    const countableSilos = new Set<string>();
+    const result = (lines: Parameters<typeof sendGateProblems>[0]['lines']) => {
+      const problems = [
+        ...sendGateProblems({
+          today,
+          lines,
+          countedPairs,
+          countedSilos,
+          countablePairs,
+          countableSilos,
+        }),
+        ...overLimit,
+      ];
+      return { allowed: !problems.length, today, problems };
+    };
+    // Not Sunday: the rule answers without looking at a line.
+    if (!isSundayDay(today)) return result([]);
+
+    const rows = await this.db
+      .select({
+        line_seq: schema.requisitionLine.line_seq,
+        item_id: schema.requisitionLine.item_id,
+        destination_location_id: schema.requisitionLine.destination_location_id,
+        item_name: schema.itemMaster.item_name,
+        location_code: schema.locationMaster.location_code,
+        location_type: schema.locationMaster.location_type,
+      })
+      .from(schema.requisitionLine)
+      .leftJoin(
+        schema.itemMaster,
+        eq(schema.itemMaster.item_id, schema.requisitionLine.item_id),
+      )
+      .leftJoin(
+        schema.locationMaster,
+        eq(
+          schema.locationMaster.location_id,
+          schema.requisitionLine.destination_location_id,
+        ),
+      )
+      .where(eq(schema.requisitionLine.requisition_id, requisitionId))
+      .orderBy(schema.requisitionLine.line_seq);
+    const lines = rows.map((r) => ({
+      lineSeq: r.line_seq,
+      itemName: r.item_name ?? '',
+      itemId: r.item_id,
+      destinationId: r.destination_location_id,
+      destinationCode: r.location_code ?? '',
+      isStore: r.location_type === 'STORE',
+    }));
+    const siloIds = [
+      ...new Set(
+        lines.flatMap((l) =>
+          !l.isStore && l.destinationId ? [l.destinationId] : [],
+        ),
+      ),
+    ];
+    if (!siloIds.length) return result(lines);
+
+    const C = schema.feedStockCount;
+    const CL = schema.feedStockCountLine;
+    const since = Math.floor(Date.now() / 1000) - 3 * 86_400;
+    const counts = await this.db
+      .select({
+        silo_id: CL.silo_id,
+        item_id: CL.item_id,
+        // counted_at holds the session's wall clock (FROM_UNIXTIME): read the instant, never the string.
+        epoch: sql<number>`UNIX_TIMESTAMP(${C.counted_at})`,
+      })
+      .from(CL)
+      .innerJoin(C, eq(C.count_id, CL.count_id))
+      .where(
+        and(
+          eq(C.tenant_id, tenantId),
+          eq(C.company_id, companyId),
+          eq(C.farm_id, farmId),
+          eq(C.status, 'POSTED'),
+          inArray(CL.silo_id, siloIds),
+          sql`${C.counted_at} >= FROM_UNIXTIME(${since})`,
+        ),
+      );
+    for (const c of counts) {
+      if (todayInZone(timeZone, Number(c.epoch) * 1000) !== today) continue;
+      countedSilos.add(c.silo_id);
+      countedPairs.add(lineKey(c.silo_id, c.item_id));
+    }
+
+    // The same history a count builds its lines from (InventoryLedgerService.getSiloStockEvidenceAsOf).
+    const L = schema.inventoryLedger;
+    const history = await this.db
+      .select({ warehouse_id: L.warehouse_id, item_id: L.item_id })
+      .from(L)
+      .where(
+        and(
+          eq(L.tenant_id, tenantId),
+          eq(L.company_id, companyId),
+          inArray(L.warehouse_id, siloIds),
+          inArray(L.entry_type, ['POSITIVE', 'NEGATIVE', 'TRANSFER']),
+        ),
+      )
+      .groupBy(L.warehouse_id, L.item_id);
+    for (const h of history) {
+      if (!h.warehouse_id || !h.item_id) continue;
+      countableSilos.add(h.warehouse_id);
+      countablePairs.add(lineKey(h.warehouse_id, h.item_id));
+    }
+    return result(lines);
   }
 
   /**
@@ -3758,6 +4160,10 @@ export class FeedRequisitionService implements OnModuleInit {
     tenantId: string,
     user: UserCtx,
   ) {
+    // Farm before requisition, the order submit takes them in — and before this transaction's first plain read
+    // (assertMayDecide's), which dailyLimitCheck depends on. Everything the inbox read before this was a locking read.
+    if (decision === 'APPROVED' && request.farm_id)
+      await this.lockFarm(request.farm_id, tenantId);
     await this.assertMayDecide(user);
     const row = await this.lockForApproval(request, tenantId);
     // D25 (Rishi, 1 Oct): a person may not approve a requisition they created;
@@ -3809,13 +4215,21 @@ export class FeedRequisitionService implements OnModuleInit {
       submissionDeadline: row.submission_deadline,
     });
     if (problems.length) throw new BadRequestException(problems.join(' '));
-    if (row.farm_id)
+    if (row.farm_id) {
       await this.assertQuantityRules(
         this.quantityLinesOf(checkLines),
         row.farm_id,
         row.company_id,
         tenantId,
       );
+      const overLimit = await this.dailyLimitCheck(
+        row.requisition_id,
+        row.farm_id,
+        row.company_id,
+        tenantId,
+      );
+      if (overLimit.length) throw new BadRequestException(overLimit.join(' '));
+    }
     // F6: append, as a rejection does. Replacing threw away the farm's own
     // justification — the very thing checkpoints 18 and 22 asked it for.
     const storedRemarks = remarks

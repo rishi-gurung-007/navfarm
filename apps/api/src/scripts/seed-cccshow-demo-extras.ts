@@ -16,10 +16,11 @@
  *   pnpm nx run api:db-seed-cccshow-demo-extras -- --verify
  *   pnpm nx run api:db-seed-cccshow-demo-extras -- --apply
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as mysql from 'mysql2/promise';
 
-const MASTER_DB = process.env.DATABASE_NAME || 'nf_master';
+const MASTER_DB = masterDatabaseName();
 const TENANT_CODE = 'cccshow';
 
 const host = process.env.DATABASE_HOST || '127.0.0.1';

@@ -57,6 +57,7 @@
  *     never consult current_seq — and every flat series' master is either empty
  *     or holds NULL codes. There is no counter here that is behind.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import {
   formatSeriesCode,
@@ -94,7 +95,7 @@ async function run() {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
 
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({ host, port, user, password, database, ssl });
   try {
     const [[lock]] = await db.query<RowDataPacket[]>("SELECT GET_LOCK('navfarm-master-codes', 5) acquired");

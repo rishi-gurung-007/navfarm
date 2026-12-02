@@ -118,6 +118,21 @@ export class DispatchFeedLoadingSheetDto {
   estimatedArrivalAt?: string;
 }
 
+/** Send the rest (plan 2026-11-26-feed-send-rest-later): the production date of the next loading sheet part. */
+export class ScheduleRestDto {
+  @ApiProperty({ description: 'Production date of the rest, YYYY-MM-DD' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Production date must be YYYY-MM-DD.' })
+  productionDate!: string;
+}
+
+/** Close (short), plan 2026-11-26-feed-send-rest-later: why the requestor ends a partly received requisition. */
+export class CloseShortDto {
+  @ApiProperty({ description: 'Why the rest is no longer wanted' })
+  @IsString()
+  @MaxLength(500)
+  reason!: string;
+}
+
 export class AutoDraftFeedRequisitionDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() farmId?: string;
   @ApiPropertyOptional({

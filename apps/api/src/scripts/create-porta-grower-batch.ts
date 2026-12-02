@@ -8,10 +8,11 @@
  *   pnpm nx run api:db-create-porta-grower-batch -- --verify
  *   pnpm nx run api:db-create-porta-grower-batch -- --apply
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as mysql from 'mysql2/promise';
 
-const MASTER_DB = process.env.DATABASE_NAME || 'nf_master';
+const MASTER_DB = masterDatabaseName();
 const TENANT_CODE = process.env.SHOWCASE_TENANT_CODE || 'cccshow';
 const HEAD_COUNT = Number(process.env.PORTA_GROWER_HEAD_COUNT || 187);
 const BATCH_NO = process.env.PORTA_GROWER_BATCH_NO || 'BATCH-000014';

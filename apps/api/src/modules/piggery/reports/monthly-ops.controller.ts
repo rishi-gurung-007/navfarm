@@ -4,7 +4,11 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
 import { FarmScoped } from '../../../common/farm-scope';
-import { MonthlyOpsQueryDto, MonthlyOpsYearsQueryDto } from './monthly-ops.dto';
+import {
+  MonthlyOpsLinesQueryDto,
+  MonthlyOpsQueryDto,
+  MonthlyOpsYearsQueryDto,
+} from './monthly-ops.dto';
 import { MonthlyOpsService } from './monthly-ops.service';
 
 @ApiTags('Reports')
@@ -47,11 +51,22 @@ export class MonthlyOpsController {
     };
   }
 
+  @Get('monthly-ops/lines')
+  @RequirePermission('REPORTS', 'MONTHLY_OPS', 'view')
+  @ApiOperation({ summary: 'The sow breeds on a farm, for the Line filter' })
+  async lines(@Query() query: MonthlyOpsLinesQueryDto, @Req() req: any) {
+    const data = await this.report.lines(
+      req.user?.tenantId || req['tenantId'],
+      query,
+    );
+    return { success: true, message: 'Lines retrieved successfully.', data };
+  }
+
   @Get('monthly-ops')
   @RequirePermission('REPORTS', 'MONTHLY_OPS', 'view')
   @ApiOperation({
     summary:
-      'R12 Monthly Ops — per accounting month and sow breed, for one farm and fiscal year',
+      'R12 Monthly Ops — per accounting month, for one farm and fiscal year: all lines and the Z-line, or one breed',
   })
   async monthlyOps(@Query() query: MonthlyOpsQueryDto, @Req() req: any) {
     const data = await this.report.getReport(

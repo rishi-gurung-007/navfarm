@@ -17,6 +17,7 @@
  *
  * Local databases only.
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import {
   and,
   eq,
@@ -215,7 +216,7 @@ async function run() {
   const port = Number(process.env.DATABASE_PORT || 3306);
   const user = process.env.DATABASE_USERNAME || 'root';
   const password = process.env.DATABASE_PASSWORD || '';
-  const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+  const masterDatabase = masterDatabaseName();
   assertDatabaseAllowed(masterDatabase, 'adopt-tenant-masters master');
   const masterPool = mysql.createPool({
     host,

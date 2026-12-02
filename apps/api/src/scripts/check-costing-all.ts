@@ -10,6 +10,7 @@
  * EVERY SCENARIO REBUILDS THE DEMO DATABASE (nf_devco): it drops and recreates it, as `pnpm seed:*` does, and what you made by hand in it is gone. The database holds the last
  * scenario when this finishes; list the one you want to keep last in --only. To keep nf_devco, point DATABASE_HOST / DATABASE_PORT at another local MySQL.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { COSTING_SCENARIOS } from './demo/costing-scenarios';
@@ -73,8 +74,8 @@ function main() {
   if (!SKIP_TESTS) for (const t of TEST_STAGES) console.log(`  - ${t.name}: ${t.proves}`);
   for (const s of scenarios) console.log(`  - ${s.key}: ${s.proves}`);
   if (!APPLY) {
-    console.log('\nEach scenario REBUILDS the demo database (nf_devco): drops and recreates it, so anything made by hand in it is lost.');
-    console.log('Run again with --apply. To keep nf_devco, point DATABASE_HOST / DATABASE_PORT at another local MySQL.');
+    console.log(`\nEach scenario REBUILDS the demo database (${tenantDatabaseName('devco')}): drops and recreates it, so anything made by hand in it is lost.`);
+    console.log(`Run again with --apply. To keep ${tenantDatabaseName('devco')}, point DATABASE_HOST / DATABASE_PORT at another local MySQL.`);
     return;
   }
   const outcomes: Outcome[] = [];

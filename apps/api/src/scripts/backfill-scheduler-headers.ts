@@ -9,6 +9,7 @@
  * Idempotent: skips a batch that already has a header for its current stage.
  * Safe to re-run after seeding more batches or more lifecycle-standard rows.
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { drizzle } from 'drizzle-orm/mysql2';
 import { and, count, eq, inArray } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
@@ -19,7 +20,7 @@ const host = process.env.DATABASE_HOST || 'localhost';
 const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
-const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+const masterDatabase = masterDatabaseName();
 const tenantCode = (process.env.DEV_TENANT_CODE || 'devco').toLowerCase();
 
 const toDateOnly = (date: Date) => date.toISOString().slice(0, 10);

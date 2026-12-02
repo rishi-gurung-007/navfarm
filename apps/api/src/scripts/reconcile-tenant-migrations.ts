@@ -1,3 +1,4 @@
+import { masterDatabaseName } from '../core/database/database-names';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as mysql from 'mysql2/promise';
@@ -33,7 +34,7 @@ const ssl =
   process.env.DATABASE_SSL === 'true'
     ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true }
     : undefined;
-const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+const masterDatabase = masterDatabaseName();
 const folder = resolve(__dirname, '../drizzle/tenant');
 
 const args = process.argv.slice(2);

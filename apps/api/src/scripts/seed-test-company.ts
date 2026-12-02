@@ -37,6 +37,7 @@
  * Guard: the same as seed-test-masters.ts - local MySQL hosts only (127.0.0.1, localhost, ::1), no override. Refuses
  * without --tenant and --company, and when the target is the source company.
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { and, eq, getTableColumns, getTableName, inArray, isNull } from 'drizzle-orm';
@@ -251,7 +252,7 @@ async function run() {
     // Dates as 'YYYY-MM-DD' text: a JS Date printed as "Tue Sep 29 ..." and never matched a locked day.
     dateStrings: true,
   });
-  const master = await connect(process.env.DATABASE_NAME || 'nf_master');
+  const master = await connect(masterDatabaseName());
   let tenants: { tenant_code: string; db_name: string }[];
   try { tenants = await rowsOf(master, 'SELECT tenant_code, db_name FROM tenant_master') as any; } finally { await master.end(); }
   const sourceDb = resolveTenantDb(args.sourceTenant, tenants);
@@ -364,7 +365,7 @@ async function run() {
     try {
       const masterDb = app.get<any>(MASTER_CONNECTION);
       const [tenant] = await masterDb.select().from(masterSchema.tenantMaster).where(eq(masterSchema.tenantMaster.db_name, targetDb)).limit(1);
-      if (!tenant) throw new Error(`Tenant for ${targetDb} not found in nf_master.`);
+      if (!tenant) throw new Error(`Tenant for ${targetDb} not found in ${masterDatabaseName()}.`);
       const tenantDb = await app.get(ConnectionManagerService).getTenantConnection(tenant);
       const [user] = await rowsOf(tgt,
         `SELECT u.user_id, u.email, u.user_type FROM user_master u

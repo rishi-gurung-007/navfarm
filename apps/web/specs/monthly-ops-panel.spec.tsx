@@ -44,11 +44,13 @@ beforeEach(() => {
     }
     if (url.startsWith('/reports/monthly-ops/years'))
       return { data: { years: ['2026-27', '2025-26'], current: '2026-27' } };
+    if (url.startsWith('/reports/monthly-ops/lines')) return { data: [] };
     return {
       data: {
         farm: { farm_id: 'farm-1', farm_code: 'GRS', farm_name: 'Grasmere' },
         year: '2026-27',
         generated_at: '2026-11-02T10:00:00Z',
+        breed: null,
         rows: [],
       },
     };
@@ -136,9 +138,11 @@ describe('Monthly Ops — Empty Days and Cull', () => {
         };
       if (url.startsWith('/reports/monthly-ops/years'))
         return { data: { years: ['2026-27'], current: '2026-27' } };
+      if (url.startsWith('/reports/monthly-ops/lines')) return { data: [] };
       return {
         data: {
           farm: { farm_id: 'farm-1', farm_code: 'GRS', farm_name: 'Grasmere' },
+          breed: null,
           year: '2026-27',
           generated_at: '2026-11-02T10:00:00Z',
           rows: [
@@ -146,8 +150,7 @@ describe('Monthly Ops — Empty Days and Cull', () => {
               month: 'October',
               start_date: '2026-09-27',
               end_date: '2026-10-24',
-              breed_id: 'b',
-              breed_name: 'Z-Line-Sow',
+              view: 'ALL',
               metrics,
             },
           ],
@@ -174,5 +177,124 @@ describe('Monthly Ops — Empty Days and Cull', () => {
     const at = headers.indexOf('mopEmptyDays');
     expect(cells[at]).toBe('21218 sows');
     expect(cells[headers.indexOf('mopCull')]).toBe('3');
+  });
+});
+
+// Rishi, 30 Nov: the Z-line on its own or together with the other lines, month and line filters, and charts.
+describe('Monthly Ops — Z-line, filters and charts', () => {
+  const metrics = (total_born: number) => ({
+    total_born,
+    born_alive: total_born - 1,
+    litters_farrowed: 2,
+    total_born_per_sow: total_born / 2,
+    born_alive_per_sow: (total_born - 1) / 2,
+    born_alive_pct: 96,
+    mortality_by_category: [],
+    parity_distribution: [],
+  });
+  const row = (view: string, total: number) => ({
+    month: 'October',
+    start_date: '2026-09-27',
+    end_date: '2026-10-24',
+    view,
+    metrics: metrics(total),
+  });
+
+  beforeEach(() => {
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith('/reports/monthly-ops/farms'))
+        return {
+          data: [{ farm_id: 'farm-1', farm_name: 'Grasmere', company_id: 'c' }],
+        };
+      if (url.startsWith('/reports/monthly-ops/years'))
+        return {
+          data: {
+            years: ['2026-27'],
+            current: '2026-27',
+            months: [
+              {
+                fiscalYear: '2026-27',
+                name: 'October',
+                startDate: '2026-09-27',
+              },
+            ],
+          },
+        };
+      if (url.startsWith('/reports/monthly-ops/lines'))
+        return { data: [{ breed_id: 'tn', breed_name: 'TN-70-Sow' }] };
+      return {
+        data: {
+          farm: { farm_id: 'farm-1', farm_code: 'GRS', farm_name: 'Grasmere' },
+          year: '2026-27',
+          generated_at: '2026-11-30T10:00:00Z',
+          breed: null,
+          rows: [row('ALL', 100), row('Z_LINE', 40)],
+        },
+      };
+    });
+  });
+
+  const generate = async () => {
+    const button = await screen.findByRole('button', { name: 'rptGenerate' });
+    await waitFor(() =>
+      expect((button as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(button);
+    return screen.findByRole('table');
+  };
+
+  it('shows all lines, and the Z-line alone when chosen', async () => {
+    render(<MonthlyOpsPanel />);
+    const table = await generate();
+    expect(within(table).getByText('100')).toBeTruthy();
+    expect(within(table).queryByText('40')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'mopZLine' }));
+    expect(within(screen.getByRole('table')).getByText('40')).toBeTruthy();
+    expect(within(screen.getByRole('table')).queryByText('100')).toBeNull();
+  });
+
+  it('sends the month range and the line chosen', async () => {
+    render(<MonthlyOpsPanel />);
+    await pick('mopMonthFrom', 'October');
+    await pick('mopLine', 'TN-70-Sow');
+    await generate().catch(() => undefined);
+    await waitFor(() =>
+      expect(get).toHaveBeenLastCalledWith(
+        expect.stringContaining('fromMonth=2026-09-27&breedId=tn'),
+      ),
+    );
+  });
+
+  it('lists a month that has not started, with N/A for its figures', async () => {
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith('/reports/monthly-ops/farms'))
+        return {
+          data: [{ farm_id: 'farm-1', farm_name: 'Grasmere', company_id: 'c' }],
+        };
+      if (url.startsWith('/reports/monthly-ops/years'))
+        return { data: { years: ['2026-27'], current: '2026-27' } };
+      if (url.startsWith('/reports/monthly-ops/lines')) return { data: [] };
+      return {
+        data: {
+          farm: { farm_id: 'farm-1', farm_code: 'GRS', farm_name: 'Grasmere' },
+          year: '2026-27',
+          generated_at: '2026-11-30T10:00:00Z',
+          breed: null,
+          rows: [{ ...row('ALL', 0), month: 'January 2027', metrics: null }],
+        },
+      };
+    });
+    render(<MonthlyOpsPanel />);
+    const table = await generate();
+    expect(within(table).getByText('January 2027')).toBeTruthy();
+    expect(within(table).getAllByText('N/A').length).toBeGreaterThan(10);
+  });
+
+  it('draws the figures as charts on the Charts tab', async () => {
+    render(<MonthlyOpsPanel />);
+    await generate();
+    fireEvent.click(screen.getByRole('tab', { name: 'mopViewCharts' }));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('img', { name: 'mopBornAlivePct' })).toBeTruthy();
   });
 });

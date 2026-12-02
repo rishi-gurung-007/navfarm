@@ -2,13 +2,14 @@
  * One row shape for the Alerts page (D24): batch KPI alerts
  * (notification_alert_log, GET /alert) and feed alerts (feed_alert,
  * GET /feed-alert/scope) side by side. Batch stamps are server-local;
- * feed stamps are UTC (Plan B's convention), hence raisedUtc.
+ * feed stamps are UTC (Plan B's convention), hence raisedUtc. Logistics alerts
+ * (GET /logistics/alert) are feed_alert rows too, company-level and UTC.
  */
-export type AlertKind = "BATCH" | "FEED";
+export type AlertKind = "BATCH" | "FEED" | "LOGISTICS";
 export type AlertState = "OPEN" | "READ" | "ACKNOWLEDGED" | "RESOLVED";
 
 /** W2D W11: what the alert is about — a silo, a requisition or a batch — so the list can link it. */
-export type AlertSubjectType = "SILO" | "REQUISITION" | "BATCH";
+export type AlertSubjectType = "SILO" | "REQUISITION" | "BATCH" | "VEHICLE" | "VEHICLE_DOCUMENT" | "WORK_ORDER" | "TRIP";
 export interface AlertSubject {
   type: AlertSubjectType;
   id: string;
@@ -17,6 +18,7 @@ export interface AlertSubject {
 }
 
 const SUBJECT_TYPES: AlertSubjectType[] = ["SILO", "REQUISITION", "BATCH"];
+const LOGISTICS_SUBJECT_TYPES: AlertSubjectType[] = ["VEHICLE", "VEHICLE_DOCUMENT", "WORK_ORDER", "TRIP"];
 
 export interface AlertRow {
   key: string;
@@ -68,6 +70,19 @@ export function fromFeedAlert(a: Record<string, any>): AlertRow {
     raisedUtc: true,
     state: a.status === "RESOLVED" ? "RESOLVED" : a.acknowledged_at ? "ACKNOWLEDGED" : "OPEN",
     subject: a.subject_id && SUBJECT_TYPES.includes(a.subject_type)
+      ? { type: a.subject_type as AlertSubjectType, id: String(a.subject_id), code: null }
+      : null,
+  };
+}
+
+export function fromLogisticsAlert(a: Record<string, any>): AlertRow {
+  return {
+    ...fromFeedAlert({ ...a, subject_type: null }),
+    key: `LOGISTICS|${a.alert_id}`,
+    kind: "LOGISTICS",
+    farmId: null,
+    farmCode: null,
+    subject: a.subject_id && LOGISTICS_SUBJECT_TYPES.includes(a.subject_type)
       ? { type: a.subject_type as AlertSubjectType, id: String(a.subject_id), code: null }
       : null,
   };

@@ -12,6 +12,7 @@ import { CreateExpenseDocumentDto, QueryExpenseDocumentDto, ExpenseDocType } fro
 
 // EXP000123, like the manager's example.
 const PREFIX: Record<ExpenseDocType, string> = { EXPENSE_VOUCHER: 'EXV', EXPENSE: 'EXP' };
+const toMysqlNow = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
 /**
  * Expense Voucher is recorded and listed only; it never reaches the ledger (Arun, 15 Oct). Expense and Petty Cash post a
@@ -168,6 +169,112 @@ export class ExpenseService {
       newValues: { document_no: documentNo, ...dto },
     });
     return this.findOne(expenseId);
+  }
+
+  /**
+   * A logistics cost for one farm, waiting for approval: a trip's freight share (Logistics Phase 4) or a work order's
+   * maintenance cost (Phase 5), exactly one of the two. Stored like an Expense (amount negative: a payment) but
+   * SUBMITTED, with no journal: the approval posts it. Runs in the caller's transaction.
+   */
+  async createPendingLogisticsVoucher(
+    input: {
+      tenantId: string; companyId: string; tripId?: string; workOrderId?: string; farmId: string; amount: number; expenseAccountId: string;
+      paymentAccountId: string; description: string; postingDate: string;
+    },
+    user?: any,
+  ): Promise<{ expense_id: string; document_no: string }> {
+    if (!input.tripId === !input.workOrderId)
+      throw new BadRequestException('A logistics voucher belongs to exactly one trip or one work order.');
+    if (!(input.amount > 0)) throw new BadRequestException('A logistics voucher must be for an amount above zero.');
+    await this.assertAccount(input.companyId, input.expenseAccountId, 'Balance account');
+    await this.assertAccount(input.companyId, input.paymentAccountId, 'Paid-from account');
+    await this.assertLocations(input.companyId, input.farmId);
+    const source = { trip_id: input.tripId ?? null, work_order_id: input.workOrderId ?? null };
+    const expenseId = randomUUID();
+    const documentNo = await withTenantTransaction(this.cls, async () => {
+      const no = await this.nextDocumentNo(input.companyId, 'EXPENSE');
+      await this.db.insert(schema.expenseDocument).values({
+        expense_id: expenseId,
+        tenant_id: input.tenantId,
+        company_id: input.companyId,
+        doc_type: 'EXPENSE',
+        document_no: no,
+        posting_date: input.postingDate,
+        description: input.description,
+        voucher_type: 'GL',
+        balance_account_type: 'GL',
+        location_id: input.farmId,
+        amount: (-input.amount).toFixed(4),
+        expense_gl_account_id: input.expenseAccountId,
+        payment_gl_account_id: input.paymentAccountId,
+        journal_id: null,
+        status: 'SUBMITTED',
+        ...source,
+        created_by: user?.userId || null,
+      });
+      return no;
+    });
+    await this.auditService.log({
+      tenantId: input.tenantId,
+      companyId: input.companyId,
+      userId: user?.userId,
+      action: 'CREATE',
+      entityName: 'expense_document',
+      entityId: expenseId,
+      newValues: { document_no: documentNo, status: 'SUBMITTED', ...source, location_id: input.farmId, amount: (-input.amount).toFixed(4) },
+    });
+    return { expense_id: expenseId, document_no: documentNo };
+  }
+
+  /**
+   * Posts an approved logistics voucher (Logistics Phase 4; a work order's from Phase 5): Dr its expense account, Cr its paid-from account, for the positive
+   * amount, under the farm's cost centre, dated `postingDate`. Runs in the caller's transaction (the approval's), so a
+   * refusal here, such as an account made inactive since the voucher was saved, leaves nothing written.
+   */
+  async postPendingVoucher(expenseId: string, tenantId: string, postingDate: string, user?: any): Promise<void> {
+    await withTenantTransaction(this.cls, async () => {
+      const E = schema.expenseDocument;
+      const [doc] = await this.db.select().from(E)
+        .where(and(eq(E.expense_id, expenseId), eq(E.tenant_id, tenantId), isNull(E.deleted_at)))
+        .for('update');
+      if (!doc) throw new NotFoundException('Document not found.');
+      if (doc.status !== 'SUBMITTED')
+        throw new BadRequestException(`Only a submitted voucher can be posted; ${doc.document_no} is ${doc.status.toLowerCase()}.`);
+      if (!doc.expense_gl_account_id || !doc.payment_gl_account_id)
+        throw new BadRequestException(`${doc.document_no} has no balance account or paid-from account to post to.`);
+      await this.assertAccount(doc.company_id, doc.expense_gl_account_id, 'Balance account');
+      await this.assertAccount(doc.company_id, doc.payment_gl_account_id, 'Paid-from account');
+      const costCenterId = await this.glPosting.resolveFarmCostCentre(doc.location_id);
+      const abs = Math.abs(Number(doc.amount));
+      const note = doc.remarks || doc.description || undefined;
+      const journal = await this.journalService.createAndPostSystemJournal({
+        tenantId,
+        companyId: doc.company_id,
+        postingDate,
+        sourceDocumentType: 'EXPENSE',
+        sourceDocumentNo: doc.document_no,
+        description: doc.description ? `${doc.document_no} — ${doc.description}` : doc.document_no,
+        userId: user?.userId,
+        lines: [
+          { glAccountId: doc.expense_gl_account_id, costCenterId, debitAmount: abs, creditAmount: 0, description: note },
+          { glAccountId: doc.payment_gl_account_id, costCenterId, debitAmount: 0, creditAmount: abs, description: note },
+        ],
+      });
+      const posted = {
+        status: 'POSTED', journal_id: (journal as any).journal_id as string, posting_date: postingDate, cost_center_id: costCenterId || null,
+      };
+      await this.db.update(E).set({ ...posted, updated_at: toMysqlNow() }).where(eq(E.expense_id, expenseId));
+      await this.auditService.log({
+        tenantId,
+        companyId: doc.company_id,
+        userId: user?.userId,
+        action: 'POST',
+        entityName: 'expense_document',
+        entityId: expenseId,
+        oldValues: { status: doc.status, journal_id: null, posting_date: doc.posting_date },
+        newValues: posted,
+      });
+    });
   }
 
   async findAll(query: QueryExpenseDocumentDto, tenantId: string) {

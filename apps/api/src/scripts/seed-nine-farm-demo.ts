@@ -43,6 +43,7 @@
  *   pnpm nx run api:db-seed-nine-farm-demo -- --verify # apply inside a rolled-back tx
  *   pnpm nx run api:db-seed-nine-farm-demo -- --apply  # commit
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { selectDemoFarmCodes } from './lib/demo-farm-selection';
@@ -609,7 +610,7 @@ async function run() {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
   const write = apply || verify;
-  const database = process.env.DEV_TENANT_DATABASE || process.env.TENANT_DB_NAME || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
   const db = await mysql.createConnection({ host, port, user, password, database, ssl });
 
   try {

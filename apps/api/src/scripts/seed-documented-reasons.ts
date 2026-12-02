@@ -6,11 +6,12 @@
  *   pnpm nx run api:db-seed-documented-reasons --args="--verify"  # apply in rolled-back tx
  *   pnpm nx run api:db-seed-documented-reasons --args="--apply"   # commit
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import * as mysql from 'mysql2/promise';
 import { DOCUMENTED_REASONS } from '../core/database/reason-code-seed';
 import { seedDocumentedReasons } from './lib/seed-demo-detail';
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 
 async function main() {
   // `pnpm nx … -- --apply` can hand the script a bare `--` first.

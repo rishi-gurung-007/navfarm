@@ -4,6 +4,7 @@
  *
  * Default is read-only; --verify applies and rolls back; --apply commits.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 
@@ -27,7 +28,7 @@ async function run() {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
   const write = apply || verify;
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({ host, port, user, password, database, ssl });
 
   try {

@@ -190,6 +190,7 @@ export interface FeedFarmSettings {
   bulkMultipleKg: number | null;
   truckTargetKg: number | null;
   productionWeekday: number | null;
+  dailyOrderLimitKg: number | null;
 }
 
 /** D41: one silo of a farm, as the forecast reads it. */
@@ -1364,6 +1365,7 @@ export class FeedForecastService {
         bulkMultipleKg: null,
         truckTargetKg: null,
         productionWeekday: null,
+        dailyOrderLimitKg: null,
       },
     }));
   }
@@ -1383,6 +1385,7 @@ export class FeedForecastService {
         bulk_multiple_kg: S.bulk_multiple_kg,
         truck_target_kg: S.truck_target_kg,
         production_weekday: S.production_weekday,
+        daily_order_limit_kg: S.daily_order_limit_kg,
       })
       .from(S)
       .where(and(inArray(S.farm_id, farmIds), eq(S.is_active, true)));
@@ -1396,6 +1399,7 @@ export class FeedForecastService {
         bulkMultipleKg: num(r.bulk_multiple_kg),
         truckTargetKg: num(r.truck_target_kg),
         productionWeekday: r.production_weekday ?? null,
+        dailyOrderLimitKg: num(r.daily_order_limit_kg),
       });
     }
     return byFarm;

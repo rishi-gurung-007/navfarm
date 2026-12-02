@@ -21,6 +21,7 @@
  * already had, so no judgement is imported where the client has not asked for
  * a change.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 
@@ -79,7 +80,7 @@ async function run() {
     throw new Error('Use no flags (read-only), --verify, or --apply.');
   }
 
-  const db = await mysql.createConnection({ host, port, user, password, database: process.env.DEV_TENANT_DATABASE || 'nf_devco', ssl });
+  const db = await mysql.createConnection({ host, port, user, password, database: process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco'), ssl });
   try {
     const [[lock]] = await db.query<RowDataPacket[]>("SELECT GET_LOCK('navfarm-stage-tdd', 5) acquired");
     if (Number(lock.acquired) !== 1) throw new Error('Another stage alignment run is active.');
@@ -157,7 +158,7 @@ async function run() {
     );
 
     console.log(JSON.stringify({
-      database: 'nf_devco',
+      database: tenantDatabaseName('devco'),
       mode: apply ? 'APPLY' : verify ? 'VERIFY' : 'READ-ONLY',
       renamed, activated, added, skipped,
       leftInactive: LEFT_INACTIVE,

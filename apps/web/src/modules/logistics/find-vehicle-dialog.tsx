@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { api } from '@/services/api-client';
+import { getStoredUser, hasPermission } from '@/hooks/useAuth';
 import { useLanguage } from '@/hooks/useLanguage';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { errorText, unwrap, type Row } from './trip-shared';
 
-type Excluded = { reasons: string[] } & Row;
+type Excluded = { reasons: string[]; overridable?: boolean } & Row;
 type FindVehicleResult = {
   eligible: Row[];
   excluded: Excluded[];
@@ -48,6 +49,11 @@ export function FindVehicleDialog({
   const [vehicleId, setVehicleId] = useState('');
   const [driverId, setDriverId] = useState('');
   const [saving, setSaving] = useState(false);
+  // Phase 5: the Fleet Manager's override of an overdue service, for one excluded truck, with a reason.
+  const [canOverride] = useState(() => hasPermission(getStoredUser(), 'LOGISTICS', 'MAINTENANCE_OVERRIDE', 'can_approve'));
+  const [overrideFor, setOverrideFor] = useState<string | null>(null);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [reloads, setReloads] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +71,23 @@ export function FindVehicleDialog({
     return () => {
       live = false;
     };
-  }, [open, tripId]);
+  }, [open, tripId, reloads]);
+
+  /** Records the override on the trip, then reads the list again: the truck may now be eligible. */
+  const override = async (vehicleId: string) => {
+    setSaving(true);
+    setError('');
+    try {
+      await api.post(`/logistics/trip/${tripId}/override-service`, { vehicle_id: vehicleId, reason: overrideReason.trim() });
+      setOverrideFor(null);
+      setOverrideReason('');
+      setReloads((n) => n + 1);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const assign = async () => {
     if (!vehicleId || !driverId) {
@@ -149,7 +171,53 @@ export function FindVehicleDialog({
               )}
 
               <h3 className="nf-text-label mb-2 mt-4 text-[var(--text-secondary)]">{t('trpExcludedTrucks')}</h3>
-              <ExcludedList rows={result.excluded} nameOf={(r) => r.vehicle?.registration_no} empty={t('trpNoneEligible')} />
+              <ExcludedList
+                rows={result.excluded}
+                nameOf={(r) => r.vehicle?.registration_no}
+                empty={t('trpNoneEligible')}
+                extra={(r) => {
+                  const vehicleId = r.vehicle?.vehicle_id as string | undefined;
+                  if (!canOverride || !r.overridable || !vehicleId) return null;
+                  if (overrideFor !== vehicleId)
+                    return (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="mt-1"
+                        onClick={() => {
+                          setOverrideFor(vehicleId);
+                          setOverrideReason('');
+                        }}
+                      >
+                        {t('trpOverride')}
+                      </Button>
+                    );
+                  return (
+                    <div className="mt-2 flex flex-col gap-2">
+                      <label className="nf-text-label text-[var(--text-secondary)]" htmlFor={`fv-override-${vehicleId}`}>
+                        {t('trpOverrideReason')}
+                      </label>
+                      <input
+                        id={`fv-override-${vehicleId}`}
+                        type="text"
+                        className="nf-input"
+                        maxLength={500}
+                        value={overrideReason}
+                        onChange={(e) => setOverrideReason(e.target.value)}
+                      />
+                      <div className="flex gap-2">
+                        <Button type="button" size="sm" onClick={() => void override(vehicleId)} disabled={saving || !overrideReason.trim()}>
+                          {t('trpOverrideService')}
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setOverrideFor(null)} disabled={saving}>
+                          {t('trpClose')}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                }}
+              />
             </section>
 
             <section>
@@ -186,7 +254,17 @@ export function FindVehicleDialog({
   );
 }
 
-function ExcludedList({ rows, nameOf, empty }: { rows: Excluded[]; nameOf: (r: Excluded) => string; empty: string }) {
+function ExcludedList({
+  rows,
+  nameOf,
+  empty,
+  extra,
+}: {
+  rows: Excluded[];
+  nameOf: (r: Excluded) => string;
+  empty: string;
+  extra?: (r: Excluded) => React.ReactNode;
+}) {
   if (!rows.length) return <p className="text-sm text-[var(--text-muted)]">{empty}</p>;
   return (
     <ul className="flex flex-col gap-1.5">
@@ -201,6 +279,7 @@ function ExcludedList({ rows, nameOf, empty }: { rows: Excluded[]; nameOf: (r: E
               <li key={reason}>{reason}</li>
             ))}
           </ul>
+          {extra?.(r)}
         </li>
       ))}
     </ul>

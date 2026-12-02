@@ -431,6 +431,12 @@ export const feedPlanningSetting = mysqlTable(
     physical_count_time: varchar('physical_count_time', { length: 5 }),
     truck_target_kg: decimal('truck_target_kg', { precision: 14, scale: 2 }),
     bulk_multiple_kg: decimal('bulk_multiple_kg', { precision: 14, scale: 2 }),
+    // Client rule (29 Nov): KG a farm may order per proposed delivery date. Null = no limit on a company row,
+    // "inherit the company's" on a farm row.
+    daily_order_limit_kg: decimal('daily_order_limit_kg', {
+      precision: 14,
+      scale: 2,
+    }),
     // TDD Engine Step 8 / Dashboard row 60: configured safety stock. Null on a company row means 0 (the Worked
     // Example's buffer); null on a farm row means "inherit the company's".
     safety_stock_kg: decimal('safety_stock_kg', { precision: 14, scale: 2 }),
@@ -1628,7 +1634,7 @@ export const itemMaster = mysqlTable(
     bio_fv_gain_loss_gl_id: varchar('bio_fv_gain_loss_gl_id', { length: 36 }),
     // A fair value LOSS goes here when set (the COA splits "FV Gain - Weaners" from "FV Loss - Weaners"); unset, the loss goes to bio_fv_gain_loss_gl_id too.
     bio_fv_loss_gl_id: varchar('bio_fv_loss_gl_id', { length: 36 }),
-    // 0268: a per-animal fair value adjustment posts here when set, so cost (bio_acquisition_gl_id) and fair value stay apart (BBP-2 S.NO.1, S.NO.5).
+    // 0270: a per-animal fair value adjustment posts here when set, so cost (bio_acquisition_gl_id) and fair value stay apart (BBP-2 S.NO.1, S.NO.5).
     bio_fv_adjustment_gl_id: varchar('bio_fv_adjustment_gl_id', { length: 36 }),
     bio_writeoff_gl_id: varchar('bio_writeoff_gl_id', { length: 36 }),
     // 0250: the Posting Group this item takes its accounts from (kind BIOLOGICAL for an animal item, INVENTORY for stock). The accounts above are kept in step with it.
@@ -1715,7 +1721,7 @@ export const itemFairValueRate = mysqlTable(
     }).notNull(),
     cdm_based: boolean('cdm_based').default(false).notNull(),
     costs_to_sell_pct: decimal('costs_to_sell_pct', { precision: 5, scale: 2 }),
-    // 0267: CDM = live weight x dressing %. On a CDM-based rate with a dressing %, expected_weight_kg is the live weight and is converted; null = taken as typed.
+    // 0269: CDM = live weight x dressing %. On a CDM-based rate with a dressing %, expected_weight_kg is the live weight and is converted; null = taken as typed.
     dressing_pct: decimal('dressing_pct', { precision: 5, scale: 2 }),
     created_by: varchar('created_by', { length: 36 }),
     created_at: timestamp('created_at', { mode: 'string' })
@@ -3817,6 +3823,8 @@ export const expenseDocument = mysqlTable(
       { onDelete: 'restrict' },
     ),
     status: varchar('status', { length: 20 }).default('RECORDED').notNull(), // RECORDED (voucher), POSTED (expense, petty cash)
+    trip_id: varchar('trip_id', { length: 36 }), // 0271: the logistics trip a trip voucher belongs to
+    work_order_id: varchar('work_order_id', { length: 36 }), // 0272: the work order a maintenance voucher belongs to
     created_by: varchar('created_by', { length: 36 }),
     created_at: timestamp('created_at', { mode: 'string' })
       .defaultNow()
@@ -3830,6 +3838,11 @@ export const expenseDocument = mysqlTable(
     uniqueIndex('uq_expense_document_company_no').on(
       table.company_id,
       table.document_no,
+    ),
+    index('idx_expense_document_trip').on(table.tenant_id, table.trip_id),
+    index('idx_expense_document_work_order').on(
+      table.tenant_id,
+      table.work_order_id,
     ),
   ],
 );
@@ -6277,9 +6290,10 @@ export const feedAlert = mysqlTable(
     company_id: varchar('company_id', { length: 36 })
       .notNull()
       .references(() => companyMaster.company_id, { onDelete: 'cascade' }),
-    farm_id: varchar('farm_id', { length: 36 })
-      .notNull()
-      .references(() => locationMaster.location_id, { onDelete: 'cascade' }),
+    farm_id: varchar('farm_id', { length: 36 }).references(
+      () => locationMaster.location_id,
+      { onDelete: 'cascade' },
+    ),
     rule_id: varchar('rule_id', { length: 36 })
       .notNull()
       .references(() => alertRule.rule_id, { onDelete: 'cascade' }),
@@ -6313,6 +6327,11 @@ export const feedAlert = mysqlTable(
     uqActive: uniqueIndex('uq_feed_alert_active_key').on(table.active_key),
     farmStatus: index('idx_feed_alert_farm_status').on(
       table.farm_id,
+      table.status,
+    ),
+    companyStatus: index('idx_feed_alert_company_status').on(
+      table.tenant_id,
+      table.company_id,
       table.status,
     ),
   }),
@@ -6731,7 +6750,7 @@ export const bioCostingRun = mysqlTable(
       .default('0.0000')
       .notNull(), // amortisation: sum of charges; fair value: net adjustment
     journal_id: varchar('journal_id', { length: 36 }),
-    // 0268: the account a fair value run debited a gain to (and credited a loss from): the item's adjustment account, else its acquisition account.
+    // 0270: the account a fair value run debited a gain to (and credited a loss from): the item's adjustment account, else its acquisition account.
     fv_asset_gl_id: varchar('fv_asset_gl_id', { length: 36 }),
     active_key: varchar('active_key', { length: 120 }), // 0213: profile|period|batch can be 86 characters
     requested_by: varchar('requested_by', { length: 36 }),
@@ -9141,6 +9160,8 @@ export const feedLoadingSheet = mysqlTable(
     shipment_no: varchar('shipment_no', { length: 80 }),
     estimated_arrival_at: datetime('estimated_arrival_at', { mode: 'string' }),
     status: varchar('status', { length: 30 }).notNull().default('DRAFT'),
+    // 0267: 1 is the line's first loading; each later send of what is still owed is the next part.
+    part_no: int('part_no').notNull().default(1),
     created_at: timestamp('created_at', { mode: 'string' })
       .defaultNow()
       .notNull(),
@@ -9150,8 +9171,9 @@ export const feedLoadingSheet = mysqlTable(
       .notNull(),
   },
   (table) => ({
-    lineUnique: uniqueIndex('uq_feed_loading_sheet_consolidation_line').on(
+    linePartUnique: uniqueIndex('uq_feed_loading_sheet_line_part').on(
       table.consolidation_line_id,
+      table.part_no,
     ),
     tenantStatusIdx: index('idx_feed_loading_sheet_tenant_status').on(
       table.tenant_id,
@@ -9298,6 +9320,10 @@ export const requisition = mysqlTable(
     }).references(() => feedConsolidation.consolidation_id, {
       onDelete: 'set null',
     }),
+    // 0267: a partly received feed requisition the requestor closed short, by whom and why.
+    short_closed_at: timestamp('short_closed_at', { mode: 'string' }),
+    short_closed_by: varchar('short_closed_by', { length: 36 }),
+    short_close_reason: varchar('short_close_reason', { length: 500 }),
     production_date: date('production_date', { mode: 'string' }),
     submission_deadline: date('submission_deadline', { mode: 'string' }), // row 35
     remarks: text('remarks'), // row 36
@@ -9897,12 +9923,22 @@ export const logisticsTrip = mysqlTable(
     hq_approval_ref: varchar('hq_approval_ref', { length: 100 }),
     cancel_reason: varchar('cancel_reason', { length: 500 }),
     closed_at: datetime('closed_at', { mode: 'string' }),
+    // 0271: set when the trip's actual costs are submitted for close, which locks them.
+    costs_submitted_at: datetime('costs_submitted_at', { mode: 'string' }),
+    cost_variance_reason: varchar('cost_variance_reason', { length: 500 }),
+    // 0272: the Fleet Manager's override of an overdue service, for this trip and that vehicle only.
+    service_override_vehicle_id: varchar('service_override_vehicle_id', { length: 36 }),
+    service_override_reason: varchar('service_override_reason', { length: 500 }),
+    service_override_by: varchar('service_override_by', { length: 36 }),
+    service_override_at: datetime('service_override_at', { mode: 'string' }),
     remarks: varchar('remarks', { length: 500 }),
     ...logisticsAudit(),
   },
   (t) => ({
     uqNo: uniqueIndex('uq_logistics_trip_no').on(t.tenant_id, t.company_id, t.trip_no),
     idxStatus: index('idx_logistics_trip_status').on(t.tenant_id, t.company_id, t.status),
+    // 0272: a truck's trips, so the work-order locking read (FOR SHARE) locks that truck's rows only.
+    idxVehicle: index('idx_logistics_trip_vehicle').on(t.tenant_id, t.vehicle_id, t.status),
   }),
 );
 
@@ -9949,6 +9985,38 @@ export const logisticsTripCost = mysqlTable(
   (t) => ({ idxTrip: index('idx_logistics_trip_cost_trip').on(t.tenant_id, t.trip_id) }),
 );
 
+/** 0272: a repair or service of one truck. A service record (the starting point of a plan) is a completed one with no cost. */
+export const logisticsWorkOrder = mysqlTable(
+  'logistics_work_order',
+  {
+    work_order_id: varchar('work_order_id', { length: 36 }).primaryKey().$defaultFn(() => randomUUID()),
+    tenant_id: varchar('tenant_id', { length: 36 }).notNull(),
+    company_id: varchar('company_id', { length: 36 }).references(() => companyMaster.company_id, { onDelete: 'cascade' }),
+    work_order_no: varchar('work_order_no', { length: 20 }).notNull(),
+    vehicle_id: varchar('vehicle_id', { length: 36 }).notNull(),
+    plan_id: varchar('plan_id', { length: 36 }), // none for a fault repair
+    title: varchar('title', { length: 150 }).notNull(),
+    workshop_supplier_id: varchar('workshop_supplier_id', { length: 36 }),
+    planned_start: date('planned_start', { mode: 'string' }),
+    planned_end: date('planned_end', { mode: 'string' }),
+    status: varchar('status', { length: 20 }).default('SCHEDULED').notNull(), // SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED
+    started_at: datetime('started_at', { mode: 'string' }),
+    completed_at: datetime('completed_at', { mode: 'string' }),
+    completion_date: date('completion_date', { mode: 'string' }),
+    odometer_km: decimal('odometer_km', { precision: 12, scale: 1 }),
+    cost: decimal('cost', { precision: 14, scale: 2 }),
+    remarks: varchar('remarks', { length: 500 }),
+    completion_remarks: varchar('completion_remarks', { length: 500 }),
+    cancel_reason: varchar('cancel_reason', { length: 500 }),
+    is_service_record: boolean('is_service_record').default(false).notNull(),
+    ...logisticsAudit(),
+  },
+  (t) => ({
+    uqNo: uniqueIndex('uq_logistics_work_order_no').on(t.tenant_id, t.company_id, t.work_order_no),
+    idxVehicle: index('idx_logistics_work_order_vehicle').on(t.tenant_id, t.vehicle_id, t.status),
+  }),
+);
+
 /** 0250: the accounts of a class of items, set once and picked on the item. BIOLOGICAL holds the animal accounts; INVENTORY the stock and cost-of-sales accounts. */
 export const glPostingGroup = mysqlTable(
   'gl_posting_group',
@@ -9964,7 +10032,7 @@ export const glPostingGroup = mysqlTable(
     amort_expense_gl_id: varchar('amort_expense_gl_id', { length: 36 }),
     fv_gain_gl_id: varchar('fv_gain_gl_id', { length: 36 }),
     fv_loss_gl_id: varchar('fv_loss_gl_id', { length: 36 }),
-    fv_adjustment_gl_id: varchar('fv_adjustment_gl_id', { length: 36 }), // 0268
+    fv_adjustment_gl_id: varchar('fv_adjustment_gl_id', { length: 36 }), // 0270
     writeoff_gl_id: varchar('writeoff_gl_id', { length: 36 }),
     inventory_gl_id: varchar('inventory_gl_id', { length: 36 }),
     cogs_gl_id: varchar('cogs_gl_id', { length: 36 }),

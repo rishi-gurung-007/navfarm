@@ -22,10 +22,12 @@ import { InlineAlert } from '@/components/ui/alert';
 import { showToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
 import {
+  Dialog,
   DialogFooterActions,
   DialogHeaderActions,
 } from '@/components/ui/dialog';
 import { useLanguage } from '@/hooks/useLanguage';
+import { formatDateShort } from '@/utils/date-short';
 import { todayIso, unwrap } from './feed-format';
 import {
   FeedRequisitionDocument,
@@ -92,6 +94,9 @@ export function FeedRequisitionDetail({
   const [embeddedTransferId, setEmbeddedTransferId] = useState<string | null>(
     null,
   );
+  // Plan 2026-11-26-feed-send-rest-later, Task 4/6: Close (short) on a partly received requisition.
+  const [closeShortOpen, setCloseShortOpen] = useState(false);
+  const [closeShortReason, setCloseShortReason] = useState('');
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -180,6 +185,38 @@ export function FeedRequisitionDetail({
     };
   }, [view.requisition_id, editable, view.farm_id]);
 
+  // Why the saved lines cannot be sent today (Sunday + posted count). Asked again for each new view, since Save
+  // keeps the same requisition id. While loading, or if it fails, nothing is blocked: the server decides on submit.
+  const [gate, setGate] = useState<{
+    view: RequisitionView;
+    problems: string[];
+  } | null>(null);
+  useEffect(() => {
+    if (!view.requisition_id || !editable) return;
+    let live = true;
+    api
+      .get(`/feed-requisition/${view.requisition_id}/submit-gate`)
+      .then((res) => {
+        const check = unwrap<{ allowed?: boolean; problems?: string[] }>(res);
+        if (live)
+          setGate(
+            check?.allowed === false && Array.isArray(check.problems)
+              ? { view, problems: check.problems }
+              : null,
+          );
+      })
+      .catch(() => {
+        if (live) setGate(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [view, editable]);
+  const sendProblems = editable && gate?.view === view ? gate.problems : null;
+  // An unsaved silo, item, quantity or date is not what the check looked at: let the server answer for it.
+  const unsaved = Object.keys(edits).length > 0;
+  const sendBlocked = !!sendProblems && !unsaved;
+
   const save = () =>
     run(async () => {
       const result = unwrap<RequisitionView>(
@@ -263,6 +300,19 @@ export function FeedRequisitionDetail({
       showToast.success(tRef.current('rqReleased'));
       onView(result);
     });
+
+  const closeShort = () =>
+    run(async () => {
+      const result = unwrap<RequisitionView>(
+        await api.post(`/feed-requisition/${view.requisition_id}/close-short`, {
+          reason: closeShortReason,
+        }),
+      );
+      setCloseShortOpen(false);
+      setCloseShortReason('');
+      showToast.success(tRef.current('rqCloseShortDone'));
+      onView(result);
+    });
   const actionBar = (
     <div className="flex flex-wrap items-center gap-2">
       <Button
@@ -300,6 +350,16 @@ export function FeedRequisitionDetail({
       >
         {t('crqReceive')}
       </Button>
+      {view.fulfilment_status === 'PARTIALLY_RECEIVED' && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setCloseShortOpen(true)}
+          disabled={busy}
+        >
+          {t('rqCloseShort')}
+        </Button>
+      )}
     </div>
   );
 
@@ -319,6 +379,28 @@ export function FeedRequisitionDetail({
         </div>
       )}
       <DialogHeaderActions>{actionBar}</DialogHeaderActions>
+      {sendProblems && (
+        <div className="mb-4 shrink-0" data-testid="feed-send-blocked">
+          <InlineAlert variant="warning">
+            <span className="font-semibold">{t('rqSendBlocked')}</span>
+            {sendProblems.map((problem) => (
+              <span key={problem} className="block">
+                {problem}
+              </span>
+            ))}
+          </InlineAlert>
+        </div>
+      )}
+      {view.short_closed_at && (
+        <div className="mb-4 shrink-0" data-testid="feed-closed-short">
+          <InlineAlert variant="warning">
+            {t('rqCloseShortClosedOn', {
+              date: formatDateShort(view.short_closed_at),
+              reason: view.short_close_reason || '',
+            })}
+          </InlineAlert>
+        </div>
+      )}
       {workflowNotice && (
         <div className="mb-4 shrink-0" data-testid="feed-workflow-notice">
           <InlineAlert variant={workflowNotice.variant}>
@@ -388,7 +470,11 @@ export function FeedRequisitionDetail({
           <Button size="sm" variant="outline" onClick={save} disabled={busy}>
             {t('rqSave')}
           </Button>
-          <Button size="sm" onClick={submit} disabled={busy || remarksMissing}>
+          <Button
+            size="sm"
+            onClick={submit}
+            disabled={busy || remarksMissing || sendBlocked}
+          >
             {t('rqSubmit')}
           </Button>
         </DialogFooterActions>
@@ -400,6 +486,41 @@ export function FeedRequisitionDetail({
           {t('rqWaiting')}
         </p>
       ) : null}
+      {closeShortOpen && (
+        <Dialog
+          open
+          onClose={() => !busy && setCloseShortOpen(false)}
+          title={t('rqCloseShort')}
+          footer={
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setCloseShortOpen(false)}
+                disabled={busy}
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                onClick={closeShort}
+                disabled={busy || !closeShortReason.trim()}
+              >
+                {t('rqCloseShortConfirm')}
+              </Button>
+            </>
+          }
+        >
+          <label className="text-xs text-(--text-secondary)">
+            {t('rqCloseShortReason')}
+            <textarea
+              aria-label={t('rqCloseShortReason')}
+              className="nf-input-sm mt-1 w-full"
+              maxLength={500}
+              value={closeShortReason}
+              onChange={(event) => setCloseShortReason(event.target.value)}
+            />
+          </label>
+        </Dialog>
+      )}
       {embeddedTransferId && (
         <StockTransferPanel
           embeddedTransferId={embeddedTransferId}

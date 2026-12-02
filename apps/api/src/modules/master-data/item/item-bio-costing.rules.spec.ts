@@ -142,7 +142,7 @@ describe('item bio costing rules (TDD Item Card, Bio Asset Costing tab)', () => 
       expect(changedLockedBioColumns(stored, {})).toEqual([]);
     });
 
-    it('lets the fair value adjustment account be named for the first time on a charged item, but not changed or cleared after (0268)', () => {
+    it('lets the fair value adjustment account be named for the first time on a charged item, but not changed or cleared after (0270)', () => {
       expect(changedLockedBioColumns({ bio_fv_adjustment_gl_id: null }, { bio_fv_adjustment_gl_id: 'F' })).toEqual([]);
       expect(changedLockedBioColumns({ bio_fv_adjustment_gl_id: 'F' }, { bio_fv_adjustment_gl_id: 'G' })).toEqual(['bio_fv_adjustment_gl_id']);
       expect(changedLockedBioColumns({ bio_fv_adjustment_gl_id: 'F' }, { bio_fv_adjustment_gl_id: null })).toEqual(['bio_fv_adjustment_gl_id']);

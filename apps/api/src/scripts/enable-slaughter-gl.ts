@@ -13,6 +13,7 @@
  *   pnpm nx run api:db-enable-slaughter-gl -- --apply
  *   --database=nf_other  another tenant database (default nf_devco)
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 
@@ -26,7 +27,7 @@ const DEFAULTS: Record<string, [string, string]> = {
 async function run() {
   const flags = process.argv.slice(2);
   const mode = flags.find((f) => f === '--verify' || f === '--apply');
-  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || 'nf_devco';
+  const database = flags.find((f) => f.startsWith('--database='))?.slice('--database='.length) || tenantDatabaseName('devco');
   const pairs = { ...DEFAULTS };
   for (const f of flags) {
     const m = /^--(BIO_SLAUGHTER_[A-Z]+)=(\w+):(\w+)$/.exec(f);

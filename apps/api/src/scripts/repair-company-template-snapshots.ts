@@ -15,6 +15,7 @@
  * - partially owned non-Series tables are audit-only because there is no
  *   universal business key with which to merge them safely.
  */
+import { masterDatabaseName } from '../core/database/database-names';
 import { and, count, eq, getTableColumns, getTableName, isNull } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/mysql2';
 import mysql, { RowDataPacket } from 'mysql2/promise';
@@ -165,7 +166,7 @@ async function run() {
       ? { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true as const }
       : undefined,
   };
-  const masterDatabase = process.env.DATABASE_NAME || 'nf_master';
+  const masterDatabase = masterDatabaseName();
   const masterPool = mysql.createPool({ ...defaults, database: masterDatabase });
   try {
     const [tenants] = await masterPool.query<TenantRow[]>(

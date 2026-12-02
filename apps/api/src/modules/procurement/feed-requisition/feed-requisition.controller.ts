@@ -35,6 +35,8 @@ import {
   FeedConsolidationQueryDto,
   UpdateFeedLoadingSheetDto,
   DispatchFeedLoadingSheetDto,
+  ScheduleRestDto,
+  CloseShortDto,
 } from './dto/feed-requisition.dto';
 import { FeedConsolidationService } from './feed-consolidation.service';
 import { FeedLoadingService } from './feed-loading.service';
@@ -187,6 +189,20 @@ export class FeedRequisitionController {
     };
   }
 
+  @Get('consolidations/outstanding')
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'view')
+  async getOutstandingConsolidations(@Req() req: any) {
+    const data = await this.consolidations!.outstanding(
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return {
+      success: true,
+      message: 'What the mill still owes, oldest first.',
+      data,
+    };
+  }
+
   @Get('consolidations/:id')
   @RequirePermission('PROCUREMENT', 'REQUISITION', 'view')
   async getConsolidation(
@@ -301,6 +317,27 @@ export class FeedRequisitionController {
       req.user,
     );
     return { success: true, message: 'Feed loading sheet updated.', data };
+  }
+
+  @Post('loading-sheets/:id/rest')
+  @HttpCode(200)
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'approve')
+  @ApiOperation({
+    summary:
+      'Send the rest: schedule what the mill still owes on this line as its next loading sheet part',
+  })
+  async scheduleRest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ScheduleRestDto,
+    @Req() req: any,
+  ) {
+    const data = await this.loading!.scheduleRest(
+      id,
+      dto,
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return { success: true, message: 'The rest is scheduled.', data };
   }
 
   @Post('loading-sheets/:id/dispatch')
@@ -424,6 +461,21 @@ export class FeedRequisitionController {
     return { success: true, message: 'Feed requisition saved.', data };
   }
 
+  @Get(':id/submit-gate')
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'create')
+  @ApiOperation({
+    summary:
+      "Whether the saved lines can be sent now: only on the farm's Sunday, after that day's posted stock count",
+  })
+  async submitGate(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    const data = await this.feedRequisitions.submitGate(
+      id,
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return { success: true, message: 'Feed requisition sending check.', data };
+  }
+
   @Post(':id/submit')
   @HttpCode(200)
   @RequirePermission('PROCUREMENT', 'REQUISITION', 'create')
@@ -463,6 +515,26 @@ export class FeedRequisitionController {
       req.user,
     );
     return { success: true, message: 'Feed requisition released.', data };
+  }
+
+  @Post(':id/close-short')
+  @HttpCode(200)
+  @RequirePermission('PROCUREMENT', 'REQUISITION', 'create')
+  @ApiOperation({
+    summary: 'Close (short): end a partly received feed requisition at what arrived',
+  })
+  async closeShort(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CloseShortDto,
+    @Req() req: any,
+  ) {
+    const data = await this.feedRequisitions.closeShort(
+      id,
+      dto,
+      req.user?.tenantId || req['tenantId'],
+      req.user,
+    );
+    return { success: true, message: 'Feed requisition closed short.', data };
   }
 
   @Post(':id/shipments')

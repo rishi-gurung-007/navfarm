@@ -22,6 +22,7 @@
  * the verified state, roll back; --apply = run inside a transaction and commit.
  * Optional: --tenant=<db> (default TENANT_DB or nf_devco).
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import {
@@ -33,7 +34,7 @@ const port = Number(process.env.DATABASE_PORT || 3306);
 const user = process.env.DATABASE_USERNAME || 'root';
 const password = process.env.DATABASE_PASSWORD || '';
 const tenantArg = process.argv.find((a) => a.startsWith('--tenant='))?.split('=')[1];
-const database = tenantArg || process.env.TENANT_DB || 'nf_devco';
+const database = tenantArg || process.env.TENANT_DB || tenantDatabaseName('devco');
 
 const COLUMN: Record<LogisticsKey, string> = {
   bulkMultipleKg: 'bulk_multiple_kg',

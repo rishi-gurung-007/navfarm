@@ -20,6 +20,7 @@
  * Keyed on resource_code / breed_code, so a re-run updates rather than
  * duplicates — this reloads cleanly once Triple C returns the missing values.
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { FARM_RESOURCE_SEED, FARM_BREED_SEED } from './lib/farm-master-seed-data';
@@ -57,7 +58,7 @@ async function run() {
   const sourceResources = sourceFarm ? FARM_RESOURCE_SEED.filter((row) => row.farm === sourceFarm) : FARM_RESOURCE_SEED;
   const sourceBreeds = sourceFarm ? FARM_BREED_SEED.filter((row) => row.farm === sourceFarm) : FARM_BREED_SEED;
   const sourceFarmCodes = [...new Set(sourceBreeds.map((row) => FARM_CODE[row.farm]))];
-  const database = process.env.DEV_TENANT_DATABASE || 'nf_devco';
+  const database = process.env.DEV_TENANT_DATABASE || tenantDatabaseName('devco');
   const db = await mysql.createConnection({ host, port, user, password, database, ssl });
 
   try {

@@ -85,7 +85,7 @@ describe('BioCostingExitService.clearOnDeath', () => {
     expect(journals.createAndPostSystemJournal).not.toHaveBeenCalled();
   });
 
-  describe('a fair value animal whose item carries fair value apart from cost (0268)', () => {
+  describe('a fair value animal whose item carries fair value apart from cost (0270)', () => {
     const fv = { kind: 'ITEM', code: 'GP-Loc-F', costing_method: 'FAIR_VALUE', gl: { acquisition_gl_id: 'i-acq', fv_adjustment_gl_id: 'i-fvadj' } };
 
     it('moves a net gain from the adjustment account into acquisition, so her exit (which credits acquisition with her whole value) leaves both at nil', async () => {

@@ -15,10 +15,11 @@
  *   pnpm nx run api:db-seed-accounting-periods-posting-groups -- --apply
  *   env: TENANT_DB_NAME (nf_devco), DATABASE_*
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import { randomUUID } from 'node:crypto';
 import * as mysql from 'mysql2/promise';
 
-const DB = process.env.TENANT_DB_NAME || 'nf_devco';
+const DB = process.env.TENANT_DB_NAME || tenantDatabaseName('devco');
 const APPLY = process.argv.slice(2).includes('--apply');
 
 export const FISCAL_START = { year: 2026, month: 4 } as const;

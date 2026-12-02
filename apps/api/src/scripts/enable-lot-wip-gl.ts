@@ -12,6 +12,7 @@
  *   --database=nf_other  another tenant database (default nf_devco)
  *   --wip=160400 --inventory=170400   other account codes
  */
+import { tenantDatabaseName } from '../core/database/database-names';
 import mysql, { RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 
@@ -19,7 +20,7 @@ async function run() {
   const flags = process.argv.slice(2);
   const mode = flags.find((f) => f === '--verify' || f === '--apply');
   const opt = (name: string, dflt: string) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) || dflt;
-  const database = opt('database', 'nf_devco');
+  const database = opt('database', tenantDatabaseName('devco'));
   const wipCode = opt('wip', '160400');
   const invCode = opt('inventory', '170400');
   const unknown = flags.filter((f) => f !== mode && !/^--(database|wip|inventory)=/.test(f));

@@ -11,7 +11,7 @@ import { bioEventCondition, bioEventsCondition } from '../../inventory/bio-asset
 
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 export const EXIT_JOURNAL_TYPE = 'BIO_ASSET_EXIT';
-/** The once-only journal that moves an animal's fair value from the adjustment account back into her acquisition account when she leaves (0268). */
+/** The once-only journal that moves an animal's fair value from the adjustment account back into her acquisition account when she leaves (0270). */
 export const FV_EXIT_JOURNAL_TYPE = 'BIO_FV_EXIT';
 
 export type ClearResult =
@@ -84,7 +84,7 @@ export class BioCostingExitService {
     return { cleared: amortised, journal_no: journal.journal_no, journal_id: journal.journal_id };
   }
   /**
-   * The fair value leg of an exit (0268). A fair value item that names an adjustment account carries an animal's cost in the acquisition account and her
+   * The fair value leg of an exit (0270). A fair value item that names an adjustment account carries an animal's cost in the acquisition account and her
    * fair value adjustments apart from it (BBP-2 S.NO.1, S.NO.5). Her exit (the death, sale, cull or conversion journal) takes her whole carrying value out
    * of the acquisition account, so what the runs left in the adjustment account is moved back into it here: Dr acquisition / Cr adjustment for a net gain,
    * the other way round for a net loss. The net asset does not change and nothing reaches profit or loss; whether fair value is reversed to cost on exit

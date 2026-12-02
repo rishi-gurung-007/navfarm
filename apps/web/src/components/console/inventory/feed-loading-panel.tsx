@@ -7,12 +7,13 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
 import { useLanguage } from '@/hooks/useLanguage';
 import { showToast } from '@/components/ui/toast';
-import { unwrap } from './feed-format';
+import { addDaysIso, todayIso, unwrap } from './feed-format';
 import { RecordLink, itemHref, locationHref } from './feed-requisition-header';
 import { LOADING_STATUS_LABEL, labelOf } from './requisition-labels';
 import { formatDateShort, formatStampShort } from '@/utils/date-short';
 import { requisitionHref } from './transfer-source-links';
 import { Dialog } from '@/components/ui/dialog';
+import { DateInput } from '@/components/ui/date-input';
 
 type LoadingSheet = {
   loading_sheet_id: string;
@@ -59,6 +60,11 @@ type LoadingSheet = {
   dispatch_notification_message?: string | null;
   dispatch_notification_at?: string | null;
   estimated_arrival_at?: string | null;
+  /** Plan 2026-11-26-feed-send-rest-later, Task 5/6. */
+  consolidation_line_id?: string;
+  part_no?: number;
+  production_date?: string | null;
+  outstanding_kg?: string | number;
 };
 type CompartmentDraft = {
   compartmentId?: string;
@@ -109,6 +115,58 @@ export function FeedLoadingPanel() {
   const [eta, setEta] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<Record<string, Draft>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Plan 2026-11-26-feed-send-rest-later, Task 5/6: "Send the rest" of a mill-approved line.
+  const [restId, setRestId] = useState<string | null>(null);
+  const [restDate, setRestDate] = useState(todayIso());
+  const [restSaving, setRestSaving] = useState(false);
+  const hasOpenPart = (row: LoadingSheet) =>
+    rows.some(
+      (candidate) =>
+        candidate.consolidation_line_id === row.consolidation_line_id &&
+        (candidate.status === 'DRAFT' || candidate.status === 'LOADED'),
+    );
+  const partsOfLine = (row: LoadingSheet) =>
+    rows.filter(
+      (candidate) =>
+        candidate.consolidation_line_id === row.consolidation_line_id &&
+        candidate.status !== 'CANCELLED',
+    );
+  // Offered once per line, on its latest part.
+  const isLatestPart = (row: LoadingSheet) =>
+    partsOfLine(row).every(
+      (candidate) => (candidate.part_no ?? 1) <= (row.part_no ?? 1),
+    );
+  const canSendRest = (row: LoadingSheet) =>
+    (row.status === 'DISPATCHED' || row.status === 'RECEIVED') &&
+    Number(row.outstanding_kg ?? 0) > 0 &&
+    isLatestPart(row) &&
+    !hasOpenPart(row);
+  /** The rest is produced after the line's last part (the API refuses that day): the later of today and the day after. */
+  const restDefaultDate = (row: LoadingSheet) => {
+    const latest = partsOfLine(row)
+      .map((candidate) => String(candidate.production_date ?? '').slice(0, 10))
+      .reduce((max, d) => (d > max ? d : max), '');
+    const today = todayIso();
+    if (!latest) return today;
+    const next = addDaysIso(latest, 1);
+    return next > today ? next : today;
+  };
+  const scheduleRest = async () => {
+    if (!restId) return;
+    setRestSaving(true);
+    try {
+      await api.post(`/feed-requisition/loading-sheets/${restId}/rest`, {
+        productionDate: restDate,
+      });
+      showToast.success(t('flsSendRestDone'));
+      setRestId(null);
+      await load();
+    } catch (err: any) {
+      showToast.error(err?.message || t('flsSendRestFailed'));
+    } finally {
+      setRestSaving(false);
+    }
+  };
   const [openId] = useState(() => deepLinkIdFor('loading-instructions'));
   const openRow = useRef<HTMLTableRowElement | null>(null);
   const valuesOf = (row: LoadingSheet): Draft =>
@@ -246,6 +304,21 @@ export function FeedLoadingPanel() {
                         code={row.loading_sheet_no}
                         href={loadingSheetHref(row.loading_sheet_id)}
                       />
+                      {(row.part_no ?? 1) > 1 && (
+                        <span className="ml-1 text-xs font-normal text-(--text-secondary)">
+                          {t('flsPartNo', { no: row.part_no ?? 1 })}
+                        </span>
+                      )}
+                      {Number(row.outstanding_kg ?? 0) > 0 && (
+                        <div className="text-xs font-normal text-(--text-secondary)">
+                          {t('flsOwed', {
+                            kg: Number(row.outstanding_kg).toLocaleString(
+                              'en-US',
+                              { maximumFractionDigits: 2 },
+                            ),
+                          })}
+                        </div>
+                      )}
                       <div className="max-w-56 whitespace-normal text-xs font-normal text-(--text-secondary)">
                         {row.transfer_no ? (
                           <RecordLink
@@ -486,6 +559,18 @@ export function FeedLoadingPanel() {
                             {t('flsDispatch')}
                           </Button>
                         )}
+                        {canSendRest(row) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setRestDate(restDefaultDate(row));
+                              setRestId(row.loading_sheet_id);
+                            }}
+                          >
+                            {t('flsSendRest')}
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -645,6 +730,40 @@ export function FeedLoadingPanel() {
             </Dialog>
           );
         })()}
+      {restId && (
+        <Dialog
+          open
+          onClose={() => !restSaving && setRestId(null)}
+          title={t('flsSendRest')}
+          footer={
+            <>
+              <Button
+                variant="outline"
+                onClick={() => setRestId(null)}
+                disabled={restSaving}
+              >
+                {t('cancel')}
+              </Button>
+              <Button onClick={scheduleRest} disabled={restSaving}>
+                {t('flsSendRestConfirm')}
+              </Button>
+            </>
+          }
+        >
+          <label
+            htmlFor="fls-rest-date"
+            className="text-xs text-(--text-secondary)"
+          >
+            {t('flsSendRestDate')}
+          </label>
+          <DateInput
+            id="fls-rest-date"
+            className="nf-input-sm mt-1 h-9 w-full"
+            value={restDate}
+            onChange={(event) => setRestDate(event.target.value)}
+          />
+        </Dialog>
+      )}
     </div>
   );
 }

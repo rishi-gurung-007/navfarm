@@ -46,6 +46,11 @@ describe("FeedConsolidationsPanel", () => {
     const lines = await screen.findByRole("table", { name: "fcsLinesLabel" });
     expect(screen.getByText("Feed Mill Manager One")).toBeTruthy();
     const cell = within(lines);
+    // Rishi, 25 Nov: requested beside approved, release links next; mill capacity figures after.
+    const headers = cell.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toEqual(["Requisition", "Farm", "Destination", "Item", "Requested", "Approved", "Reason", "Transfer", "LoadingSheet", "Capacity", "DietTotal", "Bin"].map((k) => `fcsCol${k}`));
+    const values = cell.getAllByRole("cell").map((c) => c.textContent);
+    expect(values.slice(4)).toEqual(["6,000 KG", "6,000 KG", "fcsNoAdjustment", "TO-0001", "LOAD-REQ-MUL100-2026-00001-10000", "150,000", "9,000 KG", "MILL-001/BIN-001Bin 1"]);
     expect(cell.getByText("fcdDiet:8")).toBeTruthy();
     expect(cell.getByText("150,000")).toBeTruthy();
     expect(cell.getByText("9,000 KG")).toBeTruthy();
@@ -85,5 +90,29 @@ describe("FeedConsolidationsPanel", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/feed-requisition/consolidations/cons-1/review", {}));
     await waitFor(() => expect(screen.queryByRole("button", { name: "fcsMarkReviewed" })).toBeNull());
     expect(screen.getByRole("button", { name: "fcsFinalize" })).toBeTruthy();
+  });
+});
+
+// Plan 2026-11-26-feed-send-rest-later, Task 5/6: what the mill still owes, oldest first.
+describe("FeedConsolidationsPanel Still owed", () => {
+  const owed = [
+    { requisition_id: "req-b", req_no: "REQ-B", farm_code: "MUL100", silo_code: "MDS-DS1", item_code: "FEED000010", mill_approved_kg: 3000, sent_kg: 1000, outstanding_kg: 2000, first_production_date: "2026-11-28", open_part: null },
+    { requisition_id: "req-a", req_no: "REQ-A", farm_code: "MUL100", silo_code: "MDS-DS1", item_code: "FEED000010", mill_approved_kg: 3000, sent_kg: 2000, outstanding_kg: 1000, first_production_date: "2026-11-29", open_part: { loading_sheet_id: "ls-2", loading_sheet_no: "LOAD-REQ-A-10000-2", production_date: "2026-11-30", status: "DRAFT" } },
+  ];
+  beforeEach(() => {
+    jest.clearAllMocks();
+    window.history.replaceState({}, "", "/inventory/feed-forecast?tab=mill-consolidation");
+    (api.get as jest.Mock).mockImplementation(async (url: string) => {
+      if (url.includes("/consolidations/outstanding")) return { data: owed };
+      if (url.includes("/consolidations/cons-1")) return { data: detail };
+      return { data: [listRow] };
+    });
+  });
+
+  it("renders the Still owed rows in the order the API returns them", async () => {
+    render(<FeedConsolidationsPanel />);
+    const table = await screen.findByRole("table", { name: "fcsOwedLabel" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((row) => within(row).getAllByRole("cell")[0].textContent)).toEqual(["REQ-B", "REQ-A"]);
   });
 });

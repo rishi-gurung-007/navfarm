@@ -1854,14 +1854,49 @@
       "idx": 264,
       "version": "5",
       "when": 1795305600000,
-      "tag": "0267_fair_value_dressing_pct",
+      "tag": "0267_feed_loading_parts",
       "breakpoints": true
     },
     {
       "idx": 265,
       "version": "5",
       "when": 1795392000000,
-      "tag": "0268_fair_value_adjustment_account",
+      "tag": "0268_feed_daily_order_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 266,
+      "version": "5",
+      "when": 1795478400000,
+      "tag": "0269_fair_value_dressing_pct",
+      "breakpoints": true
+    },
+    {
+      "idx": 267,
+      "version": "5",
+      "when": 1795564800000,
+      "tag": "0270_fair_value_adjustment_account",
+      "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "5",
+      "when": 1795651200000,
+      "tag": "0271_logistics_costs",
+      "breakpoints": true
+    },
+    {
+      "idx": 269,
+      "version": "5",
+      "when": 1795737600000,
+      "tag": "0272_logistics_maintenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 270,
+      "version": "5",
+      "when": 1795824000000,
+      "tag": "0273_logistics_alerts",
       "breakpoints": true
     }
   ]

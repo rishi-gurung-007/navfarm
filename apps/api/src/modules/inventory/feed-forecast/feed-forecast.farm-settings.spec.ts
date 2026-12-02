@@ -18,7 +18,7 @@ describe('FeedForecastService.listFarmSettings (D32)', () => {
   const rows = [{
     farm_id: 'f-vil', code: 'VIL100', name: 'Villa Franca', company_id: 'co-1', company_name: 'Colcom Piggery',
   }];
-  const overrideRows = [{ farm_id: 'f-vil', safety_stock_kg: null, bag_size_kg: null, bulk_multiple_kg: '6000.00', truck_target_kg: '28000.00', production_weekday: 3 }];
+  const overrideRows = [{ farm_id: 'f-vil', safety_stock_kg: null, bag_size_kg: null, bulk_multiple_kg: '6000.00', truck_target_kg: '28000.00', production_weekday: 3, daily_order_limit_kg: '12000.00' }];
   // The answers are queued: the farms first, then the override rows.
   const answers: unknown[][] = [];
   const chain: any = { from: () => chain, leftJoin: () => chain, where: (w: unknown) => { wheres.push(w); return chain; },
@@ -35,7 +35,7 @@ describe('FeedForecastService.listFarmSettings (D32)', () => {
     const list = await new FeedForecastService(cls, {} as any, { log: jest.fn() } as any, { currentItems: jest.fn(async () => new Map()) } as any, FEED_SETTINGS_STUB).listFarmSettings('tenant-1', 'TENANT_ADMIN');
     expect(list).toEqual([{
       farmId: 'f-vil', code: 'VIL100', name: 'Villa Franca', companyId: 'co-1', companyName: 'Colcom Piggery',
-      settings: { safetyStockKg: null, bagSizeKg: null, bulkMultipleKg: 6000, truckTargetKg: 28000, productionWeekday: 3 },
+      settings: { safetyStockKg: null, bagSizeKg: null, bulkMultipleKg: 6000, truckTargetKg: 28000, productionWeekday: 3, dailyOrderLimitKg: 12000 },
     }]);
     const q = dialect.sqlToQuery(wheres[0] as any);
     expect(q.sql).toContain('`location_master`.`location_type` = ?');

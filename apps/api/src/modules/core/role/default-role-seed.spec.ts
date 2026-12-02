@@ -92,6 +92,14 @@ describe('seedDefaultCompanyRoles', () => {
       can_approve: true,
     });
 
+    // Finance approves logistics rates and trip vouchers; Head of Farm is granted to no starter role.
+    expect(accountantPerms.find((p) => p.module_code === 'LOGISTICS' && p.resource === 'COST_APPROVAL')).toMatchObject({
+      can_view: true,
+      can_create: false,
+      can_approve: true,
+    });
+    expect(insertedPermissions.some((p) => p.resource === 'HOF_APPROVAL')).toBe(false);
+
     const accountantStockCount = accountantPerms.find(
       (p) => p.module_code === 'INVENTORY' && p.resource === 'STOCK_COUNT',
     );

@@ -114,6 +114,9 @@ export class StockTransferController {
     if (await this.requisitions().shipFromTransfer(id, dto, tenantId, req.user)) {
       return { success: true, message: 'Transfer Order shipped successfully. Stock is now in transit.', data: await this.stockTransferService.findOne(id) };
     }
+    // Not a Store requisition's. A feed requisition's transfer is not found above and must not ship here: it would go out with no
+    // loading sheet (P1 follow-up I1; plan 2026-11-26-feed-send-rest-later review).
+    await this.stockTransferService.assertNotRequisitionTransfer(id, tenantId);
     const result = await this.stockTransferService.ship(id, dto, tenantId, req.user);
     return { success: true, message: 'Transfer Order shipped successfully. Stock is now in transit.', data: result };
   }
@@ -128,6 +131,7 @@ export class StockTransferController {
     if (await this.requisitions().receiveFromTransfer(id, dto, tenantId, req.user)) {
       return { success: true, message: 'Transfer Order received successfully into destination location.', data: await this.stockTransferService.findOne(id) };
     }
+    await this.stockTransferService.assertNotRequisitionTransfer(id, tenantId);
     const result = await this.stockTransferService.receive(id, dto, tenantId, req.user);
     return { success: true, message: 'Transfer Order received successfully into destination location.', data: result };
   }

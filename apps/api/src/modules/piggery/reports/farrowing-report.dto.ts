@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsDateString,
@@ -61,6 +61,17 @@ export class FarrowingReportQueryDto {
   @IsOptional()
   @IsUUID()
   sowId?: string;
+}
+
+/** The report's filters for one batch's dialog: the batch is required. */
+export class FarrowingBatchDetailQueryDto extends OmitType(
+  FarrowingReportQueryDto,
+  ['batchId'] as const,
+) {
+  @ApiProperty({ description: 'Sow batch UUID' })
+  @IsUUID()
+  @IsNotEmpty()
+  batchId: string;
 }
 
 export class FarrowingReportFiltersQueryDto {
