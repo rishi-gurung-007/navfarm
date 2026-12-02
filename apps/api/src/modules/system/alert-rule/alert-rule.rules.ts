@@ -16,7 +16,7 @@ export const EVENT_TYPES = [
   'VEHICLE_DOC_EXPIRY', 'SERVICE_DUE_SOON', 'SERVICE_OVERDUE', 'WORK_ORDER_LATE', 'POD_OVERDUE', 'TRIP_NOT_LEFT',
 ] as const;
 /** Logistics Phase 6: raised once each by the logistics alert scan; the rule only says who is told and at what threshold. */
-const LOGISTICS_EVENTS: readonly string[] = ['VEHICLE_DOC_EXPIRY', 'SERVICE_DUE_SOON', 'SERVICE_OVERDUE', 'WORK_ORDER_LATE', 'POD_OVERDUE', 'TRIP_NOT_LEFT'];
+export const LOGISTICS_EVENTS = ['VEHICLE_DOC_EXPIRY', 'SERVICE_DUE_SOON', 'SERVICE_OVERDUE', 'WORK_ORDER_LATE', 'POD_OVERDUE', 'TRIP_NOT_LEFT'] as const;
 export type AlertEventType = (typeof EVENT_TYPES)[number];
 /** W5A: SHORTFALL, NOT_DRAFTED and TRUCK_TARGET read the silo statuses (Engine rows 60-62); AUTO_DRAFTED, STOCK_TAKE_DUE and CHANGEOVER are pushed. */
 
@@ -129,7 +129,7 @@ export function alertRuleProblems(rule: AlertRuleShape): string[] {
   if (!(FREQUENCIES as readonly string[]).includes(rule.frequency)) {
     problems.push(`Frequency ${rule.frequency} is not one of ${FREQUENCIES.join(', ')}.`);
   }
-  if (LOGISTICS_EVENTS.includes(event) && rule.frequency !== 'ONCE') {
+  if ((LOGISTICS_EVENTS as readonly string[]).includes(event) && rule.frequency !== 'ONCE') {
     problems.push(`Logistics alerts are raised once; ${event} takes frequency ONCE.`);
   }
   if (rule.frequency === 'ESCALATING') {
