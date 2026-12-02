@@ -234,6 +234,14 @@ export function bioEventCondition(columns: BioColumns, event: BioEvent): SQL {
   }
 }
 
+/**
+ * The rows that take an animal out of the herd: a death, or a sale, cull, slaughter or other disposal. A costing run reads them to leave alone an animal whose
+ * value was settled in her exit; MORTALITY alone missed every exit that was not a death.
+ */
+export function animalExitCondition(columns: BioColumns): SQL {
+  return inArray(columns.document_type, [D.MORTALITY, D.ANIMAL_DISPOSAL, D.BATCH_DISPOSAL, D.SLAUGHTER_DISPATCH]);
+}
+
 /** The condition for any of several events. */
 export function bioEventsCondition(columns: BioColumns, events: readonly BioEvent[]): SQL {
   const parts = events.map((event) => bioEventCondition(columns, event));

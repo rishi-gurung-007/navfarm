@@ -2449,12 +2449,30 @@ describe('AnimalService', () => {
               ]),
             }),
           }),
+        })
+        // Her parity history: not a female on the register here, so no services are read.
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([]) }),
+        })
+        // Her stage history: one move into Quarantine on 1 Jan.
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            innerJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({
+                orderBy: jest.fn().mockResolvedValue([
+                  { animal_id: 'a-1', event_date: '2026-01-01', stage_code: 'QUARANTINE', stage_name: 'Quarantine' },
+                ]),
+              }),
+            }),
+          }),
         });
 
       const entries = await service.getBioAssetLedger('a-1');
       expect(entries).toHaveLength(2);
       expect(entries[0].entry_type).toBe('ACQUISITION');
       expect(entries[1].entry_type).toBe('DISPOSAL');
+      // Each posting says the stage she was in on its date; no parity for an animal that is not a female.
+      expect(entries.map((e: any) => [e.parity_number, e.stage_name])).toEqual([[null, 'Quarantine'], [null, 'Quarantine']]);
     });
   });
 

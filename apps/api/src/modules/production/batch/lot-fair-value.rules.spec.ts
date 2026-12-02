@@ -68,6 +68,13 @@ describe('lotFairValueLine (BBP-2 S.NO.6: cost to week 17, fair value from week 
     expect(lotFairValueLine(input({ already_run: true })).skip_reason).toBe('ALREADY_RUN');
     expect(lotFairValueLine(input({ carrying_value: 600 })).skip_reason).toBe('NO_CHANGE');
   });
+
+  it('runs nothing behind a later month already run (WIP recognised or fair value posted), whatever the item\'s method', () => {
+    expect(lotFairValueLine(input({ later_run: '2026-07-31' }))).toMatchObject({ status: 'SKIPPED', skip_reason: 'LATER_RUN', adjustment: 0, fair_value: null });
+    // the run recognises WIP for a lot not valued at fair value too, so the later run is the reason given for it
+    expect(lotFairValueLine(input({ later_run: '2026-07-31', item_method: null })).skip_reason).toBe('LATER_RUN');
+    expect(lotFairValueLine(input({ later_run: null })).status).toBe('ADJUST');
+  });
 });
 
 describe('isCurrentBioLot', () => {

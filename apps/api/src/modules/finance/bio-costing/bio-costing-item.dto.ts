@@ -10,7 +10,8 @@ export class CreateItemFairValueRateDto {
   @ApiProperty({ description: 'Expected (CDM) weight, kg' }) @Type(() => Number) @IsNumber() @Min(0.001) expected_weight_kg: number;
   @ApiProperty({ description: 'Unit price per kg' }) @Type(() => Number) @IsNumber() @Min(0.000001) price_per_kg: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() cdm_based?: boolean;
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) costs_to_sell_pct?: number;
+  // Above 100% the costs to sell exceed the price, and the fair value goes below nil.
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(100) costs_to_sell_pct?: number;
   @ApiPropertyOptional({ description: 'CDM = live weight x this %; only on a CDM-based rate, whose expected weight is then the live weight' })
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01) @Max(100) dressing_pct?: number;
 }

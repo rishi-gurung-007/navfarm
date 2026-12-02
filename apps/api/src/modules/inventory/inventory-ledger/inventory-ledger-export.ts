@@ -35,6 +35,10 @@ export interface LedgerExportRow {
   warehouse_name: string | null;
   created_by: string | null;
   created_at: string | Date | null;
+  /** The parity of the animals that took the entry on its date (P0, P1, ...), 'Mixed' when they differ, blank when none has one. */
+  parity?: string | null;
+  /** The stage they were in on its date, the same way. */
+  stage?: string | null;
 }
 
 type ColumnKind = 'text' | 'number' | 'date' | 'datetime';
@@ -69,6 +73,8 @@ export const LEDGER_EXPORT_COLUMNS: LedgerExportColumn[] = [
   { key: 'serial_no', header: 'Serial No.', kind: 'text', width: 24 },
   { key: 'expiry_date', header: 'Expiry Date', kind: 'date', width: 14 },
   { key: 'batch_no', header: 'Batch No.', kind: 'text', width: 16 },
+  { key: 'parity', header: 'Parity', kind: 'text', width: 10 },
+  { key: 'stage', header: 'Stage', kind: 'text', width: 16 },
   { key: 'warehouse_code', header: 'Location Code', kind: 'text', width: 18 },
   { key: 'warehouse_name', header: 'Location', kind: 'text', width: 26 },
   { key: 'location_code', header: 'Batch Location Code', kind: 'text', width: 20 },

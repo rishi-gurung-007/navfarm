@@ -7,7 +7,7 @@
 import { addDays, daysBetween, fairValuePerHead, pickRate, pricedWeightKg, type FairValueRate, type Period } from '../../finance/bio-costing/bio-costing.engine';
 import { costingStartDate } from '../../finance/bio-costing/bio-costing.rules';
 
-export type LotSkip = 'NOT_FAIR_VALUE_ITEM' | 'NO_HEAD' | 'NOT_STARTED' | 'NO_RATE' | 'NO_CHANGE' | 'ALREADY_RUN';
+export type LotSkip = 'LATER_RUN' | 'NOT_FAIR_VALUE_ITEM' | 'NO_HEAD' | 'NOT_STARTED' | 'NO_RATE' | 'NO_CHANGE' | 'ALREADY_RUN';
 
 export interface LotRate extends FairValueRate {
   farm_id: string | null;
@@ -24,12 +24,15 @@ export interface LotFairValueInput {
   /** The lot's birth: the date it was made (the farrowing date for a litter's lot). */
   start_date: string;
   farm_id: string | null;
+  /** The head and carrying value at the period's end, not today's. */
   head: number;
   carrying_value: number;
   period: Period;
   rates: LotRate[];
   /** A fair value already posted to this lot inside the period. */
   already_run: boolean;
+  /** The date of a later month's run of this lot (its WIP recognised or its fair value posted), if any: the period is not run behind it. */
+  later_run?: string | null;
 }
 
 export interface LotFairValueLine {
@@ -58,6 +61,9 @@ export function lotFairValueLine(i: LotFairValueInput): LotFairValueLine {
   const base = { age_weeks: ageWeeks, starts_on: null as string | null, carrying_value: r4(i.carrying_value), fair_value: null, adjustment: 0, fair_value_per_head: null, rate: null };
   const skip = (reason: LotSkip, extra: Partial<LotFairValueLine> = {}): LotFairValueLine => ({ ...base, status: 'SKIPPED', skip_reason: reason, ...extra });
 
+  // First, as the run recognises WIP for a lot whatever its item's method: a later month's run already recognised this month's WIP, and its valuation stands
+  // in the carrying value.
+  if (i.later_run) return skip('LATER_RUN');
   if (i.item_method !== 'FAIR_VALUE') return skip('NOT_FAIR_VALUE_ITEM');
   if (!(i.head > 0)) return skip('NO_HEAD');
   // The same start the animals' runs use: birth plus the item's start age. A lot is "born" on the day it was made.

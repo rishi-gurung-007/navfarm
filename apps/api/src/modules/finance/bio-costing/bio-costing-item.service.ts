@@ -51,6 +51,15 @@ export class BioCostingItemService {
     if (dto.dressing_pct != null && !dto.cdm_based) {
       throw new BadRequestException('A dressing % converts live weight to CDM, so it needs a CDM-based rate. Tick CDM based, or leave the dressing % empty.');
     }
+    // One rate per farm, age band and date: with two, which one valued the herd depended on the order the database returned them in.
+    const R = schema.itemFairValueRate;
+    const [twin] = await this.db.select({ id: R.rate_id }).from(R).where(and(
+      eq(R.item_id, itemId), dto.farm_id ? eq(R.farm_id, dto.farm_id) : isNull(R.farm_id), eq(R.age_week_from, dto.age_week_from ?? 0), eq(R.effective_from, dto.effective_from.slice(0, 10)))).limit(1);
+    if (twin) {
+      throw new BadRequestException(
+        `${item.item_code} already has a rate for ${dto.farm_id ? 'this farm' : 'every farm'} from week ${dto.age_week_from ?? 0}, effective ${dto.effective_from.slice(0, 10)}. A rate is not edited: enter the correction with a later effective date.`,
+      );
+    }
     const rate_id = randomUUID();
     await this.db.insert(schema.itemFairValueRate).values({
       rate_id, item_id: itemId, farm_id: dto.farm_id ?? null, age_week_from: dto.age_week_from ?? 0, effective_from: dto.effective_from,

@@ -75,7 +75,7 @@ export interface AnimalFacts {
   costing_start_date: string | null;
   is_active: boolean;
   disposal_date: string | null;
-  /** The first day her exit (a death or write-off) was written to her ledger after the period being run, if it was. Her value was settled in it. */
+  /** The first day her exit (a death, sale, cull, slaughter or other disposal) was written to her ledger after the period being run, if it was. Her value was settled in it. */
   exit_date?: string | null;
 }
 
@@ -231,9 +231,11 @@ export function fairValuePerHead(rate: FairValueRate): number {
 export function fairValueLine(i: FairValueInput): RunLine {
   const { animal: a, period } = i;
   const bv = i.bookValueBefore;
-  if (!a.is_active && (!a.disposal_date || a.disposal_date <= period.start)) return skip('NOT_ACTIVE', bv);
-  // Her exit is already on the books at the value she had when she left, which has this period's amortisation inside it (the loss is larger by that
-  // much). Charging the period now would post after the exit and take her below nil, so it is settled in the exit.
+  // Fair value is measured on what is held at the period's end (IAS 41.12). An animal that left inside the period is not held: her exit settled her
+  // value, and measuring her at the end put a value back on an animal that is gone (a gilt dead on the 15th went from nil to her full fair value).
+  if (!a.is_active && (!a.disposal_date || a.disposal_date <= period.end)) return skip('NOT_ACTIVE', bv);
+  // One that left after the period's end: her exit is already on the books at the value she had when she left, so a valuation posted behind it would
+  // stay on an animal that is gone. It is settled in the exit.
   if (a.exit_date && a.exit_date > period.end) return skip('LEFT_AFTER_PERIOD', bv);
   if (!a.costing_start_date) return skip('NO_AGE', bv);
   const common = { costing_start_date: a.costing_start_date };

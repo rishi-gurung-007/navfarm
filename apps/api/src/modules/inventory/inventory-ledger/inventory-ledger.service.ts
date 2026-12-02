@@ -35,6 +35,8 @@ import {
   LEDGER_EXPORT_MAX_ROWS,
 } from './inventory-ledger-export';
 import { alias } from 'drizzle-orm/mysql-core';
+import { loadPostingContext } from '../../piggery/animal/animal-posting-context';
+import { parityLabel } from '../../piggery/animal/animal-parity-expense';
 import {
   QueryInventoryLedgerDto,
   QueryStockBalanceDto,
@@ -1475,8 +1477,8 @@ export class InventoryLedgerService {
           ]
         : [];
 
-    // Which animals took the stock, and each one's share of the quantity and the cost.
-    const animals = await this.db
+    // Which animals took the stock, and each one's share of the quantity and the cost, with her parity and stage on the entry's date.
+    const animalRows = await this.db
       .select({
         animal_id: schema.batchTransaction.animal_id,
         animal_code: schema.animalRegister.animal_code,
@@ -1489,6 +1491,18 @@ export class InventoryLedgerService {
         eq(schema.animalRegister.animal_id, schema.batchTransaction.animal_id),
       )
       .where(eq(schema.batchTransaction.ledger_id, ledgerId));
+    const animalIds = animalRows.map((a) => a.animal_id).filter((id): id is string => !!id);
+    const context = animalIds.length
+      ? await loadPostingContext(this.db, animalIds, new Date().toISOString().slice(0, 10))
+      : null;
+    const animals = animalRows.map((a) => {
+      const tag = context?.tag(a.animal_id, entry.posting_date);
+      return {
+        ...a,
+        parity: parityLabel(tag?.parity_number),
+        stage: tag?.stage_name ?? null,
+      };
+    });
 
     // The QC inspection that released this stock (goods receipt, transfer receipt or semen collection of a QC-required item).
     const qcCols = {
@@ -1925,7 +1939,7 @@ export class InventoryLedgerService {
     const limit = query.limit || 50;
     const offset = query.offset || 0;
 
-    return this.db
+    const rows = await this.db
       .select({
         ...getTableColumns(schema.inventoryLedger),
         // How many lots the entry issued from, when it names them as lines rather than on the entry itself.
@@ -1942,6 +1956,42 @@ export class InventoryLedgerService {
       .orderBy(...this.listOrder(query))
       .limit(limit)
       .offset(offset);
+    return this.withAnimalParity(rows);
+  }
+
+  /**
+   * Each entry with the parity and stage of the animals that took it, on its posting date (`parity`, `stage`): the value when they all share it,
+   * 'Mixed' when a feed issue fed animals at different parities or stages, null when no animal took it (a receipt, a transfer) or none has one
+   * (parity is a sow's). The parity rule is in piggery/animal/animal-parity-expense.ts.
+   */
+  private async withAnimalParity<R extends { ledger_id: string; posting_date: unknown }>(
+    rows: R[],
+  ): Promise<Array<R & { parity: string | null; stage: string | null }>> {
+    if (rows.length === 0) return [];
+    const animalsOf = new Map<string, string[]>();
+    const ledgerIds = [...new Set(rows.map((r) => r.ledger_id))];
+    for (let i = 0; i < ledgerIds.length; i += 1000) {
+      const links = await this.db
+        .selectDistinct({
+          ledger_id: schema.batchTransaction.ledger_id,
+          animal_id: schema.batchTransaction.animal_id,
+        })
+        .from(schema.batchTransaction)
+        .where(
+          and(
+            inArray(schema.batchTransaction.ledger_id, ledgerIds.slice(i, i + 1000)),
+            isNotNull(schema.batchTransaction.animal_id),
+          ),
+        );
+      for (const l of links) {
+        if (!l.ledger_id || !l.animal_id) continue;
+        animalsOf.set(l.ledger_id, [...(animalsOf.get(l.ledger_id) ?? []), l.animal_id]);
+      }
+    }
+    const animalIds = [...new Set([...animalsOf.values()].flat())];
+    if (animalIds.length === 0) return rows.map((r) => ({ ...r, parity: null, stage: null }));
+    const context = await loadPostingContext(this.db, animalIds, new Date().toISOString().slice(0, 10));
+    return rows.map((r) => ({ ...r, ...context.shared(animalsOf.get(r.ledger_id) ?? [], r.posting_date) }));
   }
 
   /**
@@ -2027,9 +2077,9 @@ export class InventoryLedgerService {
 
     const truncated = rows.length > LEDGER_EXPORT_MAX_ROWS;
     return {
-      rows: (truncated
-        ? rows.slice(0, LEDGER_EXPORT_MAX_ROWS)
-        : rows) as LedgerExportRow[],
+      rows: (await this.withAnimalParity(
+        truncated ? rows.slice(0, LEDGER_EXPORT_MAX_ROWS) : rows,
+      )) as LedgerExportRow[],
       truncated,
     };
   }

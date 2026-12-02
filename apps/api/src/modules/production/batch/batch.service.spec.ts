@@ -4263,6 +4263,7 @@ describe('BatchService', () => {
 
     it('posts BIO_FAIR_VALUE with reverseDirection for fair value loss', async () => {
       jest.spyOn(service, 'findOne').mockResolvedValue(matureBioBatch as any);
+      jest.spyOn(service, 'herdStandingAt').mockResolvedValue({ head: 10, carrying_value: 40000, later_fair_value: null });
 
       const mockGlService = {
         postBatchCostEntry: jest.fn().mockResolvedValue({ journal_id: 'j-1' }),
@@ -4386,8 +4387,11 @@ describe('BatchService', () => {
       costing_method: 'BIO_ASSET',
       input_lines: [{ item_id: 'item-piglet' }],
     };
-    const prime = (st: Record<string, unknown>, amortizationRuns?: number) => {
+    const prime = (st: Record<string, unknown>, amortizationRuns?: number, standing?: { head: number; carrying_value: number; later_fair_value: string | null }) => {
       jest.spyOn(service, 'findOne').mockResolvedValue(bioBatch as any);
+      jest.spyOn(service, 'herdStandingAt').mockResolvedValue(
+        standing ?? { head: Number(st.current_quantity), carrying_value: Number(st.nca_book_value), later_fair_value: null },
+      );
       const gl = {
         postBatchCostEntry: jest.fn().mockResolvedValue({ journal_id: 'j-1' }),
       };
@@ -4517,6 +4521,46 @@ describe('BatchService', () => {
           'tenant-123',
         ),
       ).rejects.toThrow(/negative/);
+      expect(gl.postBatchCostEntry).not.toHaveBeenCalled();
+    });
+
+    it('measures a back-dated valuation on the herd as it stood that day, not today: 10 head carried at 55 on 31 Oct, though today it is 8 head at 74', async () => {
+      jest.spyOn(service as any, 'prematureAssetAccount').mockResolvedValue('acc-lot');
+      const { gl, inserted } = prime(
+        { state_id: 's', batch_id: 'batch-1', stage: 'PREMATURE', current_quantity: '8.0000', nca_book_value: '74.0000' },
+        undefined,
+        { head: 10, carrying_value: 55, later_fair_value: null },
+      );
+      await service.recordFairValue('batch-1', { fair_value_per_unit: 45, posting_date: '2026-10-31' }, 'tenant-123');
+      // 10 x 45 = 450 against 55: a gain of 395 (today's figures made it 8 x 45 - 74 = 286)
+      expect(gl.postBatchCostEntry).toHaveBeenCalledWith(expect.objectContaining({ amount: 395, reverseDirection: false, postingDate: '2026-10-31' }));
+      const set = (mockDbUpdate.mock.results[0].value.set as jest.Mock).mock.calls[0][0];
+      expect(Number(set.nca_book_value)).toBe(469); // today's 74 + 395: what came after 31 Oct stays on top
+      expect(inserted[0]).toMatchObject({ quantity: '10', cost_amount: '395', cost_amount_each_unit: '45', posting_date: '2026-10-31' });
+    });
+
+    it('refuses a valuation behind a later one, posting nothing: September after October would overwrite October in the carrying value', async () => {
+      const { gl, inserted } = prime(
+        { state_id: 's', batch_id: 'batch-1', stage: 'PREMATURE', current_quantity: '10.0000', nca_book_value: '450.0000' },
+        undefined,
+        { head: 10, carrying_value: 55, later_fair_value: '2026-10-31' },
+      );
+      await expect(
+        service.recordFairValue('batch-1', { fair_value_per_unit: 60, posting_date: '2026-09-30' }, 'tenant-123'),
+      ).rejects.toThrow(/revalued on 2026-10-31, after 2026-09-30/);
+      expect(gl.postBatchCostEntry).not.toHaveBeenCalled();
+      expect(inserted).toEqual([]);
+    });
+
+    it('refuses a date on which the herd held no animals', async () => {
+      const { gl } = prime(
+        { state_id: 's', batch_id: 'batch-1', stage: 'PREMATURE', current_quantity: '10.0000', nca_book_value: '100.0000' },
+        undefined,
+        { head: 0, carrying_value: 0, later_fair_value: null },
+      );
+      await expect(
+        service.recordFairValue('batch-1', { fair_value_per_unit: 60, posting_date: '2026-09-30' }, 'tenant-123'),
+      ).rejects.toThrow(/No animals were in this herd on 2026-09-30/);
       expect(gl.postBatchCostEntry).not.toHaveBeenCalled();
     });
   });

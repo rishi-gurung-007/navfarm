@@ -957,7 +957,11 @@ export default function OperationalBatchDataEntry() {
         if (npd) {
           setNextPendingDate(npd);
           if (!userPickedDateRef.current && selectedDate !== npd && !autoAdvancedDatesRef.current.has(`${selectedBatchId}|${npd}`)) {
+            // Go straight to the pending date and stop: this response is for the wrong day, and the date change
+            // reloads. Carrying on let the "day is locked, go to the day after" rules below override this with +1 day,
+            // walking a switched-to batch forward one reload at a time (119 of them for a long-posted batch).
             setSelectedDate(npd);
+            return;
           }
         }
 

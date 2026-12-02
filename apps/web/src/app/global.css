@@ -1646,61 +1646,78 @@ input.nf-embedded-input:not([type='checkbox']):not([type='radio']):not([type='su
   }
 }
 
-/* Language selector — hover/focus in CSS so opening the native dropdown can't
-   strand a hover colour on the control (see language-selector.tsx). */
+/* Language selector — a transparent pill with a globe on the left and one
+   chevron on the right (see language-selector.tsx).
+
+   The trigger is the shared searchable <Select>'s button, which carries
+   `nf-input nf-select` and writes background, border and text colour inline.
+   Left alone that gave the pill an opaque input fill painted over the globe,
+   a second chevron from `.nf-select`'s background image beside this one, and
+   `.nf-select`'s right padding. The colours therefore travel as custom
+   properties: the component passes `var(--nf-lang-*)` as the inline style and
+   the states below only change the variables, so hover, open and focus still
+   work without `!important`. */
 .nf-lang {
+  --nf-lang-bg: transparent;
+  --nf-lang-border: var(--border);
+  --nf-lang-fg: var(--text-secondary);
+  --nf-lang-icon: var(--text-muted);
   position: relative;
   display: inline-flex;
   align-items: center;
+}
+.nf-lang:hover,
+.nf-lang:has(.nf-lang-select[aria-expanded='true']) {
+  --nf-lang-border: var(--border-strong);
+  --nf-lang-fg: var(--text-primary);
+  --nf-lang-icon: var(--text-secondary);
 }
 .nf-lang-icon,
 .nf-lang-chevron {
   position: absolute;
   top: 50%;
+  /* Above the trigger: the popover anchor that holds it is positioned and
+     comes later in the DOM, so without this it paints over the icons. */
+  z-index: 1;
   transform: translateY(-50%);
   pointer-events: none;
-  color: var(--text-muted);
-  transition: color 150ms ease;
+  color: var(--nf-lang-icon);
+  transition:
+    color 150ms ease,
+    transform 150ms ease;
 }
 .nf-lang-icon {
-  left: 9px;
+  left: 10px;
 }
 .nf-lang-chevron {
-  right: 8px;
+  right: 9px;
 }
-.nf-lang-select {
+.nf-lang:has(.nf-lang-select[aria-expanded='true']) .nf-lang-chevron {
+  transform: translateY(-50%) rotate(180deg);
+}
+/* Three parts so it outranks `html[data-theme='dark'] .nf-select` (0,2,1),
+   which would otherwise put the second chevron back in dark mode. */
+.nf-lang .nf-lang-select.nf-select,
+.nf-lang .nf-lang-select {
   height: 32px;
-  padding: 0 26px 0 28px;
-  border: 1px solid var(--border);
+  padding: 0 28px 0 30px;
+  border-width: 1px;
+  border-style: solid;
   border-radius: var(--radius-pill);
-  background-color: transparent;
-  color: var(--text-secondary);
+  background-image: none;
   font-size: 12px;
   font-weight: 600;
+  line-height: 30px;
   cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
   transition:
     border-color 150ms ease,
-    color 150ms ease;
+    color 150ms ease,
+    box-shadow 150ms ease;
 }
-.nf-lang:hover .nf-lang-select {
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-.nf-lang:hover .nf-lang-icon,
-.nf-lang:hover .nf-lang-chevron {
-  color: var(--text-secondary);
-}
-.nf-lang-select:focus-visible {
+.nf-lang .nf-lang-select:focus-visible {
+  --nf-lang-border: var(--input-border-focus);
   outline: none;
-  border-color: var(--input-border-focus);
   box-shadow: 0 0 0 3px var(--focus-ring);
-}
-.nf-lang-select option {
-  background-color: var(--surface);
-  color: var(--text-primary);
 }
 
 /* Wrapper-free select styling. The <Select> primitive positions its chevron in

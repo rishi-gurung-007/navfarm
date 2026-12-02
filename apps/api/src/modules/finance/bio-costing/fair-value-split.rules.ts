@@ -20,6 +20,8 @@ export interface FairValueMeasure {
   quantity_kg: number;
   /** Price per kg net of costs to sell. */
   net_price_per_kg: number;
+  /** The head measured (1 for an animal). */
+  head?: number;
 }
 
 export interface FairValueSplitInput {
@@ -54,11 +56,17 @@ export function measureOf(rate: FairValueRate, head: number): FairValueMeasure {
   return {
     quantity_kg: head * pricedWeightKg(rate),
     net_price_per_kg: Number(rate.price_per_kg) * (1 - (rate.costs_to_sell_pct ?? 0) / 100),
+    head,
   };
 }
 
-/** A measure explains a value only when it multiplies out to it (a manual revaluation, or a rate changed by hand, does not). */
-const explains = (m: FairValueMeasure | null, value: number): m is FairValueMeasure => !!m && Math.abs(m.quantity_kg * m.net_price_per_kg - value) <= TOL;
+/**
+ * A measure explains a value only when it multiplies out to it (a manual revaluation, or a rate changed by hand, does not). A lot's value is read back as head x its
+ * fair value per head, which is stored to 4 decimals, so it can be off by half of 0.0001 a head: on a lot of 800 that is 0.04, and with the cent alone allowed most
+ * large lots fell to "not split".
+ */
+const explains = (m: FairValueMeasure | null, value: number): m is FairValueMeasure =>
+  !!m && Math.abs(m.quantity_kg * m.net_price_per_kg - value) <= TOL + Math.abs(m.head ?? 0) * 0.00005;
 
 export function splitFairValue(i: FairValueSplitInput): FairValueSplit {
   const zero: FairValueSplit = { weight_and_head: 0, price: 0, cost_and_exits: 0, first_valuation: 0, not_split: 0 };

@@ -155,6 +155,15 @@ describe('fairValueLine', () => {
     expect(fairValueLine({ animal: local, period, bookValueBefore: 300, rate })).toMatchObject({ status: 'CHARGED', charge: 7.5, book_value_after: 307.5 });
     expect(fairValueLine({ animal: { ...local, is_active: false, disposal_date: '2026-10-15', exit_date: '2026-10-15' }, period, bookValueBefore: 300, rate })).toMatchObject({ status: 'SKIPPED', skip_reason: 'LEFT_AFTER_PERIOD' });
   });
+  it('leaves alone an animal that left inside the period: she is not held at its end, and her exit settled her value', () => {
+    // a gilt dead on 15 July, her value written off to nil in the exit: the July run must not put 307.50 back on her
+    expect(fairValueLine({ animal: { ...local, is_active: false, disposal_date: '2026-07-15' }, period, bookValueBefore: 0, rate })).toMatchObject({ status: 'SKIPPED', skip_reason: 'NOT_ACTIVE', charge: 0, book_value_after: 0 });
+    expect(fairValueLine({ animal: { ...local, is_active: false, disposal_date: '2026-07-31' }, period, bookValueBefore: 0, rate })).toMatchObject({ skip_reason: 'NOT_ACTIVE' });
+    // gone with no date at all: not valued either
+    expect(fairValueLine({ animal: { ...local, is_active: false, disposal_date: null }, period, bookValueBefore: 0, rate })).toMatchObject({ skip_reason: 'NOT_ACTIVE' });
+    // one sold on 1 August was held at 31 July, but her sale is already on the books: settled in it
+    expect(fairValueLine({ animal: { ...local, is_active: false, disposal_date: '2026-08-01', exit_date: '2026-08-01' }, period, bookValueBefore: 300, rate })).toMatchObject({ skip_reason: 'LEFT_AFTER_PERIOD', charge: 0 });
+  });
   it('is a loss, negative, when the book value is above fair value', () => {
     expect(fairValueLine({ animal: local, period, bookValueBefore: 350, rate })).toMatchObject({ charge: -42.5, book_value_after: 307.5 });
   });

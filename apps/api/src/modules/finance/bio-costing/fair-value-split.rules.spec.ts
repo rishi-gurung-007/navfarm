@@ -38,6 +38,19 @@ describe('splitFairValue (gap D: the client\'s FV Split Analysis, IAS 41.51)', (
     expect(splitFairValue({ adjustment: 867, fair_value_now: 13167, now: measureOf(rate(70, 2.1), 95), before }).not_split).toBe(1167);
   });
 
+  it('splits a large lot read back as head x a per-head value stored to 4 decimals (800 head were all "not split")', () => {
+    // last month 800 head x 50.11 kg x 2.113 = 84,705.94; its per-head value was stored as 105.8824, so the lot reads back 84,705.92, 0.024 off
+    const m = (w: number, p: number) => measureOf(rate(w, p), 800);
+    const perHead = (w: number, p: number) => Math.round(w * p * 1e4) / 1e4;
+    const was = 800 * perHead(50.11, 2.113), is = 800 * perHead(52.37, 2.113);
+    expect(Math.abs(was - m(50.11, 2.113).quantity_kg * m(50.11, 2.113).net_price_per_kg)).toBeGreaterThan(0.01);
+    const s = splitFairValue({ adjustment: is - was, fair_value_now: is, now: m(52.37, 2.113), before: { fair_value: was, measure: m(50.11, 2.113) } });
+    expect(s.not_split).toBe(0);
+    expect(s.weight_and_head + s.price + s.cost_and_exits).toBeCloseTo(is - was, 4);
+    // a value 1.00 a head away is still not explained by the rate
+    expect(splitFairValue({ adjustment: is + 800 - was, fair_value_now: is + 800, now: m(52.37, 2.113), before: { fair_value: was, measure: m(50.11, 2.113) } }).not_split).not.toBe(0);
+  });
+
   it('adds splits together', () => {
     const a = splitFairValue({ adjustment: 867, fair_value_now: 13167, now, before });
     const b = splitFairValue({ adjustment: 100, fair_value_now: 100, now: null, before: null });

@@ -21,7 +21,7 @@ import { itemHasCostingTerms, type CostingSubject } from './bio-costing-subject'
 import { runsOfItem, runsSharingAnimalsWith } from './bio-costing-history';
 import { dataEntryPendingMessage, pendingDataEntry, type PendingBatch } from './bio-costing-data-entry';
 import type { CalculateBatchBioCostingRunDto, CalculateBioCostingRunDto, QueryBioCostingRunDto } from './bio-costing-run.dto';
-import { bioCodes, bioEventCondition, reverseBioCodes } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
+import { animalExitCondition, bioCodes, reverseBioCodes } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
 
 type Run = typeof schema.bioCostingRun.$inferSelect;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -201,14 +201,19 @@ export class BioCostingRunService {
     const dealt = new Set(dealtWith.map((d) => d.id));
     for (let i = rows.length - 1; i >= 0; i--) if (dealt.has(rows[i].a.animal_id)) rows.splice(i, 1);
     const values = await this.animalBookValue.valuesFor(rows.map((r) => r.a.animal_id), period.end);
-    // Animals whose exit (death, write-off) was written after the period: her book value as of the period's end does not show it.
+    // Animals whose exit (a death, sale, cull, slaughter) was written after the period: her book value as of the period's end does not show it.
     const exitIds = rows.map((r) => r.a.animal_id);
     const exits = exitIds.length
-      ? await this.db.select({ animal_id: schema.bioAssetLedger.animal_id, date: sql<string>`MIN(${schema.bioAssetLedger.posting_date})` }).from(schema.bioAssetLedger)
-          .where(and(inArray(schema.bioAssetLedger.animal_id, exitIds), bioEventCondition(schema.bioAssetLedger, 'MORTALITY'), gt(schema.bioAssetLedger.posting_date, period.end)))
+      ? await this.db.select({ animal_id: schema.bioAssetLedger.animal_id, date: sql<string>`DATE_FORMAT(MIN(${schema.bioAssetLedger.posting_date}), '%Y-%m-%d')` }).from(schema.bioAssetLedger)
+          .where(and(inArray(schema.bioAssetLedger.animal_id, exitIds), animalExitCondition(schema.bioAssetLedger), gt(schema.bioAssetLedger.posting_date, period.end)))
           .groupBy(schema.bioAssetLedger.animal_id)
       : [];
     const exitDateOf = new Map(exits.map((e) => [e.animal_id as string, String(e.date).slice(0, 10)]));
+    // An exit with nothing to write off leaves no ledger row; her register's disposal date still says she left after the period.
+    const leftAfter = (a: (typeof rows)[number]['a']) => {
+      const d = a.disposal_date ? String(a.disposal_date).slice(0, 10) : null;
+      return !a.is_active && d && d > period.end ? d : null;
+    };
     const rates = subject.costing_method === 'FAIR_VALUE' ? await this.subjects.ratesOf(subject) : [];
     if (subject.costing_method === 'FAIR_VALUE' && !rates.length) throw new BadRequestException(`Item ${subject.code} has no fair-value rate; add one before running it.`);
     const terms = subject.terms;
@@ -217,7 +222,7 @@ export class BioCostingRunService {
       const v = values.get(a.animal_id);
       const bv = v?.hasRows ? v.bookValue : Number(a.book_value ?? 0);
       const cand: Candidate = {
-        facts: { animal_id: a.animal_id, gender: a.gender, dob: a.dob, entry_date: a.entry_date, age_at_entry_weeks: a.age_at_entry_weeks, costing_start_date: a.costing_start_date, is_active: !!a.is_active, disposal_date: a.disposal_date, exit_date: exitDateOf.get(a.animal_id) ?? null },
+        facts: { animal_id: a.animal_id, gender: a.gender, dob: a.dob, entry_date: a.entry_date, age_at_entry_weeks: a.age_at_entry_weeks, costing_start_date: a.costing_start_date, is_active: !!a.is_active, disposal_date: a.disposal_date, exit_date: exitDateOf.get(a.animal_id) ?? leftAfter(a) },
         item_id: a.item_id, nob_id: a.nob_id, lob_id: a.lob_id, stage_id: a.current_stage_id, batch_id: a.current_batch_id, farm_id, cache_book_value: Number(a.book_value ?? 0),
       };
       let line: RunLine;
@@ -540,7 +545,7 @@ export class BioCostingRunService {
     if (chargedIds.length) {
       const [left] = await this.db.select({ code: schema.animalRegister.animal_code, date: schema.bioAssetLedger.posting_date }).from(schema.bioAssetLedger)
         .innerJoin(schema.animalRegister, eq(schema.animalRegister.animal_id, schema.bioAssetLedger.animal_id))
-        .where(and(inArray(schema.bioAssetLedger.animal_id, chargedIds), bioEventCondition(schema.bioAssetLedger, 'MORTALITY'), gt(schema.bioAssetLedger.posting_date, run.period_end)))
+        .where(and(inArray(schema.bioAssetLedger.animal_id, chargedIds), animalExitCondition(schema.bioAssetLedger), gt(schema.bioAssetLedger.posting_date, run.period_end)))
         .limit(1);
       if (left) throw new BadRequestException(`${left.code} left the herd on ${String(left.date).slice(0, 10)}, after this period, and the exit was valued with this run's charge in it, so run ${run.run_no} cannot be reversed.`);
     }

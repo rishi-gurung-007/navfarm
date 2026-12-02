@@ -43,6 +43,7 @@ import { AnimalMovementLogService } from '../animal-movement-log/animal-movement
 import { NumberSeriesService } from '../../system/number-series/number-series.service';
 import { BatchService } from '../../production/batch/batch.service';
 import { linkLedgerJournals, postingAccounts } from './animal-ledger-journal';
+import { loadPostingContext } from './animal-posting-context';
 import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-book-value.service';
 import { BioCostingStartService } from '../../finance/bio-costing/bio-costing-start.service';
 import { BioCostingResidualService } from '../../finance/bio-costing/bio-costing-residual.service';
@@ -2720,7 +2721,10 @@ export class AnimalService {
         .orderBy(schema.bioAssetLedger.posting_date)
     ).map((entry) => ({ ...entry, event: bioEventOf(entry) }));
 
-    const withJournals = await this.withJournals([...entries, ...(await this.expensedPostings(animal))]);
+    const withJournals = await this.withPostingContext(
+      animal,
+      await this.withConsumedItems(animal, await this.withJournals([...entries, ...(await this.expensedPostings(animal))])),
+    );
     if (!animal.disposal_reason_id) return withJournals;
 
     const [reason] = await this.db
@@ -2743,6 +2747,40 @@ export class AnimalService {
           }
         : entry,
     );
+  }
+
+  /**
+   * Each posting with her parity and the stage she was in on its date (`parity_number`, `stage_code`, `stage_name`), so the ledger and its file say
+   * which litter and which stage a cost belongs to. The rule is in animal-parity-expense.ts; a male has no parity.
+   */
+  private async withPostingContext<T extends { posting_date: unknown }>(animal: { animal_id: string }, entries: T[]) {
+    const context = await loadPostingContext(this.db, [animal.animal_id], new Date().toISOString().slice(0, 10));
+    return entries.map((entry) => ({ ...entry, ...context.tag(animal.animal_id, entry.posting_date) }));
+  }
+
+  /**
+   * The item a capitalised feed row consumed, as the expensed rows carry it from their batch transaction. Such a row stores the consumed item in
+   * `bio_asset_item_id` and no unit, so the file left Item and UOM blank on every capitalised feed row; they are read from the item here.
+   */
+  private async withConsumedItems<T extends { bio_asset_item_id: string; item_code?: string | null; uom?: string | null; transaction_type?: string | null; expensed?: boolean }>(
+    animal: { item_id: string },
+    entries: T[],
+  ) {
+    const consumed = (e: T) => !e.expensed && e.transaction_type === 'CONSUMPTION' && !e.item_code && e.bio_asset_item_id && e.bio_asset_item_id !== animal.item_id;
+    const itemIds = [...new Set(entries.filter(consumed).map((e) => e.bio_asset_item_id))];
+    if (itemIds.length === 0) return entries;
+    const items = new Map(
+      (
+        await this.db
+          .select({ item_id: schema.itemMaster.item_id, item_code: schema.itemMaster.item_code, item_name: schema.itemMaster.item_name, uom: schema.itemMaster.uom_primary })
+          .from(schema.itemMaster)
+          .where(inArray(schema.itemMaster.item_id, itemIds))
+      ).map((i) => [i.item_id, i]),
+    );
+    return entries.map((e) => {
+      const item = consumed(e) ? items.get(e.bio_asset_item_id) : undefined;
+      return item ? { ...e, item_code: item.item_code, item_name: item.item_name, uom: e.uom || item.uom } : e;
+    });
   }
 
   /**

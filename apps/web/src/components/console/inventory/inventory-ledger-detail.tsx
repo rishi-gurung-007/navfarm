@@ -920,6 +920,8 @@ export default function InventoryLedgerDetail({
                   style={{ borderColor: 'var(--border)' }}
                 >
                   <TableHead className="py-2.5 px-3">Animal</TableHead>
+                  <TableHead className="py-2.5 px-3">Parity</TableHead>
+                  <TableHead className="py-2.5 px-3">Stage</TableHead>
                   <TableHead className="py-2.5 px-3 text-right">
                     Quantity
                   </TableHead>
@@ -939,6 +941,18 @@ export default function InventoryLedgerDetail({
                       style={S.primary}
                     >
                       {a.animal_code || a.animal_id}
+                    </TableCell>
+                    <TableCell
+                      className="py-2.5 px-3 font-mono font-semibold"
+                      style={a.parity ? S.primary : S.muted}
+                    >
+                      {a.parity || '—'}
+                    </TableCell>
+                    <TableCell
+                      className="py-2.5 px-3"
+                      style={a.stage ? S.primary : S.muted}
+                    >
+                      {a.stage || '—'}
                     </TableCell>
                     <TableCell
                       className="py-2.5 px-3 font-mono text-right"

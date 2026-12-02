@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, like, sql } from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../../core/database/schema';
 import { batchScopeConditions, farmScope } from '../../../common/farm-scope';
@@ -26,6 +26,8 @@ export interface LotFairValueResult extends LotFairValueLine {
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
+/** How a month's WIP recognition journal is described: written by the run, and read back to tell that a later month has been run for a lot. */
+const WIP_RECOGNISED = 'WIP recognised as inventory';
 
 /**
  * The monthly fair value of the weaner and grower lots (BBP-2 S.NO.6: cost to week 17, fair value from week 18, per batch). For each eligible lot it reads the lot's item's
@@ -75,6 +77,29 @@ export class LotFairValueService {
     return Math.round((Number(row?.net ?? 0) || 0) * 1e4) / 1e4;
   }
 
+  /**
+   * The latest date after `after` on which a month's WIP was recognised for the lot, or null: a later month has been run for it. A recognition since
+   * reversed does not count.
+   */
+  private async laterWipRecognition(batchNo: string, companyId: string, tenantId: string, after: string): Promise<string | null> {
+    const J = schema.journalHeader;
+    const [row] = await this.db
+      .select({ last: sql<string | null>`DATE_FORMAT(MAX(${J.posting_date}), '%Y-%m-%d')` })
+      .from(J)
+      .where(
+        and(
+          eq(J.tenant_id, tenantId),
+          eq(J.company_id, companyId),
+          eq(J.status, 'POSTED'),
+          eq(J.source_document_no, batchNo),
+          like(J.description, `${WIP_RECOGNISED} %`),
+          gt(J.posting_date, after),
+          sql`NOT EXISTS (SELECT 1 FROM journal_header r WHERE r.tenant_id = ${J.tenant_id} AND r.status = 'POSTED' AND r.description = CONCAT('Reversal of ', ${J.journal_no}))`,
+        ),
+      );
+    return row?.last ?? null;
+  }
+
   private async run(dto: { period_key: string; batch_id?: string }, post: boolean, tenantId: string, user?: { userId?: string }) {
     const period = periodOfKey('MONTHLY', dto.period_key);
     if (!period) throw new BadRequestException(`'${dto.period_key}' is not a month (use YYYY-MM).`);
@@ -114,7 +139,14 @@ export class LotFairValueService {
         .select({ n: sql<string>`COUNT(*)` })
         .from(schema.bioAssetLedger)
         .where(and(eq(schema.bioAssetLedger.batch_id, batch.batch_id), eq(schema.bioAssetLedger.document_type, D.BATCH_FAIR_VALUE), sql`${schema.bioAssetLedger.posting_date} BETWEEN ${period.start} AND ${period.end}`));
-      const head = Number(state.current_quantity) || 0;
+      // The lot as it stood at the period's end: today's head and carrying value hold the next month's feed, births and exits.
+      const at = await this.batches.herdStandingAt(batch.batch_id, period.end, state);
+      const head = at.head;
+      // A later month already run for the lot (its WIP recognised, or its fair value posted) closes this one: its WIP is in the later recognition, and its
+      // valuation stands in the carrying value. Run now, the month would recognise its WIP a second time and overwrite the later valuation.
+      const wipAccount = await lotWipAccount(this.gl, batch, tenantId);
+      const laterWip = wipAccount ? await this.laterWipRecognition(batch.batch_no, batch.company_id, tenantId, period.end) : null;
+      const laterRun = [at.later_fair_value, laterWip].filter((d): d is string => !!d).sort().pop() ?? null;
       const line = lotFairValueLine({
         item_method: item?.bio_costing_method ?? null,
         start_age_weeks: Number(item?.bio_start_age_weeks ?? 0),
@@ -122,16 +154,21 @@ export class LotFairValueService {
         start_date: String(batch.start_date).slice(0, 10),
         farm_id: batch.farm_id ?? null,
         head,
-        carrying_value: Number(state.nca_book_value) || 0,
+        carrying_value: at.carrying_value,
         period,
         rates,
         already_run: Number(done?.n ?? 0) > 0,
+        later_run: laterRun,
       });
       const result: LotFairValueResult = { ...line, batch_id: batch.batch_id, batch_no: batch.batch_no, item_code: item?.item_code ?? null, head, posted: false, message: null, wip_balance: 0, wip_recognised: false };
+      if (line.skip_reason === 'LATER_RUN') {
+        result.message = `A later month was already run for ${batch.batch_no} (posted ${laterRun}); months are run in order, so ${period.key} is not run behind it.`;
+        lines.push(result);
+        continue;
+      }
 
       // First the month's WIP is recognised as the lot's inventory (BBP-2 S.NO.6: post to WIP, recognise inventory, then run fair value), whether or not the
       // lot is valued this month. Its value does not change: it only moves from the WIP account to the account the lot is carried in.
-      const wipAccount = await lotWipAccount(this.gl, batch, tenantId);
       if (wipAccount) {
         result.wip_balance = await this.wipBalance(wipAccount, batch.batch_no, batch.company_id, tenantId, period.end);
         if (post && Math.abs(result.wip_balance) >= 0.005) {
@@ -141,7 +178,7 @@ export class LotFairValueService {
           try {
             await this.gl.postBatchCostEntry({
               tenantId, companyId: batch.company_id, transactionType: LOT_WIP_TYPE, amount: Math.abs(result.wip_balance), documentNo: batch.batch_no,
-              postingDate: period.end, description: `WIP recognised as inventory ${period.key} - ${batch.batch_no}`,
+              postingDate: period.end, description: `${WIP_RECOGNISED} ${period.key} - ${batch.batch_no}`,
               nobId: batch.nob_id ?? undefined, lobId: batch.lob_id ?? undefined, stageId: batch.stage_id ?? undefined, userId: user?.userId,
               debitAccountId: inventory, creditAccountId: wipAccount,
               // A credit balance on WIP (more taken out than put in) is put back the other way.

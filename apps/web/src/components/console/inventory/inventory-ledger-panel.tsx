@@ -484,7 +484,7 @@ export default function InventoryLedgerPanel() {
         style={S.surface}
       >
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm min-w-[1320px]">
+          <table className="w-full border-collapse text-left text-sm min-w-[1480px]">
             <TableHeader>
               <tr className="border-b border-(--row-border)">
                 <TableHead className="whitespace-nowrap w-20">
@@ -531,6 +531,11 @@ export default function InventoryLedgerPanel() {
                 <TableHead className="whitespace-nowrap w-28">
                   {t('ilpBatchNo')}
                 </TableHead>
+                {/* The parity and stage of the animals that took the entry, on its date: Mixed when they differ. */}
+                <TableHead className="whitespace-nowrap w-20">Parity</TableHead>
+                <TableHead className="whitespace-nowrap min-w-[110px]">
+                  Stage
+                </TableHead>
                 <TableHead className="whitespace-nowrap text-center w-16">
                   Action
                 </TableHead>
@@ -540,7 +545,7 @@ export default function InventoryLedgerPanel() {
               {loading ? (
                 <tr>
                   <TableCell
-                    colSpan={16}
+                    colSpan={18}
                     className="py-12 text-center"
                     style={S.sub}
                   >
@@ -554,7 +559,7 @@ export default function InventoryLedgerPanel() {
               ) : rows.length === 0 ? (
                 <tr>
                   <TableCell
-                    colSpan={16}
+                    colSpan={18}
                     className="py-12 text-center"
                     style={S.sub}
                   >
@@ -774,6 +779,25 @@ export default function InventoryLedgerPanel() {
                         style={row.batch_no ? S.primary : S.muted}
                       >
                         {row.batch_no || NA}
+                      </TableCell>
+
+                      {/* Parity and stage of the animals on the entry's date */}
+                      <TableCell
+                        className="whitespace-nowrap font-mono text-xs font-semibold"
+                        style={row.parity ? S.primary : S.muted}
+                        title={
+                          row.parity === 'Mixed'
+                            ? 'The animals on this entry were at different parities'
+                            : undefined
+                        }
+                      >
+                        {row.parity || NA}
+                      </TableCell>
+                      <TableCell
+                        className="whitespace-nowrap text-xs"
+                        style={row.stage ? S.primary : S.muted}
+                      >
+                        {row.stage || NA}
                       </TableCell>
 
                       {/* Action */}
