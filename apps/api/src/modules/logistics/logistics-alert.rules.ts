@@ -105,7 +105,9 @@ export function conditionsFor(event: LogisticsAlertEvent, threshold: number | nu
         message:
           left < 0
             ? `${d.document_type} of ${d.registration_no} expired on ${when}, ${plural(-left, 'day')} ago.`
-            : `${d.document_type} of ${d.registration_no} expires on ${when}, in ${plural(left, 'day')}.`,
+            : left === 0
+              ? `${d.document_type} of ${d.registration_no} expires today, ${when}.`
+              : `${d.document_type} of ${d.registration_no} expires on ${when}, in ${plural(left, 'day')}.`,
         observedValue: left,
       });
     }

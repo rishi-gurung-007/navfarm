@@ -109,15 +109,15 @@ export default function AlertPanel() {
         const result = res?.data ?? res;
         const short = [...(result?.failed ?? []), ...(result?.forecastErrors ?? [])].map((f: any) => f.farmCode);
         if (short.length) notices.push(tRef.current("alrtFeedPartly", { farms: [...new Set(short)].sort().join(", ") }));
-      } catch {
-        // No feed grant, or the evaluation failed: the batch alerts still show.
-        notices.push(tRef.current("alrtFeedCheckFailed"));
+      } catch (err: any) {
+        // A refusal (403) means no feed grant: say nothing. Any other failure is worth a notice.
+        if (err?.status !== 403) notices.push(tRef.current("alrtFeedCheckFailed"));
       }
       try {
         await api.post("/logistics/alert/evaluate", {});
-      } catch {
-        // No logistics grant, or the evaluation failed: the other alerts still load.
-        notices.push(tRef.current("alrtLogisticsCheckFailed"));
+      } catch (err: any) {
+        // A refusal (403) means no logistics grant: say nothing. Any other failure is worth a notice.
+        if (err?.status !== 403) notices.push(tRef.current("alrtLogisticsCheckFailed"));
       }
       if (notices.length) setNotice(notices.join(" "));
     }
@@ -290,7 +290,7 @@ export default function AlertPanel() {
                 <td className={TD}><SubjectLink subject={row.subject} t={t} /></td>
                 <td className={TD}>{row.farmId
                   ? <RecordLink code={row.farmCode ?? t("alrtNoFarmCode")} href={locationHref(row.farmId)} />
-                  : <span className="text-[var(--text-secondary)]">{t("alrtNoFarmCode")}</span>}</td>
+                  : <span className="text-[var(--text-secondary)]">{row.kind === "LOGISTICS" ? "—" : t("alrtNoFarmCode")}</span>}</td>
                 <td className={cn(TD, "tabular-nums")}>{formatStampShort(row.raisedAt, row.raisedUtc)}</td>
                 <td className={TD}>{t(STATE_KEY[row.state])}</td>
                 <td className={TD}>

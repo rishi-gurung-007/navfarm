@@ -60,6 +60,8 @@ describe('VEHICLE_DOC_EXPIRY', () => {
   it('does not raise beyond the threshold', () => expect(run('2027-02-01')).toEqual([]));
   it('raises on the day and after', () => {
     expect(run('2026-12-02')[0].observedValue).toBe(0);
+    expect(run('2026-12-02')[0].message).toContain('expires today, 02/12/26');
+    expect(run('2026-12-02')[0].message).not.toContain('in 0 days');
     const [late] = run('2026-11-30');
     expect(late.observedValue).toBe(-2);
     expect(late.title).toBe('VER-T01: Insurance expired 30/11/26');

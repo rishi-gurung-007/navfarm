@@ -129,6 +129,25 @@ describe('F1 — the Alerts page and the feed grant', () => {
     await waitFor(() => expect([...typeFilter.options].map((o) => o.value)).not.toContain('BATCH'));
   });
 
+  it('says nothing when the evaluations are refused (403), but warns when one fails otherwise', async () => {
+    storedUser.mockReturnValue(BATCH_ONLY);
+    get.mockImplementation((url: string) =>
+      url.startsWith('/feed-alert/scope') || url.startsWith('/logistics/alert') ? forbidden() : Promise.resolve({ data: [batchAlert] }),
+    );
+    post.mockImplementation(() => forbidden());
+    const { unmount } = render(<AlertPanel />);
+    await screen.findByText('ADG below target');
+    expect(screen.queryByText(/alrtFeedCheckFailed|alrtLogisticsCheckFailed/)).toBeNull();
+    unmount();
+
+    post.mockImplementation((url: string) =>
+      url === '/logistics/alert/evaluate' ? Promise.reject(Object.assign(new Error('boom'), { status: 500 })) : forbidden(),
+    );
+    render(<AlertPanel />);
+    expect(await screen.findByText(/alrtLogisticsCheckFailed/)).toBeTruthy();
+    expect(screen.queryByText(/alrtFeedCheckFailed/)).toBeNull();
+  });
+
   it('keeps the batch alerts when the feed list is refused, and offers no Feed filter', async () => {
     storedUser.mockReturnValue(BATCH_ONLY);
     get.mockImplementation((url: string) =>
