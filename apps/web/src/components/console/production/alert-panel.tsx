@@ -5,7 +5,8 @@
  * one list, with a type and farm filter. Opening the page evaluates the feed
  * rules of every farm the user may open, once — there is still no scheduler,
  * so diet-change and deadline alerts are only as fresh as the last
- * evaluation. The two lists are read independently (F1, review I1): a role
+ * evaluation; logistics alerts are evaluated once too (and by a 15-minute
+ * server job). The three lists are read independently (F1, review I1): a role
  * that holds one grant and not the other keeps the half it may read, and the
  * Type filter stops offering the half it may not.
  * Fixed-height page: the table is the one thing that scrolls (review C).
@@ -28,9 +29,9 @@ import type { TranslationKeys } from "@/utils/translations";
 import { loadFeedFarms, type FeedFarm } from "@/components/console/inventory/use-feed-farm";
 import { PRIORITY_LABEL, labelOf, variantOf } from "@/components/console/inventory/requisition-labels";
 import { RecordLink, batchHref, locationHref } from "@/components/console/inventory/feed-requisition-header";
-import { AlertRow, AlertState, AlertSubject, AlertSubjectType, fromBatchAlert, fromFeedAlert, mergeAlerts } from "./alerts-list";
+import { AlertRow, AlertState, AlertSubject, AlertSubjectType, fromBatchAlert, fromFeedAlert, fromLogisticsAlert, mergeAlerts } from "./alerts-list";
 
-type TypeFilter = "ALL" | "BATCH" | "FEED";
+type TypeFilter = "ALL" | "BATCH" | "FEED" | "LOGISTICS";
 type ShowFilter = "OPEN" | "ALL";
 
 const STATE_KEY: Record<AlertState, TranslationKeys> = {
@@ -43,9 +44,18 @@ const SUBJECT_HREF: Record<AlertSubjectType, (id: string) => string> = {
   SILO: locationHref,
   REQUISITION: (id) => `/requisitions?id=${encodeURIComponent(id)}`,
   BATCH: batchHref,
+  // Logistics: a truck, its paper and its work order open the work-order page; a trip opens Trips.
+  VEHICLE: () => "/logistics/work-orders",
+  VEHICLE_DOCUMENT: () => "/logistics/work-orders",
+  WORK_ORDER: () => "/logistics/work-orders",
+  TRIP: () => "/logistics/trips",
+};
+const TYPE_KEY: Record<AlertRow["kind"], TranslationKeys> = {
+  BATCH: "alrtTypeBatch", FEED: "alrtTypeFeed", LOGISTICS: "alrtTypeLogistics",
 };
 const SUBJECT_LABEL: Record<AlertSubjectType, TranslationKeys> = {
   SILO: "alrtSubjectSilo", REQUISITION: "alrtSubjectRequisition", BATCH: "alrtSubjectBatch",
+  VEHICLE: "alrtSubjectVehicle", VEHICLE_DOCUMENT: "alrtSubjectVehicleDocument", WORK_ORDER: "alrtSubjectWorkOrder", TRIP: "alrtSubjectTrip",
 };
 
 function SubjectLink({ subject, t }: { subject: AlertSubject | null; t: (key: TranslationKeys) => string }) {
@@ -78,6 +88,7 @@ export default function AlertPanel() {
   // when its own read is refused, so nothing flickers on a slow first load.
   const [mayReadBatch, setMayReadBatch] = useState(true);
   const [mayReadFeed, setMayReadFeed] = useState(true);
+  const [mayReadLogistics, setMayReadLogistics] = useState(true);
   const evaluated = useRef(false);
   const farmsRef = useRef<FeedFarm[]>([]);
 
@@ -92,15 +103,23 @@ export default function AlertPanel() {
         farmsRef.current = [];
       }
       setFarms(farmsRef.current);
+      const notices: string[] = [];
       try {
         const res: any = await api.post("/feed-alert/evaluate-scope", {});
         const result = res?.data ?? res;
         const short = [...(result?.failed ?? []), ...(result?.forecastErrors ?? [])].map((f: any) => f.farmCode);
-        if (short.length) setNotice(tRef.current("alrtFeedPartly", { farms: [...new Set(short)].sort().join(", ") }));
+        if (short.length) notices.push(tRef.current("alrtFeedPartly", { farms: [...new Set(short)].sort().join(", ") }));
       } catch {
         // No feed grant, or the evaluation failed: the batch alerts still show.
-        setNotice(tRef.current("alrtFeedCheckFailed"));
+        notices.push(tRef.current("alrtFeedCheckFailed"));
       }
+      try {
+        await api.post("/logistics/alert/evaluate", {});
+      } catch {
+        // No logistics grant, or the evaluation failed: the other alerts still load.
+        notices.push(tRef.current("alrtLogisticsCheckFailed"));
+      }
+      if (notices.length) setNotice(notices.join(" "));
     }
     const codeOf = (id: string | null) => farmsRef.current.find((f) => f.farmId === id)?.code ?? null;
     try {
@@ -112,18 +131,25 @@ export default function AlertPanel() {
       batchParams.set("limit", "200");
       const feedParams = new URLSearchParams({ status: show === "OPEN" ? "ACTIVE" : "ALL" });
       if (farmId) feedParams.set("farmId", farmId);
-      // allSettled, not all: one refused list must not throw the other away.
-      const [batch, feed] = await Promise.allSettled([
-        type === "FEED" ? Promise.resolve([]) : api.get(`/alert?${batchParams.toString()}`).then(unwrapList),
-        type === "BATCH" ? Promise.resolve([]) : api.get(`/feed-alert/scope?${feedParams.toString()}`).then(unwrapList),
+      const logisticsStatus = show === "OPEN" ? "ACTIVE" : "ALL";
+      // Logistics alerts are company-level (no farm), so choosing a farm leaves them out.
+      const wantBatch = type === "ALL" || type === "BATCH";
+      const wantFeed = type === "ALL" || type === "FEED";
+      const wantLogistics = (type === "ALL" || type === "LOGISTICS") && !farmId;
+      // allSettled, not all: one refused list must not throw the others away.
+      const [batch, feed, logistics] = await Promise.allSettled([
+        wantBatch ? api.get(`/alert?${batchParams.toString()}`).then(unwrapList) : Promise.resolve([]),
+        wantFeed ? api.get(`/feed-alert/scope?${feedParams.toString()}`).then(unwrapList) : Promise.resolve([]),
+        wantLogistics ? api.get(`/logistics/alert?status=${logisticsStatus}`).then(unwrapList) : Promise.resolve([]),
       ]);
-      if (type !== "FEED") setMayReadBatch(batch.status === "fulfilled");
-      if (type !== "BATCH") setMayReadFeed(feed.status === "fulfilled");
+      if (wantBatch) setMayReadBatch(batch.status === "fulfilled");
+      if (wantFeed) setMayReadFeed(feed.status === "fulfilled");
+      if (wantLogistics) setMayReadLogistics(logistics.status === "fulfilled");
       const rowsOf = <T,>(r: PromiseSettledResult<any[]>, map: (a: any) => T): T[] =>
         r.status === "fulfilled" ? r.value.map(map) : [];
-      setRows(mergeAlerts(rowsOf(batch, (a) => fromBatchAlert(a, codeOf)), rowsOf(feed, fromFeedAlert)));
-      // Only a user who may read neither half is told the load failed.
-      setError(batch.status === "rejected" && feed.status === "rejected"
+      setRows(mergeAlerts(rowsOf(batch, (a) => fromBatchAlert(a, codeOf)), rowsOf(feed, fromFeedAlert), rowsOf(logistics, fromLogisticsAlert)));
+      // Only a user who may read none of the three lists is told the load failed.
+      setError(batch.status === "rejected" && feed.status === "rejected" && logistics.status === "rejected"
         ? (batch.reason as any)?.message || tRef.current("alrtLoadFailed")
         : "");
     } catch (err: any) {
@@ -142,14 +168,17 @@ export default function AlertPanel() {
     setActing(row.key);
     try {
       if (row.kind === "FEED") await api.post(`/feed-alert/${row.id}/acknowledge`, {});
+      else if (row.kind === "LOGISTICS") await api.post(`/logistics/alert/${row.id}/acknowledge`, {});
       else await api.post(`/alert/${row.id}/read`, { companyId: row.companyId });
       await load();
     } catch (err: any) {
-      setError(err?.message || tRef.current(row.kind === "FEED" ? "alrtAckFailed" : "alrtMarkReadFailed"));
+      setError(err?.message || tRef.current(row.kind === "BATCH" ? "alrtMarkReadFailed" : "alrtAckFailed"));
     } finally {
       setActing(null);
     }
   };
+
+  const readableCount = [mayReadBatch, mayReadFeed, mayReadLogistics].filter(Boolean).length;
 
   return (
     <div data-fill-body>
@@ -160,9 +189,10 @@ export default function AlertPanel() {
               value={type}
               onChange={(val) => setType(val as TypeFilter)}
               options={[
-                ...(mayReadBatch && mayReadFeed ? [{ value: "ALL", label: t("alrtTypeAll") }] : []),
+                ...(readableCount > 1 ? [{ value: "ALL", label: t("alrtTypeAll") }] : []),
                 ...(mayReadBatch ? [{ value: "BATCH", label: t("alrtTypeBatch") }] : []),
                 ...(mayReadFeed ? [{ value: "FEED", label: t("alrtTypeFeed") }] : []),
+                ...(mayReadLogistics ? [{ value: "LOGISTICS", label: t("alrtTypeLogistics") }] : []),
               ]}
               columnHeaders={false}
               triggerClassName="nf-input-sm min-w-[8rem] h-9"
@@ -174,9 +204,10 @@ export default function AlertPanel() {
               value={type}
               onChange={(e) => setType(e.target.value as TypeFilter)}
             >
-              {mayReadBatch && mayReadFeed && <option value="ALL">{t("alrtTypeAll")}</option>}
+              {readableCount > 1 && <option value="ALL">{t("alrtTypeAll")}</option>}
               {mayReadBatch && <option value="BATCH">{t("alrtTypeBatch")}</option>}
               {mayReadFeed && <option value="FEED">{t("alrtTypeFeed")}</option>}
+              {mayReadLogistics && <option value="LOGISTICS">{t("alrtTypeLogistics")}</option>}
             </select>
           </div>
         </Field>
@@ -251,7 +282,7 @@ export default function AlertPanel() {
             rows.map((row) => (
               <tr key={row.key} className={row.state === "OPEN" ? undefined : "opacity-70"}>
                 <td className={TD}><Badge variant={variantOf(PRIORITY_LABEL, row.priority)} className={SMALL_BADGE}>{labelOf(PRIORITY_LABEL, row.priority, t)}</Badge></td>
-                <td className={cn(TD, "text-[var(--text-secondary)]")}>{t(row.kind === "FEED" ? "alrtTypeFeed" : "alrtTypeBatch")}</td>
+                <td className={cn(TD, "text-[var(--text-secondary)]")}>{t(TYPE_KEY[row.kind])}</td>
                 <td className={cn(TD, "w-[28rem] max-w-[28rem] whitespace-normal")}>
                   <span className="block truncate font-medium" title={row.title}>{row.title}</span>
                   <span className="mt-0.5 block truncate text-[var(--text-secondary)]" title={row.message}>{row.message}</span>
@@ -265,7 +296,7 @@ export default function AlertPanel() {
                 <td className={TD}>
                   {row.state === "OPEN" && (
                     <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" onClick={() => act(row)} disabled={acting === row.key}>
-                      <CheckCircle2 className="h-3 w-3" /> {t(row.kind === "FEED" ? "alrtAcknowledge" : "alrtMarkRead")}
+                      <CheckCircle2 className="h-3 w-3" /> {t(row.kind === "BATCH" ? "alrtMarkRead" : "alrtAcknowledge")}
                     </Button>
                   )}
                 </td>

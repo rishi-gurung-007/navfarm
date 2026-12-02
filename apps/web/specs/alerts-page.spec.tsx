@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import AlertPanel from '../src/components/console/production/alert-panel';
-import { fromBatchAlert, fromFeedAlert, mergeAlerts } from '../src/components/console/production/alerts-list';
+import { fromBatchAlert, fromFeedAlert, fromLogisticsAlert, mergeAlerts } from '../src/components/console/production/alerts-list';
 import { api } from '../src/services/api-client';
 
 jest.mock('../src/services/api-client', () => ({ api: { get: jest.fn(), post: jest.fn() } }));
@@ -30,8 +30,15 @@ const feedAlert = {
   raised_at: '2026-09-27 06:00:00', last_notified_at: '2026-09-27 06:00:00', acknowledged_at: null,
 };
 
-function route(over: { feed?: () => Promise<any> } = {}) {
+const logisticsAlert = {
+  alert_id: 'l1', company_id: 'co-1', farm_id: null, priority_level: 'HIGH', status: 'ACTIVE',
+  subject_type: 'VEHICLE_DOCUMENT', subject_id: 'veh-doc-1', title: 'Insurance expires in 5 days', message: 'Truck T-12 insurance expires on 2026-10-02.',
+  raised_at: '2026-09-27 07:00:00', last_notified_at: '2026-09-27 07:00:00', acknowledged_at: null,
+};
+
+function route(over: { feed?: () => Promise<any>; logistics?: () => Promise<any> } = {}) {
   get.mockImplementation((url: string) => {
+    if (url.startsWith('/logistics/alert')) return over.logistics ? over.logistics() : Promise.resolve({ data: [] });
     if (url.startsWith('/feed-alert/scope')) return over.feed ? over.feed() : Promise.resolve({ data: [feedAlert] });
     return Promise.resolve({ data: [batchAlert] });
   });
@@ -40,7 +47,7 @@ function route(over: { feed?: () => Promise<any> } = {}) {
 beforeEach(() => {
   jest.clearAllMocks();
   route();
-  post.mockResolvedValue({ data: { farms: 2, failed: [], forecastErrors: [] } });
+  post.mockResolvedValue({ data: { farms: 2, failed: [], forecastErrors: [], companies: 1 } });
 });
 
 describe('alerts-list (D24)', () => {
@@ -82,7 +89,7 @@ describe('Alerts page (D24)', () => {
     expect(get.mock.calls.some(([url]) => String(url).startsWith('/alert?'))).toBe(false);
     fireEvent.change(screen.getByLabelText('alrtFarm'), { target: { value: 'farm-vil' } });
     await waitFor(() => expect(get).toHaveBeenCalledWith('/feed-alert/scope?status=ACTIVE&farmId=farm-vil'));
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(2); // one feed and one logistics evaluation, none after a filter change
   });
 
   it('acknowledges a feed alert and marks a batch alert read', async () => {
@@ -131,6 +138,7 @@ describe('W2D W11: alert subject and farm links', () => {
 
   it('links silo, requisition and batch subjects and the farm, and never shows a dash', async () => {
     get.mockImplementation((url: string) => {
+      if (url.startsWith('/logistics/alert')) return Promise.resolve({ data: [] });
       if (url.startsWith('/feed-alert/scope')) return Promise.resolve({ data: [
         { ...feedAlert, subject_type: 'SILO', subject_id: 'silo-4' },
         { ...feedAlert, alert_id: 'f2', subject_type: 'REQUISITION', subject_id: 'req-1', farm_code: null, farm_id: 'farm-x' },
@@ -152,5 +160,115 @@ describe('W2D W11: alert subject and farm links', () => {
     expect(within(table).getByRole('link', { name: 'VIL100' })).toBeTruthy();
     expect(within(table).queryByText('—')).toBeNull();
     expect(within(table).getAllByText('alrtNoFarmCode').length).toBe(1);
+  });
+});
+
+describe('Logistics alerts (Phase 6)', () => {
+  it('maps a logistics alert onto the row shape', () => {
+    const row = fromLogisticsAlert(logisticsAlert);
+    expect(row).toMatchObject({
+      key: 'LOGISTICS|l1', kind: 'LOGISTICS', id: 'l1', companyId: 'co-1', priority: 'HIGH', title: 'Insurance expires in 5 days',
+      message: 'Truck T-12 insurance expires on 2026-10-02.', farmId: null, farmCode: null, raisedAt: '2026-09-27 07:00:00', raisedUtc: true, state: 'OPEN',
+      subject: { type: 'VEHICLE_DOCUMENT', id: 'veh-doc-1', code: null },
+    });
+    expect(fromLogisticsAlert({ ...logisticsAlert, acknowledged_at: '2026-09-27 08:00:00' }).state).toBe('ACKNOWLEDGED');
+    expect(fromLogisticsAlert({ ...logisticsAlert, status: 'RESOLVED' }).state).toBe('RESOLVED');
+    expect(fromLogisticsAlert({ ...logisticsAlert, subject_type: 'SOMETHING', subject_id: 'x' }).subject).toBeNull();
+    expect(fromLogisticsAlert({ ...logisticsAlert, subject_id: null }).subject).toBeNull();
+  });
+
+  it('merges logistics rows with feed and batch rows, newest first', () => {
+    const rows = mergeAlerts([fromBatchAlert(batchAlert, () => 'GRA100')], [fromFeedAlert(feedAlert)], [fromLogisticsAlert(logisticsAlert)]);
+    expect(rows.map((r) => r.kind)).toEqual(['LOGISTICS', 'FEED', 'BATCH']);
+  });
+
+  it('evaluates logistics once on open, lists the rows, and labels the type', async () => {
+    route({ logistics: () => Promise.resolve({ data: [logisticsAlert] }) });
+    render(<AlertPanel />);
+    const table = await screen.findByRole('table', { name: 'alrtTableLabel' });
+    await within(table).findByText('Insurance expires in 5 days');
+    expect(post).toHaveBeenCalledWith('/logistics/alert/evaluate', {});
+    expect(post.mock.calls.filter(([url]) => url === '/logistics/alert/evaluate').length).toBe(1);
+    expect(get).toHaveBeenCalledWith('/logistics/alert?status=ACTIVE');
+    expect(within(table).getByText('alrtTypeLogistics')).toBeTruthy();
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.length).toBe(3);
+    expect(within(rows[0]).getByText('Insurance expires in 5 days')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('alrtShow'), { target: { value: 'ALL' } });
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/logistics/alert?status=ALL'));
+    expect(post.mock.calls.filter(([url]) => url === '/logistics/alert/evaluate').length).toBe(1);
+  });
+
+  it('the Logistics type filter shows only logistics rows and reads no other list', async () => {
+    route({ logistics: () => Promise.resolve({ data: [logisticsAlert] }) });
+    render(<AlertPanel />);
+    await screen.findByText('Insurance expires in 5 days');
+    get.mockClear();
+    fireEvent.change(screen.getByLabelText('alrtType'), { target: { value: 'LOGISTICS' } });
+    expect(await screen.findByText('Insurance expires in 5 days')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Low feed: VIL100/SILO-004')).toBeNull());
+    expect(screen.queryByText('ADG below target')).toBeNull();
+    expect(get.mock.calls.map(([u]) => String(u))).toEqual(['/logistics/alert?status=ACTIVE']);
+  });
+
+  it('choosing a farm hides the logistics list and does not ask for it', async () => {
+    route({ logistics: () => Promise.resolve({ data: [logisticsAlert] }) });
+    render(<AlertPanel />);
+    await screen.findByText('Insurance expires in 5 days');
+    get.mockClear();
+    fireEvent.change(screen.getByLabelText('alrtFarm'), { target: { value: 'farm-vil' } });
+    expect(await screen.findByText('Low feed: VIL100/SILO-004')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Insurance expires in 5 days')).toBeNull());
+    expect(get.mock.calls.some(([u]) => String(u).startsWith('/logistics/alert'))).toBe(false);
+  });
+
+  it('keeps the other alerts when the logistics list is refused, without an error', async () => {
+    route({ logistics: () => Promise.reject({ message: 'Forbidden resource', statusCode: 403 }) });
+    render(<AlertPanel />);
+    expect(await screen.findByText('ADG below target')).toBeTruthy();
+    expect(screen.getByText('Low feed: VIL100/SILO-004')).toBeTruthy();
+    expect(screen.queryByText('Forbidden resource')).toBeNull();
+    expect(screen.queryByText('alrtLoadFailed')).toBeNull();
+    const typeFilter = screen.getByLabelText('alrtType') as HTMLSelectElement;
+    await waitFor(() => expect([...typeFilter.options].map((o) => o.value)).not.toContain('LOGISTICS'));
+  });
+
+  it('a failed logistics evaluation shows the notice and still loads', async () => {
+    route({ logistics: () => Promise.resolve({ data: [logisticsAlert] }) });
+    post.mockImplementation((url: string) =>
+      url === '/logistics/alert/evaluate' ? Promise.reject(new Error('no grant')) : Promise.resolve({ data: { farms: 2, failed: [], forecastErrors: [] } }));
+    render(<AlertPanel />);
+    expect(await screen.findByText('alrtLogisticsCheckFailed')).toBeTruthy();
+    expect(await screen.findByText('Insurance expires in 5 days')).toBeTruthy();
+  });
+
+  it('acknowledges a logistics alert through the logistics route', async () => {
+    get.mockImplementation((url: string) => url.startsWith('/logistics/alert')
+      ? Promise.resolve({ data: [logisticsAlert] }) : Promise.resolve({ data: [] }));
+    render(<AlertPanel />);
+    await screen.findByText('Insurance expires in 5 days');
+    fireEvent.click(screen.getByRole('button', { name: 'alrtAcknowledge' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/logistics/alert/l1/acknowledge', {}));
+  });
+
+  it('opens each logistics subject on its page', async () => {
+    const subjects = [
+      ['VEHICLE', 'v1', '/logistics/work-orders'],
+      ['VEHICLE_DOCUMENT', 'd1', '/logistics/work-orders'],
+      ['WORK_ORDER', 'w1', '/logistics/work-orders'],
+      ['TRIP', 't1', '/logistics/trips'],
+    ];
+    get.mockImplementation((url: string) => url.startsWith('/logistics/alert')
+      ? Promise.resolve({ data: subjects.map(([subject_type, subject_id], i) => ({ ...logisticsAlert, alert_id: `l${i}`, subject_type, subject_id })) })
+      : Promise.resolve({ data: [] }));
+    render(<AlertPanel />);
+    const table = await screen.findByRole('table');
+    await waitFor(() => expect(within(table).getAllByRole('link').length).toBe(4));
+    const hrefs = within(table).getAllByRole('link').map((a) => a.getAttribute('href')).sort();
+    expect(hrefs).toEqual(['/logistics/trips', '/logistics/work-orders', '/logistics/work-orders', '/logistics/work-orders']);
+    expect(within(table).getByText('alrtSubjectVehicle')).toBeTruthy();
+    expect(within(table).getByText('alrtSubjectVehicleDocument')).toBeTruthy();
+    expect(within(table).getByText('alrtSubjectWorkOrder')).toBeTruthy();
+    expect(within(table).getByText('alrtSubjectTrip')).toBeTruthy();
   });
 });
