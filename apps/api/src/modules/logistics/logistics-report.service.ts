@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNull, ne, sql, sum } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, sql, sum } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../core/database/schema';
@@ -11,6 +11,7 @@ import { MaintenanceChecksService } from './maintenance-checks.service';
 import { maintenanceDueRows, type MaintenanceDueRow } from './reports/maintenance-due.metrics';
 import { estimateVsActualRows, estimateVsActualTotals, type EstimateVsActualRow, type EstimateVsActualTotals } from './reports/estimate-vs-actual.metrics';
 import { costPerFarmRows, type CostPerFarmReportRow } from './reports/cost-per-farm.metrics';
+import { vehicleUtilisationRows, vehicleUtilisationTotals, type VehicleUtilisationRow } from './reports/vehicle-utilisation.metrics';
 import { tripRegisterRows, tripRegisterTotals, type TripFact, type TripRegisterRow } from './reports/trip-register.metrics';
 import type { DueQueryDto, RangeQueryDto } from './reports/logistics-report.dto';
 import { assertRange, assertWithinDays, localToday, type ReportData } from './reports/report-common';
@@ -432,6 +433,68 @@ export class LogisticsReportService {
     out.totals = { ...result.totals, amount: money(result.totals.amount) };
     out.left_out = result.left_out;
     out.currency = currency;
+    return out;
+  }
+
+  /**
+   * Vehicle Utilisation: one row per active truck of the company (the truck, ownership and type filters narrow them), from the
+   * trips that departed in the range (the shared range conditions, cancelled left out) and the truck's Phase 5 work orders
+   * (not cancelled). The metrics clip both to the range.
+   */
+  async vehicleUtilisation(query: RangeQueryDto, tenantId: string): Promise<ReportData<VehicleUtilisationRow>> {
+    assertRange(query.from, query.to);
+    const out = { ...this.emptyReport<VehicleUtilisationRow>(), totals: { ...vehicleUtilisationTotals([]) } as Record<string, number | null> };
+    const companyId = this.companyFor(query.companyId);
+    if (!companyId) return out;
+
+    const V = schema.logisticsVehicle;
+    const trucks = await this.db.select().from(V).where(and(
+      eq(V.tenant_id, tenantId), eq(V.company_id, companyId), eq(V.is_active, true), isNull(V.deleted_at),
+      ...restrictedScopeConditions(farmScope(this.cls), { companyId: V.company_id }),
+      ...(query.truckId ? [eq(V.vehicle_id, query.truckId)] : []),
+      ...(query.ownership ? [eq(V.ownership, query.ownership)] : []),
+      ...(query.vehicleType ? [eq(V.vehicle_type, query.vehicleType)] : []),
+    ));
+    if (!trucks.length) return out;
+    const ids = trucks.map((t) => t.vehicle_id as string);
+
+    const T = schema.logisticsTrip;
+    const R = schema.logisticsRoute;
+    const trips = await this.db.select({
+      vehicle_id: T.vehicle_id, status: T.status, actual_departure: T.actual_departure, planned_departure: T.planned_departure,
+      returned_at: T.returned_at, actual_arrival: T.actual_arrival, distance_km: R.distance_km,
+    }).from(T)
+      .leftJoin(R, eq(R.route_id, T.route_id))
+      .where(and(
+        ...this.tripRangeConditions({ ...query, truckId: undefined }, companyId, tenantId),
+        inArray(T.vehicle_id, ids), ne(T.status, 'CANCELLED'), isNotNull(T.actual_departure),
+      ));
+
+    const W = schema.logisticsWorkOrder;
+    const orders = await this.db.select().from(W).where(and(
+      eq(W.tenant_id, tenantId), eq(W.company_id, companyId), inArray(W.vehicle_id, ids), ne(W.status, 'CANCELLED'), isNull(W.deleted_at),
+    ));
+
+    out.rows = vehicleUtilisationRows(
+      trucks.map((t) => ({
+        vehicle_id: t.vehicle_id as string, registration_no: String(t.registration_no ?? ''),
+        ownership: String(t.ownership ?? ''), vehicle_type: String(t.vehicle_type ?? ''),
+      })),
+      trips.map((t) => ({
+        vehicle_id: t.vehicle_id ?? null, status: String(t.status), actual_departure: t.actual_departure ?? null,
+        planned_departure: t.planned_departure ?? null, returned_at: t.returned_at ?? null, actual_arrival: t.actual_arrival ?? null,
+        distance_km: num(t.distance_km),
+      })),
+      orders.map((w) => ({
+        vehicle_id: w.vehicle_id as string, status: String(w.status), started_at: w.started_at ?? null, planned_start: day(w.planned_start),
+        completion_date: day(w.completion_date), planned_end: day(w.planned_end),
+      })),
+      { from: query.from, to: query.to },
+      { truckId: query.truckId, ownership: query.ownership, vehicleType: query.vehicleType },
+    );
+    const totals = vehicleUtilisationTotals(out.rows);
+    out.left_out = totals.left_out;
+    out.totals = { trips: totals.trips, km: totals.km, days_on_road: totals.days_on_road, days_in_maintenance: totals.days_in_maintenance };
     return out;
   }
 }

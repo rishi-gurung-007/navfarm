@@ -727,3 +727,98 @@ describe('LogisticsReportService.costPerFarm', () => {
     expect(out.left_out).toBe(1);
   });
 });
+
+describe('LogisticsReportService.vehicleUtilisation', () => {
+  const TENANT = 'tenant-1';
+  const CO = 'co-1';
+  let trucks: any[];
+  let trips: any[];
+  let orders: any[];
+  let reads: { table: unknown; sql: string; params: unknown[] }[];
+
+  const makeService = (scope: { companyId: string | null } | null) => {
+    const db: any = {
+      select: jest.fn(() => {
+        const state: { table?: unknown } = {};
+        const chain: any = {
+          from: (table: unknown) => { state.table = table; return chain; },
+          leftJoin: () => chain,
+          where: (cond: any) => {
+            const q = new MySqlDialect().sqlToQuery(cond);
+            reads.push({ table: state.table, sql: q.sql, params: q.params });
+            const rows = state.table === schema.logisticsVehicle ? trucks : state.table === schema.logisticsTrip ? trips
+              : state.table === schema.logisticsWorkOrder ? orders : [];
+            return Promise.resolve(rows.map((r) => ({ ...r })));
+          },
+        };
+        return chain;
+      }),
+    };
+    const cls: any = { get: (key: string) => (key === 'tenantDb' ? db : key === FARM_SCOPE_KEY ? scope : undefined) };
+    return { service: new LogisticsReportService(cls, {} as any), db };
+  };
+  const Q = { from: '2026-12-01', to: '2026-12-31' };
+
+  beforeEach(() => {
+    trucks = [{ vehicle_id: 'v1', registration_no: 'REG-1', ownership: 'OWN', vehicle_type: 'LIVESTOCK' }];
+    trips = [];
+    orders = [];
+    reads = [];
+  });
+
+  it('refuses a company other than the workspace company, and a reversed range, before reading', async () => {
+    const { service, db } = makeService({ companyId: CO });
+    await expect(service.vehicleUtilisation({ ...Q, companyId: 'other' }, TENANT)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.vehicleUtilisation({ from: '2026-12-31', to: '2026-12-01' }, TENANT)).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty report without reading when no company is in scope or requested', async () => {
+    const { service, db } = makeService({ companyId: null });
+    const out = await service.vehicleUtilisation(Q, TENANT);
+    expect(out).toMatchObject({ rows: [], left_out: 0, totals: { trips: 0, km: 0, days_on_road: 0, days_in_maintenance: 0 } });
+    expect(db.select).not.toHaveBeenCalled();
+  });
+
+  it('reads active, non-deleted trucks of the company with the truck, ownership and type filters', async () => {
+    await makeService({ companyId: CO }).service.vehicleUtilisation({ ...Q, truckId: 'v1', ownership: 'OWN', vehicleType: 'LIVESTOCK' }, TENANT);
+    const r = reads.find((x) => x.table === schema.logisticsVehicle)!;
+    expect(r.sql).toContain('`is_active`');
+    expect(r.sql).toContain('`deleted_at` is null');
+    expect(r.params).toEqual(expect.arrayContaining([TENANT, CO, 'v1', 'OWN', 'LIVESTOCK']));
+  });
+
+  it('with no truck found reads no trips or work orders', async () => {
+    trucks = [];
+    const out = await makeService({ companyId: CO }).service.vehicleUtilisation(Q, TENANT);
+    expect(out.rows).toEqual([]);
+    expect(reads.map((x) => x.table)).toEqual([schema.logisticsVehicle]);
+  });
+
+  it('reads departed, not cancelled, non-deleted trips of those trucks in the range, and work orders not cancelled or deleted', async () => {
+    await makeService({ companyId: CO }).service.vehicleUtilisation(Q, TENANT);
+    const t = reads.find((x) => x.table === schema.logisticsTrip)!;
+    expect(t.sql).toContain('`deleted_at` is null');
+    expect(t.sql).toContain('coalesce');
+    expect(t.sql).toContain('`actual_departure` is not null');
+    expect(t.params).toEqual(expect.arrayContaining([TENANT, CO, 'v1', '2026-12-01', '2026-12-31', 'CANCELLED']));
+    const w = reads.find((x) => x.table === schema.logisticsWorkOrder)!;
+    expect(w.sql).toContain('`deleted_at` is null');
+    expect(w.params).toEqual(expect.arrayContaining([TENANT, CO, 'v1', 'CANCELLED']));
+  });
+
+  it('builds the rows, the totals and the left-out count from trips, route distance and work orders', async () => {
+    trucks.push({ vehicle_id: 'v2', registration_no: 'REG-2', ownership: 'HIRED', vehicle_type: 'LIVESTOCK' });
+    trips = [
+      { vehicle_id: 'v1', status: 'RETURNED', actual_departure: '2026-12-02 08:00:00', planned_departure: null, returned_at: '2026-12-03 10:00:00', actual_arrival: null, distance_km: '120.5' },
+      { vehicle_id: 'v2', status: 'RETURNED', actual_departure: '2026-12-05 08:00:00', planned_departure: null, returned_at: null, actual_arrival: '2026-12-05 18:00:00', distance_km: null },
+    ];
+    orders = [{ vehicle_id: 'v1', status: 'COMPLETED', started_at: '2026-12-10 08:00:00', planned_start: '2026-12-09', completion_date: '2026-12-12', planned_end: null }];
+    const out = await makeService({ companyId: CO }).service.vehicleUtilisation(Q, TENANT);
+    expect(out.rows.map((r) => [r.vehicle_id, r.trips, r.km, r.days_on_road, r.days_in_maintenance])).toEqual([
+      ['v1', 1, 120.5, 2, 3], ['v2', 1, null, 1, 0],
+    ]);
+    expect(out.totals).toEqual({ trips: 2, km: 120.5, days_on_road: 3, days_in_maintenance: 3 });
+    expect(out.left_out).toBe(1);
+  });
+});

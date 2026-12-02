@@ -104,6 +104,12 @@ const DEFAULT_RESOURCES = [
   },
   {
     module_code: 'REPORTS',
+    resource: 'LOGISTICS_VEHICLE_UTILISATION',
+    name: 'Vehicle Utilisation',
+    nameKey: 'lgrVehicleUtilisation',
+  },
+  {
+    module_code: 'REPORTS',
     resource: 'LOGISTICS_MAINTENANCE_DUE',
     name: 'Maintenance Due',
     nameKey: 'lgrMaintenanceDue',

@@ -3198,6 +3198,20 @@ export const translations = {
       'Farm parts of trips with no known weight, left out of the weight figures: {{count}}',
     lgrChartCostPerFarm: 'Actual cost per farm',
     lgrChartCostByType: 'Actual cost by type',
+    lgrVehicleUtilisationDescription:
+      "Each truck's trips, km, days on the road and days in the workshop for the dates chosen, with the share of those days it was on the road, for the active company.",
+    lgrVehicleType: 'Vehicle Type',
+    lgrKm: 'Km',
+    lgrDaysOnRoad: 'Days on Road',
+    lgrDaysInMaintenance: 'Days in Maintenance',
+    lgrUtilisationPct: 'Utilisation %',
+    lgrVuTotalsNote:
+      'A trip counts once it has departed (cancelled trips do not). A day counts once however many trips or work orders cover it. Days are clipped to the dates chosen. Km adds the route distance of each trip and leaves out a truck whose trips have an unknown distance.',
+    lgrVuLeftOutNote:
+      'Trucks with a trip of unknown distance, shown without km: {{count}}',
+    lgrChartKmPerTruck: 'Km per truck',
+    lgrChartUtilisationPerTruck: 'Utilisation % per truck',
+    lgrChartRoadVsShop: 'Days on the road and in maintenance per truck',
     lgrDocLeftOutNote:
       'Papers not listed, no readable expiry date: {{count}}',
     expExpenseVoucher: 'Expense Voucher',

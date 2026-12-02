@@ -50,4 +50,11 @@ export class LogisticsReportController {
     const data = await this.reports.costPerFarm(query, req.user?.tenantId || req['tenantId']);
     return envelope('Cost per farm report retrieved successfully.', data);
   }
+
+  @Get('vehicle-utilisation') @RequirePermission('REPORTS', 'LOGISTICS_VEHICLE_UTILISATION', 'view')
+  @ApiOperation({ summary: 'Trips, km, days on the road and days in the workshop per truck, with its utilisation' })
+  async vehicleUtilisation(@Query() query: RangeQueryDto, @Req() req: any) {
+    const data = await this.reports.vehicleUtilisation(query, req.user?.tenantId || req['tenantId']);
+    return envelope('Vehicle utilisation report retrieved successfully.', data);
+  }
 }
