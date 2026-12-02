@@ -1,0 +1,25 @@
+import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { FarmScoped } from '../../common/farm-scope';
+import { LogisticsReportService } from './logistics-report.service';
+import { DueQueryDto } from './reports/logistics-report.dto';
+import { envelope } from './reports/report-common';
+
+/** Logistics Phase 7 reports under /reports/logistics, each behind its own REPORTS key. Read-only. */
+@ApiTags('Reports') @ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@FarmScoped()
+@Controller('reports/logistics')
+export class LogisticsReportController {
+  constructor(private readonly reports: LogisticsReportService) {}
+
+  @Get('document-expiry') @RequirePermission('REPORTS', 'LOGISTICS_DOCUMENT_EXPIRY', 'view')
+  @ApiOperation({ summary: 'Truck papers expired or expiring within N days' })
+  async documentExpiry(@Query() query: DueQueryDto, @Req() req: any) {
+    const data = await this.reports.documentExpiry(query ?? {}, req.user?.tenantId || req['tenantId']);
+    return envelope('Document expiry report retrieved successfully.', data);
+  }
+}

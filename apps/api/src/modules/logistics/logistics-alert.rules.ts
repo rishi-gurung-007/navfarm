@@ -70,7 +70,7 @@ const utcStamp = (stamp: unknown): number | null => {
   const t = Date.parse(`${stamp.slice(0, 10)}T${stamp.slice(11, 16)}:${stamp.slice(17, 19) || '00'}Z`);
   return Number.isFinite(t) ? t : null;
 };
-const daysBetween = (from: unknown, to: unknown): number | null => {
+export const daysBetween = (from: unknown, to: unknown): number | null => {
   const a = utcDay(from);
   const b = utcDay(to);
   return a === null || b === null ? null : Math.round((b - a) / DAY_MS);

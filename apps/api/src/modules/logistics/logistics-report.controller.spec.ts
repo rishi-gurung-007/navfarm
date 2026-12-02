@@ -1,0 +1,17 @@
+import 'reflect-metadata';
+import { REQUIRE_PERMISSION_KEY } from '../../common/decorators/require-permission.decorator';
+import { FARM_SCOPED_KEY } from '../../common/farm-scope';
+import { LogisticsReportController } from './logistics-report.controller';
+
+describe('LogisticsReportController', () => {
+  it('is farm-scoped', () => {
+    expect(Reflect.getMetadata(FARM_SCOPED_KEY, LogisticsReportController)).toBe(true);
+  });
+
+  it('guards document-expiry with its own REPORTS key', () => {
+    const handler = LogisticsReportController.prototype.documentExpiry;
+    expect(Reflect.getMetadata(REQUIRE_PERMISSION_KEY, handler)).toEqual({
+      moduleCode: 'REPORTS', resource: 'LOGISTICS_DOCUMENT_EXPIRY', action: 'view',
+    });
+  });
+});
