@@ -1,3 +1,5 @@
+import type { TripStatus } from './trip.rules';
+import type { WORK_ORDER_STATUSES } from './maintenance.rules';
 import { EVENT_TYPES } from '../system/alert-rule/alert-rule.rules';
 import {
   LOGISTICS_ALERT_EVENTS,
@@ -26,11 +28,11 @@ const svc = (state: 'NOT_RECORDED' | 'OK' | 'DUE_SOON' | 'OVERDUE', over = {}) =
   vehicle_id: 'v1', registration_no: 'VER-T01', plan_id: 'p1', plan_name: 'Oil change', state,
   dueKm: 12000 as number | null, dueDate: '2026-12-10' as string | null, ...over,
 });
-const wo = (status: string, planned_end: string | null, over = {}) => ({
+const wo = (status: (typeof WORK_ORDER_STATUSES)[number], planned_end: string | null, over = {}) => ({
   work_order_id: 'w1', work_order_no: 'WO-001', registration_no: 'VER-T01', status, planned_end,
   is_service_record: false, ...over,
 });
-const trip = (status: string, over = {}) => ({
+const trip = (status: TripStatus, over = {}) => ({
   trip_id: 't1', trip_no: 'TR-001', status, planned_departure: null as string | null,
   actual_arrival: null as string | null, ...over,
 });
@@ -102,7 +104,7 @@ describe('service alerts', () => {
 describe('WORK_ORDER_LATE', () => {
   const run = (w: ReturnType<typeof wo>) => conditionsFor('WORK_ORDER_LATE', null, facts({ workOrders: [w] }));
   it('raises for open work orders past their planned end', () => {
-    for (const s of ['SCHEDULED', 'IN_PROGRESS', 'Scheduled', 'In progress']) {
+    for (const s of ['SCHEDULED', 'IN_PROGRESS'] as const) {
       const [c] = run(wo(s, '2026-12-01'));
       expect(c.subjectType).toBe('WORK_ORDER');
       expect(c.subjectId).toBe('w1');
@@ -140,7 +142,7 @@ describe('TRIP_NOT_LEFT', () => {
   const run = (t: ReturnType<typeof trip>, threshold: number | null = 2) =>
     conditionsFor('TRIP_NOT_LEFT', threshold, facts({ trips: [t] }));
   it('raises past the threshold hours after the planned departure', () => {
-    for (const s of ['PLANNED', 'CONFIRMED']) {
+    for (const s of ['PLANNED', 'CONFIRMED'] as const) {
       const [c] = run(trip(s, { planned_departure: '2026-12-02 07:00:00' }));
       expect(c.observedValue).toBe(3);
       expect(c.title).toContain('TR-001');
@@ -149,11 +151,46 @@ describe('TRIP_NOT_LEFT', () => {
   });
   it('waits inside the threshold', () => expect(run(trip('PLANNED', { planned_departure: '2026-12-02 09:00:00' }))).toEqual([]));
   it('ignores other statuses and no departure', () => {
-    for (const s of ['DRAFT', 'IN_TRANSIT']) expect(run(trip(s, { planned_departure: '2026-12-02 07:00:00' }))).toEqual([]);
+    for (const s of ['DRAFT', 'IN_TRANSIT'] as const) expect(run(trip(s, { planned_departure: '2026-12-02 07:00:00' }))).toEqual([]);
     expect(run(trip('PLANNED'))).toEqual([]);
   });
   it('raises nothing without a threshold', () =>
     expect(run(trip('PLANNED', { planned_departure: '2026-12-02 07:00:00' }), null)).toEqual([]));
+});
+
+describe('malformed input raises nothing', () => {
+  it('a malformed paper expiry', () => {
+    for (const bad of ['', 'soon', '2026-13-45x', undefined as unknown as string]) {
+      const c = conditionsFor('VEHICLE_DOC_EXPIRY', 30, facts({ documents: [doc(bad)] }));
+      expect(c).toEqual([]);
+      noBad(c);
+    }
+  });
+  it('a malformed trip departure', () => {
+    const c = conditionsFor('TRIP_NOT_LEFT', 2, facts({ trips: [trip('PLANNED', { planned_departure: 'tomorrow morning' })] }));
+    expect(c).toEqual([]);
+    noBad(c);
+  });
+  it('a malformed arrival stamp', () => {
+    const c = conditionsFor('POD_OVERDUE', null, facts({ trips: [trip('ARRIVED', { actual_arrival: 'yesterday' })] }));
+    expect(c).toEqual([]);
+    noBad(c);
+  });
+  it('a malformed planned end', () => {
+    const c = conditionsFor('WORK_ORDER_LATE', null, facts({ workOrders: [wo('SCHEDULED', 'later')] }));
+    expect(c).toEqual([]);
+  });
+  it('a non-finite POD reminder', () => {
+    for (const h of [NaN, undefined as unknown as number]) {
+      const c = conditionsFor('POD_OVERDUE', null, facts({ podReminderHours: h, trips: [trip('ARRIVED', { actual_arrival: '2026-12-01 09:00:00' })] }));
+      expect(c).toEqual([]);
+      noBad(c);
+    }
+  });
+  it('a malformed now', () => {
+    const c = conditionsFor('TRIP_NOT_LEFT', 2, facts({ now: 'garbage', trips: [trip('PLANNED', { planned_departure: '2026-12-02 07:00:00' })] }));
+    expect(c).toEqual([]);
+  });
 });
 
 describe('planLogisticsAlerts', () => {
@@ -181,9 +218,24 @@ describe('planLogisticsAlerts', () => {
     const plan = planLogisticsAlerts(rules, facts(), active, new Set(['d1']));
     expect(plan.resolve).toEqual([{ alertId: 'a1', reason: 'CLOSED' }]);
   });
-  it('never resolves another rule\'s alert', () => {
+  it('closes the alerts of a rule that is no longer passed (switched off or deleted)', () => {
     const active: ActiveFact[] = [{ alertId: 'a9', ruleId: 'r-other', dedupKey: 'r-other|d1', subjectId: 'd1' }];
-    expect(planLogisticsAlerts(rules, facts(), active, new Set()).resolve).toEqual([]);
+    expect(planLogisticsAlerts(rules, f, active, new Set()).resolve).toEqual([{ alertId: 'a9', reason: 'CLOSED' }]);
+  });
+  it('closes every active alert when no rules remain', () => {
+    const active: ActiveFact[] = [
+      { alertId: 'a1', ruleId: 'r1', dedupKey: 'r1|d1', subjectId: 'd1' },
+      { alertId: 'a2', ruleId: 'r2', dedupKey: 'r2|t1', subjectId: 't1' },
+    ];
+    expect(planLogisticsAlerts([], f, active, new Set()).resolve).toEqual([
+      { alertId: 'a1', reason: 'CLOSED' },
+      { alertId: 'a2', reason: 'CLOSED' },
+    ]);
+  });
+  it('a rule for another event never resolves this event\'s alert', () => {
+    const both: RuleFact[] = [...rules, { ruleId: 'r2', event: 'POD_OVERDUE', thresholdValue: null }];
+    const active: ActiveFact[] = [{ alertId: 'a1', ruleId: 'r1', dedupKey: 'r1|d1', subjectId: 'd1' }];
+    expect(planLogisticsAlerts(both, f, active, new Set())).toEqual({ raise: [], resolve: [] });
   });
   it('raises nothing for a null threshold where one is needed', () => {
     const r: RuleFact[] = [{ ruleId: 'r1', event: 'VEHICLE_DOC_EXPIRY', thresholdValue: null }];

@@ -4,9 +4,12 @@
  * strings compared as strings; stamps are naive `YYYY-MM-DD HH:mm:ss` and read as UTC so the server zone cannot shift
  * them.
  */
+import { WORK_ORDER_STATUSES } from './maintenance.rules';
+import type { TripStatus } from './trip.rules';
 import { LOGISTICS_EVENTS } from '../system/alert-rule/alert-rule.rules';
 
 export const LOGISTICS_ALERT_EVENTS = LOGISTICS_EVENTS;
+type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
 export type LogisticsAlertEvent = (typeof LOGISTICS_ALERT_EVENTS)[number];
 
 export type LogisticsFacts = {
@@ -27,14 +30,14 @@ export type LogisticsFacts = {
     work_order_id: string;
     work_order_no: string;
     registration_no: string;
-    status: string;
+    status: WorkOrderStatus;
     planned_end: string | null;
     is_service_record: boolean;
   }[];
   trips: {
     trip_id: string;
     trip_no: string;
-    status: string;
+    status: TripStatus;
     planned_departure: string | null;
     actual_arrival: string | null;
   }[];
@@ -54,13 +57,31 @@ export type ActiveFact = { alertId: string; ruleId: string; dedupKey: string; su
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
-const utcDay = (date: string) => Date.parse(`${date.slice(0, 10)}T00:00:00Z`);
-const utcStamp = (stamp: string) => Date.parse(`${stamp.slice(0, 10)}T${stamp.slice(11, 19) || '00:00:00'}Z`);
-const daysBetween = (from: string, to: string) => Math.round((utcDay(to) - utcDay(from)) / DAY_MS);
-const hoursBetween = (from: string, to: string) => Math.floor((utcStamp(to) - utcStamp(from)) / HOUR_MS);
+/** Malformed or missing dates and stamps give null, so a bad row raises nothing instead of printing NaN. */
+const DAY = /^\d{4}-\d{2}-\d{2}/;
+const STAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?/;
+const utcDay = (date: unknown): number | null => {
+  if (typeof date !== 'string' || !DAY.test(date)) return null;
+  const t = Date.parse(`${date.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(t) ? t : null;
+};
+const utcStamp = (stamp: unknown): number | null => {
+  if (typeof stamp !== 'string' || !STAMP.test(stamp)) return null;
+  const t = Date.parse(`${stamp.slice(0, 10)}T${stamp.slice(11, 16)}:${stamp.slice(17, 19) || '00'}Z`);
+  return Number.isFinite(t) ? t : null;
+};
+const daysBetween = (from: unknown, to: unknown): number | null => {
+  const a = utcDay(from);
+  const b = utcDay(to);
+  return a === null || b === null ? null : Math.round((b - a) / DAY_MS);
+};
+const hoursBetween = (from: unknown, to: unknown): number | null => {
+  const a = utcStamp(from);
+  const b = utcStamp(to);
+  return a === null || b === null ? null : Math.floor((b - a) / HOUR_MS);
+};
 const ddmmyy = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(2, 4)}`;
 const fmt = (x: number) => x.toLocaleString('en-US');
-const norm = (s: string) => s.trim().toUpperCase().replace(/[\s-]+/g, '_');
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 
 /** Events that cannot be judged without the rule's number. */
@@ -74,7 +95,7 @@ export function conditionsFor(event: LogisticsAlertEvent, threshold: number | nu
     for (const d of facts.documents) {
       if (!d.expiry_date) continue;
       const left = daysBetween(facts.today, d.expiry_date);
-      if (left > (threshold as number)) continue;
+      if (left === null || left > (threshold as number)) continue;
       const when = ddmmyy(d.expiry_date);
       out.push({
         subjectType: 'VEHICLE_DOCUMENT',
@@ -108,17 +129,16 @@ export function conditionsFor(event: LogisticsAlertEvent, threshold: number | nu
   } else if (event === 'WORK_ORDER_LATE') {
     for (const w of facts.workOrders) {
       if (w.is_service_record || !w.planned_end) continue;
-      const status = norm(w.status);
-      if (status !== 'SCHEDULED' && status !== 'IN_PROGRESS') continue;
-      if (w.planned_end.slice(0, 10) >= facts.today) continue;
+      if (w.status !== 'SCHEDULED' && w.status !== 'IN_PROGRESS') continue;
       const late = daysBetween(w.planned_end, facts.today);
+      if (late === null || late < 1) continue;
       const when = ddmmyy(w.planned_end);
       out.push({
         subjectType: 'WORK_ORDER',
         subjectId: w.work_order_id,
         suffix: w.work_order_id,
         title: `${w.work_order_no}: Work order late since ${when}`,
-        message: `Work order ${w.work_order_no} for ${w.registration_no} was planned to end on ${when} and is still ${status === 'SCHEDULED' ? 'scheduled' : 'in progress'}, ${plural(late, 'day')} late.`,
+        message: `Work order ${w.work_order_no} for ${w.registration_no} was planned to end on ${when} and is still ${w.status === 'SCHEDULED' ? 'scheduled' : 'in progress'}, ${plural(late, 'day')} late.`,
         observedValue: late,
       });
     }
@@ -126,7 +146,7 @@ export function conditionsFor(event: LogisticsAlertEvent, threshold: number | nu
     for (const t of facts.trips) {
       if (t.status !== 'ARRIVED' || !t.actual_arrival) continue;
       const hours = hoursBetween(t.actual_arrival, facts.now);
-      if (hours < facts.podReminderHours) continue;
+      if (hours === null || !Number.isFinite(facts.podReminderHours) || hours < facts.podReminderHours) continue;
       out.push({
         subjectType: 'TRIP',
         subjectId: t.trip_id,
@@ -140,7 +160,7 @@ export function conditionsFor(event: LogisticsAlertEvent, threshold: number | nu
     for (const t of facts.trips) {
       if ((t.status !== 'PLANNED' && t.status !== 'CONFIRMED') || !t.planned_departure) continue;
       const hours = hoursBetween(t.planned_departure, facts.now);
-      if (hours < (threshold as number)) continue;
+      if (hours === null || hours < (threshold as number)) continue;
       out.push({
         subjectType: 'TRIP',
         subjectId: t.trip_id,
@@ -173,7 +193,12 @@ export function planLogisticsAlerts(
   }
   const ruleIds = new Set(rules.map((r) => r.ruleId));
   for (const a of active) {
-    if (!ruleIds.has(a.ruleId) || holding.has(a.dedupKey)) continue;
+    if (!ruleIds.has(a.ruleId)) {
+      // The rule was switched off or deleted: nothing will ever close this alert otherwise.
+      resolve.push({ alertId: a.alertId, reason: 'CLOSED' });
+      continue;
+    }
+    if (holding.has(a.dedupKey)) continue;
     resolve.push({ alertId: a.alertId, reason: gone.has(a.subjectId) ? 'CLOSED' : 'RECOVERED' });
   }
   return { raise, resolve };
