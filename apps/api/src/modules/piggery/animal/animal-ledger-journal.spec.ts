@@ -1,4 +1,4 @@
-import { linkLedgerJournals } from './animal-ledger-journal';
+import { linkLedgerJournals, postingAccounts } from './animal-ledger-journal';
 
 const row = (over: Record<string, unknown> = {}) => ({
   entry_id: 'e1', document_no: 'BATCH-1', run_id: null, posting_date: '2026-01-05', cost_amount: '10.0000', bio_asset_item_id: 'item-a', ...over,
@@ -59,5 +59,34 @@ describe('linkLedgerJournals for a death', () => {
     const mortality = journal('dead', [['loss', 352.5]], { description: 'Mortality - BATCH-1' });
     expect(linkLedgerJournals([death], [feed, mortality], new Map(), accounts).get('e1')?.journal_no).toBe('JE-dead');
     expect(linkLedgerJournals([death], [feed], new Map(), accounts).size).toBe(0);
+  });
+});
+
+describe('postingAccounts (the GL columns of the reconciliation file)', () => {
+  const line = (id: string, debit: number, credit: number) => ({ gl_account_id: id, account_code: `C-${id}`, account_name: `Name ${id}`, debit, credit });
+
+  it('names the one account each side of a two-line journal, and the journal total', () => {
+    expect(postingAccounts({ cost_amount: '1.2500' }, [line('acq', 1.25, 0), line('feed', 0, 1.25)], 'acq')).toEqual({
+      gl_debit_code: 'C-acq', gl_debit_name: 'Name acq', gl_credit_code: 'C-feed', gl_credit_name: 'Name feed', journal_total: 1.25,
+    });
+  });
+
+  it('in one feed issue for a group, takes her own asset account for the debit; the credit is the one feed line, and the total is the whole issue', () => {
+    const issue = [line('gp', 5, 0), line('p', 5, 0), line('loc', 5, 0), line('feed', 0, 15)];
+    expect(postingAccounts({ cost_amount: '5' }, issue, 'p')).toMatchObject({ gl_debit_code: 'C-p', gl_credit_code: 'C-feed', journal_total: 15 });
+  });
+
+  it('without her own account on the side, takes the line of her size, and failing that names every account rather than guess', () => {
+    const issue = [line('a', 3, 0), line('b', 7, 0), line('feed', 0, 10)];
+    expect(postingAccounts({ cost_amount: '-7' }, issue, 'none').gl_debit_code).toBe('C-b');
+    expect(postingAccounts({ cost_amount: '4' }, issue, 'none')).toMatchObject({ gl_debit_code: 'C-a / C-b', gl_debit_name: 'Name a / Name b' });
+  });
+
+  it('a costing run for two animals: her accounts, and a journal total of both charges', () => {
+    expect(postingAccounts({ cost_amount: '-35.2957' }, [line('exp', 70.59, 0), line('accum', 0, 70.59)], 'acq')).toMatchObject({ gl_debit_code: 'C-exp', gl_credit_code: 'C-accum', journal_total: 70.59 });
+  });
+
+  it('is empty for a posting with no journal', () => {
+    expect(postingAccounts({ cost_amount: '3000' }, [], 'acq')).toEqual({ gl_debit_code: null, gl_debit_name: null, gl_credit_code: null, gl_credit_name: null, journal_total: null });
   });
 });

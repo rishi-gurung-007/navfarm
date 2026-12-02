@@ -7,6 +7,7 @@ import * as schema from '../../../core/database/schema';
 import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-book-value.service';
 import { GlPostingService } from '../../finance/journal/gl-posting.service';
 import { BIO_DOCUMENT_TYPES as D, bioCodes, bioEventCondition, bioEventsCondition } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
+import { herdClassAccount } from '../../production/batch/herd-account';
 
 const LACTATION_DOC = 'LITTER_COST';
 const BIRTH_DOC = 'LITTER_BIRTH_COST';
@@ -26,8 +27,9 @@ const ALL_ALLOCATION_DOCS = [D.LITTER_BIRTH_COST, D.LITTER_COST, D.LITTER_BIRTH_
 /**
  * What a sow has cost her litter, worked out per sow and moved into the litter's piglet lot (BBP: the piglets' cost comes from the sow's accumulated WIP
  * cost, per sow, not from a batch average). The sow's lactation feed, drug and overhead that are still capitalised, from the farrowing to a date, move from
- * her (and her batch's share) into the lot, ledger-only. It can be done more than once for a litter (before the weaning, when gilts are picked, and at the
- * weaning): each time moves only what has not been moved yet.
+ * her (and her batch's share) into the lot, with the same journal the birth posts where BIO_LITTER_BIRTH is mapped (`journalCapitalisedMove`). It can be
+ * done more than once for a litter (before the weaning, when gilts are picked, and at the weaning): each time moves, and journals, only what has not been
+ * moved yet.
  */
 @Injectable()
 export class LitterCostService {
@@ -227,14 +229,17 @@ export class LitterCostService {
     opts: { asOf: string; divisor: number },
     tenantId: string,
     userPayload?: { userId?: string },
-  ): Promise<{ note: string; perPiglet: string | null; moved: number }> {
+  ): Promise<{ note: string; perPiglet: string | null; moved: number; journal: string | null }> {
     const from = String(farrow.farrowing_date).slice(0, 10);
     const capitalised = await this.move('LACTATION', farrow, sow, { from, to: opts.asOf, asOf: opts.asOf, divisor: opts.divisor }, tenantId, userPayload);
+    // The capitalised part is journalled as the birth's is (before 2 Dec 2026 it moved in the ledger only, and the GL kept it on the sow).
+    const capitalisedJournal = capitalised.moved >= 0.005 ? await this.journalCapitalisedMove('LACTATION', farrow, sow, capitalised, opts.asOf, tenantId, userPayload) : null;
+    const capitalisedNote = capitalised.note + (capitalisedJournal ? ` Journal ${capitalisedJournal} posted (Dr Piglets Inventory / Cr the sow's asset).` : '');
     const expensed = await this.moveExpensed('LACTATION', farrow, sow, { from, to: opts.asOf, asOf: opts.asOf }, tenantId, userPayload);
-    if (!(expensed.moved >= 0.005) || !farrow.piglet_batch_id) return capitalised;
+    if (!(expensed.moved >= 0.005) || !farrow.piglet_batch_id) return { note: capitalisedNote, perPiglet: capitalised.perPiglet, moved: capitalised.moved, journal: capitalisedJournal };
     // The litter's cost per piglet is everything the lot has been given, capitalised and expensed, over the piglets it is spread over.
     const per = opts.divisor > 0 ? ((await this.totalAllocated(farrow.piglet_batch_id, tenantId)) / opts.divisor).toFixed(6) : capitalised.perPiglet;
-    return { note: capitalised.note + expensed.note, perPiglet: per, moved: Math.round((capitalised.moved + expensed.moved) * 1e4) / 1e4 };
+    return { note: capitalisedNote + expensed.note, perPiglet: per, moved: Math.round((capitalised.moved + expensed.moved) * 1e4) / 1e4, journal: capitalisedJournal ?? expensed.journal };
   }
 
   /**
@@ -257,22 +262,7 @@ export class LitterCostService {
     const from = mating?.d ? String(mating.d).slice(0, 10) : addDays(farrowingDate, -116);
     const moved = await this.move('BIRTH', farrow, sow, { from, to: addDays(farrowingDate, -1), asOf: farrowingDate, divisor: liveBorn }, tenantId, userPayload);
     let journal: string | null = null;
-    if (moved.moved >= 0.005 && farrow.piglet_batch_id) {
-      const [lot] = await this.db.select().from(schema.batchHeader).where(eq(schema.batchHeader.batch_id, farrow.piglet_batch_id)).limit(1);
-      try {
-        const posted: any = await this.glPosting.postBatchCostEntry({
-          tenantId, companyId: farrow.company_id ?? sow.company_id, transactionType: 'BIO_LITTER_BIRTH', amount: moved.moved, documentNo: lot?.batch_no ?? String(farrow.piglet_lot_no ?? ''),
-          documentLineId: farrow.farrow_id, postingDate: farrowingDate, description: `Litter ${farrow.piglet_lot_no ?? ''} born to ${sow.animal_code}: cost per piglet ${moved.perPiglet ? Number(moved.perPiglet).toFixed(4) : ''}`,
-          nobId: lot?.nob_id ?? undefined, lobId: lot?.lob_id ?? undefined, userId: userPayload?.userId,
-          // Out of the account the sow's cost is carried in.
-          creditAccountId: await this.glPosting.animalAssetAccountId(sow.animal_id),
-        });
-        journal = posted?.journal_no ?? posted?.journal_id ?? 'posted';
-      } catch (error) {
-        // No mapping is set up for BIO_LITTER_BIRTH: the value still moves in the bio-asset ledger, with no journal until Finance adds the mapping.
-        if (!(error instanceof BadRequestException) || !/No GL mapping/.test(error.message)) throw error;
-      }
-    }
+    if (moved.moved >= 0.005) journal = await this.journalCapitalisedMove('BIRTH', farrow, sow, moved, farrowingDate, tenantId, userPayload);
     // Finance, 13 Nov: a mature sow's expensed feed and overhead from her mating go to the litter too, by a reclass journal.
     const capitalisedMoved = moved.moved;
     const expensed = await this.moveExpensed('BIRTH', farrow, sow, { from, to: addDays(farrowingDate, -1), asOf: farrowingDate }, tenantId, userPayload);
@@ -288,7 +278,7 @@ export class LitterCostService {
       : zeroCost
       ? ` The litter opens at 0.00: ${sow.animal_code} had no feed, drug or overhead capitalised between ${from} and ${addDays(farrowingDate, -1)} (feed from her costing start is expensed, and a sow with no feed entered before the farrowing has none), so piglets and gilts carry no cost until the lactation cost moves at the weaning.`
       : `${moved.note} Basis: the sow's capitalised feed, drug, overhead and semen from ${from} to ${addDays(farrowingDate, -1)} (the window awaits Finance's confirmation).`;
-    return { ...moved, note: note + expensed.note, journal, zeroCost };
+    return { note: note + expensed.note, perPiglet: moved.perPiglet, moved: moved.moved, journal, zeroCost };
   }
 
   private async move(
@@ -298,8 +288,8 @@ export class LitterCostService {
     win: { from: string; to: string; asOf: string; divisor: number },
     tenantId: string,
     userPayload?: { userId?: string },
-  ): Promise<{ note: string; perPiglet: string | null; moved: number }> {
-    const none = { note: '', perPiglet: null, moved: 0 };
+  ): Promise<{ note: string; perPiglet: string | null; moved: number; own: number; shared: number }> {
+    const none = { note: '', perPiglet: null, moved: 0, own: 0, shared: 0 };
     const sowBatchId = farrow.batch_id ?? sow.current_batch_id;
     if (!farrow.piglet_batch_id || !sowBatchId || !(win.divisor > 0)) return none;
 
@@ -377,7 +367,55 @@ export class LitterCostService {
         : ` Lactation cost ${total.toFixed(2)} moved from ${sow.animal_code} to the piglet lot (${perPiglet.toFixed(4)} per piglet).`,
       perPiglet: perPiglet.toFixed(6),
       moved: total,
+      own: ownPart,
+      shared: batchPart,
     };
+  }
+
+  /**
+   * The journal for capitalised cost moved from a sow to her litter, at birth or over her lactation: Dr the lot's account (the BIO_LITTER_BIRTH debit) / Cr the
+   * account the cost was capitalised into. Her own part comes out of her asset account; her batch's share (cost entered for the batch, not for her) out of the
+   * account the batch's capitalised cost went into (its animals' one class account, else the mapping's credit), so each account gives back what it took.
+   * Opt-in: with no BIO_LITTER_BIRTH mapping the value still moves in the bio-asset ledger and nothing is posted (null) until Finance adds the mapping.
+   */
+  private async journalCapitalisedMove(
+    kind: 'LACTATION' | 'BIRTH',
+    farrow: typeof schema.farrowingRecord.$inferSelect,
+    sow: typeof schema.animalRegister.$inferSelect,
+    moved: { own: number; shared: number; perPiglet: string | null },
+    postingDate: string,
+    tenantId: string,
+    userPayload?: { userId?: string },
+  ): Promise<string | null> {
+    const sowBatchId = farrow.batch_id ?? sow.current_batch_id;
+    if (!farrow.piglet_batch_id) return null;
+    const [lot] = await this.db.select().from(schema.batchHeader).where(eq(schema.batchHeader.batch_id, farrow.piglet_batch_id)).limit(1);
+    const per = moved.perPiglet ? Number(moved.perPiglet).toFixed(4) : '';
+    const what = kind === 'BIRTH'
+      ? `Litter ${farrow.piglet_lot_no ?? ''} born to ${sow.animal_code}: cost per piglet ${per}`
+      : `${sow.animal_code}'s lactation cost to her litter ${farrow.piglet_lot_no ?? ''} (farrowing to ${postingDate}): cost per piglet ${per}`;
+    const parts = [
+      { amount: moved.own, description: what, credit: () => this.glPosting.animalAssetAccountId(sow.animal_id) },
+      { amount: moved.shared, description: `${what} (her batch's share)`, credit: async () => (sowBatchId ? herdClassAccount(this.db, this.glPosting, sowBatchId) : undefined) },
+    ];
+    let journal: string | null = null;
+    for (const part of parts) {
+      if (!(part.amount >= 0.005)) continue;
+      try {
+        const posted: any = await this.glPosting.postBatchCostEntry({
+          tenantId, companyId: farrow.company_id ?? sow.company_id, transactionType: 'BIO_LITTER_BIRTH', amount: part.amount, documentNo: lot?.batch_no ?? String(farrow.piglet_lot_no ?? ''),
+          documentLineId: farrow.farrow_id, postingDate, description: part.description,
+          nobId: lot?.nob_id ?? undefined, lobId: lot?.lob_id ?? undefined, userId: userPayload?.userId,
+          creditAccountId: await part.credit(),
+        });
+        journal = journal ?? posted?.journal_no ?? posted?.journal_id ?? 'posted';
+      } catch (error) {
+        // No mapping is set up for BIO_LITTER_BIRTH: the value still moves in the bio-asset ledger, with no journal until Finance adds the mapping.
+        if (!(error instanceof BadRequestException) || !/No GL mapping/.test(error.message)) throw error;
+        return null;
+      }
+    }
+    return journal;
   }
 }
 

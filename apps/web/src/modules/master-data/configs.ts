@@ -2971,9 +2971,10 @@ const item: MasterDataConfig = {
       queryParams: { is_biological_asset: 'kind' },
       queryValueMap: { is_biological_asset: { true: 'BIOLOGICAL' } },
       helpText:
-        'The group that holds this item\u2019s GL accounts: an inventory group for a stock item, a biological group for an animal item (its accounts must cover the costing method). Set the accounts under Posting Groups.',
+        'The group that holds this item\u2019s GL accounts: an inventory group for a stock item, a biological group for an animal item (its accounts must cover the costing method). Set the accounts under Posting Groups. Once the item\u2019s animals have been charged, a group can still be picked if its accounts are the ones already charged; it may add a fair value adjustment account the item does not have yet.',
       section: 'Accounting',
-      ...bioLock,
+      // Not locked with the costing terms (bioLock): the API refuses a group that would change an account a run has charged, and lets a first fair value
+      // adjustment account through (0268). Locking the field here left a charged item with no group no way to name that account at all.
     },
     {
       key: 'posting_group_accounts',

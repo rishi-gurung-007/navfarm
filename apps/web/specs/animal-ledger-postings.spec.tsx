@@ -1,6 +1,6 @@
 /**
  * The Bio-Asset Ledger Postings card on an animal: each posting names the journal entry it was posted with, and the journal number opens that
- * journal (header and lines, with each account's code and name) in a window. A posting without a journal shows a dash.
+ * journal (header and lines, with each account's code and name, which GET /journal/:id returns) in a window. A posting without a journal shows a dash.
  */
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -22,8 +22,8 @@ const entries = [
 beforeEach(() => {
   (api.get as jest.Mock).mockReset().mockImplementation(async (url: string) => {
     if (url === "/journal/j1") return { data: { journal_id: "j1", journal_no: "JE-000001", status: "POSTED", posting_date: "2026-01-31", source: "SYSTEM", source_document_no: "BCR-1", lines: [
-      { line_id: "l1", gl_account_id: "g1", debit_amount: "45.00", credit_amount: "0.00", description: "Fair value gain" },
-      { line_id: "l2", gl_account_id: "g2", debit_amount: "0.00", credit_amount: "45.00", description: "Fair value gain" },
+      { line_id: "l1", gl_account_id: "g1", account_code: "1109", account_name: "P-Loc-F Acquisition Cost", debit_amount: "45.00", credit_amount: "0.00", description: "Fair value gain" },
+      { line_id: "l2", gl_account_id: "g2", account_code: "4103", account_name: "Fair Value Gain/Loss", debit_amount: "0.00", credit_amount: "45.00", description: "Fair value gain" },
     ] } };
     return { data: [{ gl_account_id: "g1", account_code: "1109", account_name: "P-Loc-F Acquisition Cost" }, { gl_account_id: "g2", account_code: "4103", account_name: "Fair Value Gain/Loss" }] };
   });
@@ -58,7 +58,9 @@ describe("AnimalLedgerPostings journal entries", () => {
     const [name, csv] = (downloadCsvFile as jest.Mock).mock.calls[0];
     expect(name).toMatch(/^bio-asset-postings-PF-BOAR-06-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(csv.split("\r\n")).toHaveLength(4);
-    expect(csv).toContain("PF-BOAR-06,2026-02-01,Consumption (expensed),Expensed");
+    // Entry type is the plain kind; Treatment says it was expensed (the screen keeps "Consumption (expensed)").
+    expect(csv).toContain("PF-BOAR-06,2026-02-01,Consumption,Expensed");
+    expect(csv).not.toContain("(expensed)");
     expect(csv).toContain("JE-000001");
   });
 });

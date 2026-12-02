@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Eye, Inbox, Loader2, Search } from "lucide-react";
 import { api } from "@/services/api-client";
 import { Button } from "@/components/ui/button";
+import { DateInput } from "@/components/ui/date-input";
 import { Dialog } from "@/components/ui/dialog";
 import { ReasonSelect } from "@/components/ui/reason-select";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -12,6 +13,8 @@ import { showToast } from "@/components/ui/toast";
 import { getActiveCompanyId, getStoredUser, hasPermission } from "@/hooks/useAuth";
 import { useLanguage } from "@/hooks/useLanguage";
 import { formatQuantity } from "@/lib/utils";
+import { todayStored } from "@/utils/date-input";
+import { formatDate } from "@/utils/date-short";
 
 type Row = Record<string, any>;
 
@@ -101,8 +104,9 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
   const [entries, setEntries] = useState<Record<string, { value: string; verdict: string; text: string }>>({});
   const [reasonId, setReasonId] = useState("");
   const [deviation, setDeviation] = useState(false);
-  // The whole lot is accepted or rejected as one: no partial quantities, and stock posts on the day of the decision.
-  const postingDate = todayStr();
+  // The whole lot is accepted or rejected as one: no partial quantities. Stock posts on the Posting Date: today unless the inspector
+  // dates it back (a lot checked months ago entered as stock on the day it was), never before the collection or receipt.
+  const [postingDate, setPostingDate] = useState(todayStored());
   const [remarks, setRemarks] = useState("");
   // What becomes of the rejected quantity: chosen on completion, on refusing a deviation, or later for one held for a decision.
   const [disposition, setDisposition] = useState("");
@@ -116,6 +120,8 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
       const data = unwrap<Row>(await api.get(`/qc-inspection/${id}`));
       setInsp(data);
       setViewRound(null);
+      // A deviation waiting for approval carries the date its inspector chose.
+      setPostingDate(data.posting_date ? day(data.posting_date) : todayStored());
       setDisposition(data.rejection_disposition && data.rejection_disposition !== "HOLD" ? data.rejection_disposition : "");
       setRejectionRef(data.rejection_ref || "");
       setEntries(Object.fromEntries((data.lines || []).map((l: Row) => [l.line_id, {
@@ -149,6 +155,19 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
   const acceptedQty = failed && !deviation ? 0 : quantity;
   const rejectedQty = Math.round((quantity - acceptedQty) * 1e4) / 1e4;
   const needsReason = failed || rejectedQty > 0;
+  // The Posting Date's range, the API's rule (qc-inspection.rules.ts, postingDateProblem): from the collection or receipt, and from the
+  // last check that decides the lot (recorded, or being recorded now), up to today.
+  const today = todayStored();
+  const checkedOn = rounds
+    .filter((r) => r.status === "DONE" || (open && r.round_no === currentRound?.round_no))
+    .map((r) => day(r.due_date))
+    .sort()
+    .pop();
+  const earliestPosting = [day(insp?.source_posting_date), checkedOn ?? ""].sort().pop() || undefined;
+  const postingDateField = (hint: string) =>
+    labelled("Posting Date *",
+      <DateInput className={control} value={postingDate} min={earliestPosting} max={today} onChange={(e) => setPostingDate(e.target.value)} aria-label={tLabel("Posting Date")} />,
+      `${tLabel(hint)}${earliestPosting ? ` ${tLabel("From")} ${formatDate(earliestPosting)} ${tLabel("to today.")}` : ""}`);
   const editable = open && canEdit;
   const lineEditable = (l: Row) => editable && enteringIds.has(l.line_id) && currentDue;
   const lineEntry = (l: Row) => {
@@ -279,7 +298,7 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
             {insp?.status === "PENDING_APPROVAL" && canApprove && (
               <>
                 <Button size="sm" variant="outline" disabled={busy || (refuseNeedsDisposition && !disposition)} onClick={() => decide(false)}>{tLabel("Refuse deviation")}</Button>
-                <Button size="sm" disabled={busy} onClick={() => decide(true)}>{tLabel("Approve deviation")}</Button>
+                <Button size="sm" disabled={busy || !postingDate} onClick={() => decide(true)}>{tLabel("Approve deviation")}</Button>
               </>
             )}
             {settlable && (
@@ -291,7 +310,7 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
               </Button>
             )}
             {editable && completingNow && (
-              <Button size="sm" disabled={busy || missing || !currentDue || (needsReason && !reasonId) || (needsDisposition && !disposition)} onClick={complete}>
+              <Button size="sm" disabled={busy || missing || !currentDue || !postingDate || (needsReason && !reasonId) || (needsDisposition && !disposition)} onClick={complete}>
                 {busy ? tLabel("Saving...") : tLabel("Complete inspection")}
               </Button>
             )}
@@ -322,6 +341,7 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
 
               {read("Quantity", <span className="font-semibold">{formatQuantity(quantity)} {insp.uom}</span>)}
               {read("Inventory entry", insp.ledger_entry_id ? tLabel("Posted") : tLabel("Not posted yet"))}
+              {insp.posting_date && insp.status !== "OPEN" ? read("Posting Date", day(insp.posting_date)) : null}
               {insp.approved_by ? read("Approved on", day(insp.approved_at)) : null}
             </div>
           </section>
@@ -404,7 +424,8 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
           {editable && completingNow ? (
             <section>
               <SectionTitle>{tLabel("Outcome")}</SectionTitle>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {postingDateField("The day the accepted quantity enters stock.")}
                 {labelled(needsReason ? "Reason Code *" : "Reason Code", <ReasonSelect valueFormat="id" value={reasonId} onChange={(v) => setReasonId(v)} onClear={() => setReasonId("")} triggerClassName="nf-input-sm h-9" />)}
                 {labelled("Remarks", <input className={control} value={remarks} onChange={(e) => setRemarks(e.target.value)} />)}
               </div>
@@ -433,6 +454,14 @@ function InspectionDialog({ id, onClose, onChanged }: { id: string; onClose: () 
                 </div>
               </section>
             )
+          )}
+          {insp.status === "PENDING_APPROVAL" && canApprove && (
+            <section>
+              <SectionTitle>{tLabel("If the deviation is approved")}</SectionTitle>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {postingDateField("Approving posts the accepted quantity to stock on this day.")}
+              </div>
+            </section>
           )}
           {insp.status === "PENDING_APPROVAL" && canApprove && !fromTransferReceipt && (
             <section>

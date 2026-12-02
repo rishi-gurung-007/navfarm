@@ -1777,7 +1777,7 @@ export class StockTransferService {
       updated_at: toMysqlTimestamp(),
     };
     if (status === 'POSTED') {
-      statusUpdate.posted_at = toMysqlTimestamp();
+      statusUpdate.posted_at = sql`CURRENT_TIMESTAMP`; // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
       statusUpdate.posted_by = userPayload?.userId || null;
     }
     const [claim] = await this.db
@@ -3241,7 +3241,7 @@ export class StockTransferService {
           vehicle_no: trip?.vehicle_no || dto.vehicle_no?.trim() || null,
           posting_date: shipmentPostingDate,
           remarks: formattedRemarks,
-          posted_at: toMysqlTimestamp() as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: user?.userId || null,
           updated_by: user?.userId || null,
         })
@@ -3630,7 +3630,7 @@ export class StockTransferService {
         .update(schema.stockTransfer)
         .set({
           status: postReceiptStatus,
-          posted_at: toMysqlTimestamp() as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: userPayload?.userId || null,
           updated_by: userPayload?.userId || null,
         })

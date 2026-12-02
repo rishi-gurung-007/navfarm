@@ -105,3 +105,36 @@ export function lockedAccountChanges(before: GroupAccounts, changed: AccountFiel
 export function changedAccounts(before: GroupAccounts, after: GroupAccounts): AccountField[] {
   return ACCOUNT_FIELDS.filter((f) => after[f] !== undefined && (has(after[f]) ? after[f] : null) !== (has(before[f]) ? before[f] : null));
 }
+
+/**
+ * The balance-sheet roles of a biological account: what an animal cost, what has been amortised off it, and its fair value apart from cost. An account in one of
+ * these roles holds that one thing. Profit and loss accounts (expense, fair value gain / loss, mortality) may be shared among themselves.
+ */
+export const BALANCE_SHEET_ROLES: readonly AccountField[] = ['asset_gl_id', 'accum_amort_gl_id', 'fv_adjustment_gl_id'];
+
+/** Where an account is already used, and in which role: another posting group's account, or an item's own account column. */
+export interface AccountUse { account_id: string; field: AccountField; where: string }
+
+/**
+ * Accounts of a biological group that would play two roles, as messages; empty when none does. An account in a balance-sheet role must not be used in any other
+ * role, in this group or elsewhere (`elsewhere`: other groups' accounts and items' own columns). Example: GGP-IMP-MALE was saved with "Accumulated Amortization -
+ * GGP-Imp-M" (150210, the accumulated account of GGP-IMP-M) as its acquisition account, and the goods receipt posted in the minutes before it was corrected
+ * debited the animals' cost to the accumulated account, where it stayed (JE-000154).
+ */
+export function accountRoleConflicts(kind: string, accounts: GroupAccounts, elsewhere: AccountUse[], codeOf: (id: string) => string = (id) => id): string[] {
+  if (kind !== 'BIOLOGICAL') return [];
+  const mine: AccountUse[] = BIO_ACCOUNT_FIELDS.filter((f) => has(accounts[f])).map((f) => ({ account_id: accounts[f] as string, field: f, where: 'this group' }));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const a of mine) {
+    for (const b of [...mine, ...elsewhere]) {
+      if (b === a || b.account_id !== a.account_id || b.field === a.field) continue;
+      if (!BALANCE_SHEET_ROLES.includes(a.field) && !BALANCE_SHEET_ROLES.includes(b.field)) continue;
+      const key = [a.account_id, ...[a.field, b.field].sort(), b.where].join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(`${ACCOUNT_LABELS[a.field]}: ${codeOf(a.account_id)} is already the ${ACCOUNT_LABELS[b.field].toLowerCase()} of ${b.where}. An account holds one of cost, accumulated amortization or fair value adjustment; choose another.`);
+    }
+  }
+  return out;
+}

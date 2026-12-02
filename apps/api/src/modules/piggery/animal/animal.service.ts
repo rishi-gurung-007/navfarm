@@ -42,11 +42,14 @@ import { AnimalMovementLogService } from '../animal-movement-log/animal-movement
 
 import { NumberSeriesService } from '../../system/number-series/number-series.service';
 import { BatchService } from '../../production/batch/batch.service';
-import { linkLedgerJournals } from './animal-ledger-journal';
+import { linkLedgerJournals, postingAccounts } from './animal-ledger-journal';
 import { AnimalBookValueService } from '../../inventory/bio-asset-ledger/animal-book-value.service';
 import { BioCostingStartService } from '../../finance/bio-costing/bio-costing-start.service';
 import { BioCostingResidualService } from '../../finance/bio-costing/bio-costing-residual.service';
 import { BioCostingExitService } from '../../finance/bio-costing/bio-costing-exit.service';
+
+/** The journals of an animal's own exit (death write-off, sale proceeds, gain or loss, conversion), against her animal code. */
+export const ANIMAL_EXIT_JOURNAL_TYPE = 'ANIMAL_EXIT';
 import { GlPostingService } from '../../finance/journal/gl-posting.service';
 import { assertStageFitsAnimal } from '../../production/stage/stage-gender';
 import { NobLobResolutionService } from '../../core/operational-area/nob-lob-resolution.service';
@@ -2102,6 +2105,8 @@ export class AnimalService {
         description: `${description} — ${animal.animal_code}`,
         nobId: animal.nob_id || undefined,
         lobId: animal.lob_id || undefined,
+        // The document is the animal, not a batch: tagged BATCH with an animal code, the journal named a batch that does not exist and its source could not be opened.
+        sourceDocumentType: ANIMAL_EXIT_JOURNAL_TYPE,
         userId: userPayload?.userId,
         reverseDirection,
         ...(assetAccount
@@ -2813,7 +2818,7 @@ export class AnimalService {
       ...entries.filter((e) => e.event === 'MORTALITY').map((e) => e.batch_no),
       ...runNos.values(),
     ].filter((v): v is string => !!v))];
-    if (documents.length === 0) return entries.map((e) => ({ ...e, journal_id: null as string | null, journal_no: null as string | null }));
+    if (documents.length === 0) return entries.map((e) => ({ ...e, journal_id: null as string | null, journal_no: null as string | null, ...postingAccounts(e, [], null) }));
 
     const journals = await this.db
       .select({
@@ -2827,8 +2832,16 @@ export class AnimalService {
       .where(and(inArray(schema.journalHeader.source_document_no, documents), isNull(schema.journalHeader.deleted_at)));
     const lines = journals.length
       ? await this.db
-          .select({ journal_id: schema.journalLine.journal_id, gl_account_id: schema.journalLine.gl_account_id, debit: schema.journalLine.debit_amount })
+          .select({
+            journal_id: schema.journalLine.journal_id,
+            gl_account_id: schema.journalLine.gl_account_id,
+            debit: schema.journalLine.debit_amount,
+            credit: schema.journalLine.credit_amount,
+            account_code: schema.glAccountMaster.account_code,
+            account_name: schema.glAccountMaster.account_name,
+          })
           .from(schema.journalLine)
+          .leftJoin(schema.glAccountMaster, eq(schema.glAccountMaster.gl_account_id, schema.journalLine.gl_account_id))
           .where(inArray(schema.journalLine.journal_id, journals.map((j) => j.journal_id)))
       : [];
     const itemIds = [...new Set(entries.map((e) => e.bio_asset_item_id))];
@@ -2847,7 +2860,17 @@ export class AnimalService {
       runNos,
       new Map(accounts.map((a) => [a.item_id, a.gl_id])),
     );
-    return entries.map((e) => ({ ...e, journal_id: links.get(e.entry_id)?.journal_id ?? null, journal_no: links.get(e.entry_id)?.journal_no ?? null }));
+    const ownAccount = new Map(accounts.map((a) => [a.item_id, a.gl_id]));
+    // The accounts each posting went to, for the reconciliation file (Dr / Cr account, and the journal's whole amount).
+    return entries.map((e) => {
+      const link = links.get(e.entry_id);
+      const journalLines = link
+        ? lines
+            .filter((l) => l.journal_id === link.journal_id)
+            .map((l) => ({ gl_account_id: l.gl_account_id, account_code: l.account_code, account_name: l.account_name, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 }))
+        : [];
+      return { ...e, journal_id: link?.journal_id ?? null, journal_no: link?.journal_no ?? null, ...postingAccounts(e, journalLines, ownAccount.get(e.bio_asset_item_id)) };
+    });
   }
 
   /**

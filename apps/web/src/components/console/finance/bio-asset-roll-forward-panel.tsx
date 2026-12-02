@@ -14,17 +14,10 @@ import { StatRow, StatCard } from "@/components/ui/stat-row";
 import { getActiveCompanyId } from "@/hooks/useAuth";
 import { useLanguage } from "@/hooks/useLanguage";
 import { useCompanyCurrency } from "@/hooks/useCompanyCurrency";
+import { downloadCsvFile } from "@/modules/master-data/utils/master-csv";
+import { buildRollForwardCsv, FV_SPLIT_KEYS } from "./bio-asset-roll-forward-export";
 
 type Row = Record<string, any>;
-
-/** The parts of the fair value movement the report splits it into (gap D), in the order they are shown. */
-const FV_SPLIT_KEYS = [
-  ["weight_and_head", "barfFvSplitWeight"],
-  ["price", "barfFvSplitPrice"],
-  ["cost_and_exits", "barfFvSplitCost"],
-  ["first_valuation", "barfFvSplitFirst"],
-  ["not_split", "barfFvSplitNotSplit"],
-] as const;
 
 function unwrap<T = any>(res: any): T {
   return (Array.isArray(res) ? res : res?.data ?? res) as T;
@@ -43,7 +36,7 @@ const S = {
 };
 
 export default function BioAssetRollForwardPanel() {
-  const { formatMoney } = useCompanyCurrency();
+  const { formatMoney, currency } = useCompanyCurrency();
   const formatCurrency = (val?: number | string | null) => formatMoney(val == null ? 0 : Number(val));
   const { t } = useLanguage();
   const companyId = getActiveCompanyId();
@@ -80,48 +73,13 @@ export default function BioAssetRollForwardPanel() {
     loadStatement();
   }, [companyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Everything the statement shows, and the per-animal fair value split behind it. The period is the generated statement's own, not the
+  // date pickers', which may have been changed since without pressing Generate.
   const exportCsv = () => {
     if (!data) return;
-    const lines: Array<Array<string | number | null | undefined>> = [
-      [t("barfCsvTitle")],
-      [t("barfCsvPeriod", { dateFrom, dateTo })],
-      [],
-      [t("barfCsvMovementLine"), t("barfCsvAmountInr")],
-      [t("barfOpeningCarryingValue"), data.openingCarryingValue],
-      [t("barfCsvAcquisitions"), data.movements.acquisitions],
-      [t("barfCsvGrowthCapitalization"), data.movements.growthCapitalization],
-      [t("barfCsvAmortization"), data.movements.amortization],
-      [t("barfCsvFairValueAdjustments"), data.movements.fairValueAdjustments],
-      ...FV_SPLIT_KEYS.map(([key, label]) => [`  ${t(label)}`, data.fairValueSplit?.total?.[key] ?? 0]),
-      [t("barfCsvHarvestTransfers"), data.movements.harvestTransfers],
-      [t("barfCsvDisposals"), data.movements.disposals],
-      [t("barfNetPeriodMovements"), data.movements.netMovement],
-      [t("barfClosingCarryingValue"), data.closingCarryingValue],
-      [],
-      [t("barfCsvGlReconciliation")],
-    ];
-
-    if (glReconciliationUnavailable) {
-      lines.push(
-        [t("barfCsvReconciledStatus"), "UNAVAILABLE"],
-        ["Reason", glReconciliationUnavailableReason],
-      );
-    } else {
-      lines.push(
-        [t("barfCsvTotalGlBalance"), data.glReconciliation.totalGlBalance],
-        [t("barfCsvGlVariance"), data.glReconciliation.variance],
-        [t("barfCsvReconciledStatus"), data.glReconciliation.isReconciled ? t("barfCsvReconciled") : t("barfCsvVarianceDetected")],
-      );
-    }
-
-    const csvContent = "data:text/csv;charset=utf-8," + lines.map((e) => e.join(",")).join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `IAS41_Bio_Asset_RollForward_${dateFrom}_${dateTo}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const from = String(data.dateFrom ?? dateFrom).slice(0, 10);
+    const to = String(data.dateTo ?? dateTo).slice(0, 10);
+    downloadCsvFile(`IAS41_Bio_Asset_RollForward_${from}_${to}.csv`, buildRollForwardCsv(data, t, from, to, currency?.iso_code));
   };
 
   return (

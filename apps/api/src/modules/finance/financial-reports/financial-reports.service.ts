@@ -425,8 +425,9 @@ export class FinancialReportsService {
 
   /**
    * The roll-forward by costed item, and the tie-out of the run postings to the GL. The ledger side of each row is built from the
-   * ledger alone; the GL side from posted journal lines of the costing runs and the exits. They are independent, so a difference means
-   * something real: a death whose amortisation was never cleared, a run journal reversed on one side only.
+   * ledger alone; the GL side from posted journal lines (the runs' own journals for the period rows, every posting for the accumulated account to date).
+   * They are independent, so a difference means something real: a death whose amortisation was never cleared, a run journal reversed on one side only,
+   * a posting from elsewhere that landed in the accumulated account.
    */
   private async bioCostingBreakdown(tenantId: string, companyId: string, conditions: any[], dateFrom: string, dateTo: string, scope: FarmScope) {
     const L = schema.bioAssetLedger, A = schema.animalRegister, I = schema.itemMaster;
@@ -478,7 +479,9 @@ export class FinancialReportsService {
       .innerJoin(GA, eq(JL.gl_account_id, GA.gl_account_id))
       .where(and(
         eq(JH.tenant_id, tenantId), eq(JH.company_id, companyId), eq(JH.status, 'POSTED'), isNull(JH.deleted_at),
-        inArray(JH.source_document_type, ['BIO_COSTING_RUN', 'BIO_ASSET_EXIT']), inArray(JL.gl_account_id, [...accountIds]), lte(JH.posting_date, dateTo),
+        // Every posting to these accounts, whatever made it: the period rows below read only the runs' journals, but the accumulated account is compared to
+        // date as a whole, so anything else that reached it (a goods receipt posted to it, JE-000154) shows as a difference instead of hiding behind the runs.
+        inArray(JL.gl_account_id, [...accountIds]), lte(JH.posting_date, dateTo),
         ...(scope.lobId ? [eq(JL.lob_id, scope.lobId)] : []),
       ));
     const named = new Map<string, { code: string; name: string }>();

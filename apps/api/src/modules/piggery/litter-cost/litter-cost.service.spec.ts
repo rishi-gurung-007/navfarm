@@ -22,12 +22,12 @@ describe('LitterCostService', () => {
     update: jest.fn(() => ({ set: jest.fn((v: any) => { sets.push(v); return { where: jest.fn().mockResolvedValue({}) }; }) })),
   };
   const refresh = jest.fn();
-  const gl = { postBatchCostEntry: jest.fn(), animalAssetAccountId: jest.fn().mockResolvedValue(undefined), hasMapping: jest.fn().mockResolvedValue(false), mappedAccount: jest.fn().mockResolvedValue(undefined) };
+  const gl = { postBatchCostEntry: jest.fn(), animalAssetAccountId: jest.fn().mockResolvedValue(undefined), animalAssetAccountIds: jest.fn().mockResolvedValue(new Map()), hasMapping: jest.fn().mockResolvedValue(false), mappedAccount: jest.fn().mockResolvedValue(undefined) };
   const farrow: any = { farrow_id: 'f1', batch_id: 'b-sows', piglet_batch_id: 'b-lot', farrowing_date: '2026-10-05', piglet_lot_no: 'LOT-1' };
   const sow: any = { animal_id: 'sow-1', animal_code: 'SOW-1', item_id: 'item-sow' };
 
   beforeEach(async () => {
-    rows.clear(); inserted.length = 0; sets.length = 0; refresh.mockClear(); gl.postBatchCostEntry.mockReset(); gl.hasMapping.mockReset().mockResolvedValue(false); gl.mappedAccount.mockReset().mockResolvedValue(undefined);
+    rows.clear(); inserted.length = 0; sets.length = 0; refresh.mockClear(); gl.postBatchCostEntry.mockReset(); gl.hasMapping.mockReset().mockResolvedValue(false); gl.mappedAccount.mockReset().mockResolvedValue(undefined); gl.animalAssetAccountId.mockReset().mockResolvedValue(undefined); gl.animalAssetAccountIds.mockReset().mockResolvedValue(new Map());
     const moduleRef = await Test.createTestingModule({
       providers: [LitterCostService, { provide: ClsService, useValue: transactionCls(db) }, { provide: AnimalBookValueService, useValue: { refreshCache: refresh } }, { provide: GlPostingService, useValue: gl }],
     }).compile();
@@ -140,6 +140,57 @@ describe('LitterCostService', () => {
       const r = await service.allocate(born, sow, { asOf: '2026-10-26', divisor: 12 }, 't');
       expect(r.moved).toBe(30);
       expect(Number(r.perPiglet)).toBeCloseTo(10, 6); // (90 at birth + 30 since) / 12
+    });
+  });
+
+  describe('the capitalised lactation cost is journalled as the birth cost is (2 Dec 2026)', () => {
+    beforeEach(() => { already(0); lotEntry(); });
+
+    it("posts Dr the lot's account / Cr the sow's asset account for what moved, dated the move, and reports it", async () => {
+      gl.animalAssetAccountId.mockResolvedValue('acct-sow');
+      gl.postBatchCostEntry.mockResolvedValue({ journal_no: 'JE-000201' });
+      const r = await service.allocate(farrow, sow, { asOf: '2026-10-26', divisor: 10 }, 't');
+      expect(r).toMatchObject({ moved: 60, journal: 'JE-000201' });
+      expect(gl.postBatchCostEntry).toHaveBeenCalledTimes(1);
+      expect(gl.postBatchCostEntry).toHaveBeenCalledWith(expect.objectContaining({
+        transactionType: 'BIO_LITTER_BIRTH', amount: 60, postingDate: '2026-10-26', documentNo: 'BATCH-1', documentLineId: 'f1', creditAccountId: 'acct-sow',
+      }));
+      expect(gl.postBatchCostEntry.mock.calls[0][0].description).toContain("SOW-1's lactation cost to her litter LOT-1");
+      expect(r.note).toContain('Journal JE-000201 posted');
+    });
+
+    it("takes her batch's share out of the account the batch's cost went into: its animals' one class account, else the mapping's own", async () => {
+      jest.spyOn(service, 'capitalisedLactationCost').mockResolvedValue({ own: 40, shared: 20 });
+      gl.animalAssetAccountId.mockResolvedValue('acct-sow');
+      rows.set(schema.animalRegister, [{ animal_id: 'sow-1' }, { animal_id: 'sow-2' }]);
+      gl.animalAssetAccountIds.mockResolvedValue(new Map([['sow-1', 'acct-sow'], ['sow-2', 'acct-sow']]));
+      await service.allocate(farrow, sow, { asOf: '2026-10-26', divisor: 10 }, 't');
+      expect(gl.postBatchCostEntry.mock.calls.map((c) => [c[0].amount, c[0].creditAccountId, c[0].description.includes("her batch's share")])).toEqual([[40, 'acct-sow', false], [20, 'acct-sow', true]]);
+
+      gl.postBatchCostEntry.mockClear();
+      gl.animalAssetAccountIds.mockResolvedValue(new Map([['sow-1', 'acct-sow'], ['sow-2', 'acct-other']]));
+      await service.allocate(farrow, sow, { asOf: '2026-10-26', divisor: 10 }, 't');
+      expect(gl.postBatchCostEntry.mock.calls.map((c) => [c[0].amount, c[0].creditAccountId])).toEqual([[40, 'acct-sow'], [20, undefined]]);
+    });
+
+    it('still moves the value, with no journal, when no GL mapping for it is set up', async () => {
+      gl.postBatchCostEntry.mockRejectedValue(new BadRequestException("No GL mapping is set up for the 'BIO_LITTER_BIRTH' transaction type."));
+      const r = await service.allocate(farrow, sow, { asOf: '2026-10-26', divisor: 10 }, 't');
+      expect(r).toMatchObject({ moved: 60, journal: null });
+      expect(inserted[0].map((e: any) => Number(e.cost_amount))).toEqual([-60, 60]);
+      expect(r.note).not.toContain('Journal');
+    });
+
+    it('lets any other posting failure through, so the move is rolled back with it', async () => {
+      gl.postBatchCostEntry.mockRejectedValue(new Error('the period is closed'));
+      await expect(service.allocate(farrow, sow, { asOf: '2026-10-26', divisor: 10 }, 't')).rejects.toThrow('the period is closed');
+    });
+
+    it('posts nothing when nothing more moves (it was all handed over before)', async () => {
+      already(60);
+      const r = await service.allocate(farrow, sow, { asOf: '2026-10-26', divisor: 10 }, 't');
+      expect(r).toMatchObject({ moved: 0, journal: null });
+      expect(gl.postBatchCostEntry).not.toHaveBeenCalled();
     });
   });
 

@@ -430,6 +430,23 @@ describe('Inventory FIFO', () => {
       .rejects.toThrow(/8 more is received but dated after 2026-10-12, so it cannot be used yet/);
   });
 
+  it('counts only the named lot in the later-dated stock it points to', async () => {
+    let laterQuery: any;
+    const { db } = costingDb({ layers: [], laterStock: '12', onWhere: (c) => { const q = new MySqlDialect().sqlToQuery(c); if (q.sql.includes('`posting_date` > ?')) laterQuery = q; } });
+    const service = new InventoryLedgerService({ get: () => db } as any, numberSeriesStub);
+    await service.allocateAndCostOutbound({ ...params, quantity: 1, applicationDate: '2026-06-02', lotNo: 'LOT-00004' }, db).catch(() => undefined);
+    expect(laterQuery.sql).toContain('`lot_no` = ?');
+    expect(laterQuery.params).toContain('LOT-00004');
+  });
+
+  it('counts every lot in the later-dated stock when no lot is named', async () => {
+    let laterQuery: any;
+    const { db } = costingDb({ layers: [], laterStock: '8', onWhere: (c) => { const q = new MySqlDialect().sqlToQuery(c); if (q.sql.includes('`posting_date` > ?')) laterQuery = q; } });
+    const service = new InventoryLedgerService({ get: () => db } as any, numberSeriesStub);
+    await service.allocateAndCostOutbound({ ...params, quantity: 5, applicationDate: '2026-10-12' }, db).catch(() => undefined);
+    expect(laterQuery.sql).not.toContain('`lot_no`');
+  });
+
   it('keeps the plain shortage message when nothing is dated later', async () => {
     const { db } = costingDb({ layers: [] });
     const service = new InventoryLedgerService({ get: () => db } as any, numberSeriesStub);

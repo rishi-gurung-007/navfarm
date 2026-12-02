@@ -2651,11 +2651,24 @@ export class BreedingService {
           .from(schema.qcInspection)
           .where(and(eq(schema.qcInspection.source_doc_type, 'SEMEN_COLLECTION'), inArray(schema.qcInspection.source_line_id, lotIds)))
       : [];
+    // The day each lot's doses first reached a store. It is not the collection date when QC accepted the lot later: stock is
+    // posted on the day QC closes, and a mating dated before that draws on nothing (the inventory refuses it as a shortage).
+    const lotNos = [...new Set(lots.map((l) => l.lot_no).filter((n): n is string => !!n))];
+    const L = schema.inventoryLedger;
+    const stockedRows = lotNos.length
+      ? await this.db
+          .select({ item_id: L.item_id, lot_no: L.lot_no, stocked_on: sql<string>`MIN(${L.posting_date})` })
+          .from(L)
+          .where(and(eq(L.tenant_id, tenantId), inArray(L.lot_no, lotNos), inArray(L.entry_type, ['POSITIVE', 'TRANSFER']), sql`${L.quantity} > 0`))
+          .groupBy(L.item_id, L.lot_no)
+      : [];
+    const stockedOn = new Map(stockedRows.map((r) => [`${r.item_id}|${r.lot_no}`, String(r.stocked_on).slice(0, 10)]));
     return lots.map((l) => {
       const boars = pooled.filter((p) => p.semen_batch_id === l.semen_batch_id);
       const qc = inspections.find((i) => i.source_line_id === l.semen_batch_id);
       return {
         ...l,
+        stocked_on: (l.output_item_id && l.lot_no && stockedOn.get(`${l.output_item_id}|${l.lot_no}`)) || null,
         qc_inspection: qc
           ? {
               inspection_id: qc.inspection_id,

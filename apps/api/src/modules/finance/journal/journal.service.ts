@@ -11,6 +11,18 @@ import { postingDateRangeIssue } from './journal-date-range';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
 import { NumberSeriesService } from '../../system/number-series/number-series.service';
 
+/** The most entries one CSV export of the journal list carries. */
+export const JOURNAL_EXPORT_LIMIT = 10000;
+
+/** One line of one entry in the journal CSV export: the entry's header repeated on each of its lines. */
+export interface JournalExportRow {
+  journal_no: string; posting_date: string; status: string; source: string; source_document_type: string | null; source_document_no: string | null;
+  description: string | null; total_debit: string; total_credit: string; created_by_name: string | null; created_at: string;
+  posted_by_name: string | null; posted_at: string | null;
+  line_no: number | null; account_code: string | null; account_name: string | null; cost_center_code: string | null; cost_center_name: string | null;
+  nob_code: string | null; lob_code: string | null; line_description: string | null; debit_amount: string | null; credit_amount: string | null;
+}
+
 const toMysqlTimestamp = (date: Date = new Date()) => {
   return date.toISOString().slice(0, 19).replace('T', ' ');
 };
@@ -174,6 +186,45 @@ export class JournalService {
       .where(eq(schema.journalLine.journal_id, id));
 
     return { ...journal, lines };
+  }
+
+  /**
+   * One entry as the journal page shows it: findOne, plus the names behind its ids (who created and posted it; each line's account and
+   * cost centre), lines in their posted order. Additive only: every id findOne returns is still there.
+   */
+  async findOneDetailed(id: string) {
+    const journal = await this.findOne(id);
+    const lines = [...journal.lines].sort((a, b) => a.line_no - b.line_no);
+    const ids = <K extends keyof (typeof lines)[number]>(key: K) =>
+      [...new Set(lines.map((l) => l[key]).filter((v): v is NonNullable<typeof v> => !!v))] as string[];
+    const users = [...new Set([journal.created_by, journal.posted_by].filter((v): v is string => !!v))];
+    const [userRows, accountRows, centreRows] = await Promise.all([
+      users.length
+        ? this.db.select({ id: schema.userMaster.user_id, name: schema.userMaster.full_name }).from(schema.userMaster).where(inArray(schema.userMaster.user_id, users))
+        : [],
+      ids('gl_account_id').length
+        ? this.db.select({ id: schema.glAccountMaster.gl_account_id, code: schema.glAccountMaster.account_code, name: schema.glAccountMaster.account_name })
+          .from(schema.glAccountMaster).where(inArray(schema.glAccountMaster.gl_account_id, ids('gl_account_id')))
+        : [],
+      ids('cost_center_id').length
+        ? this.db.select({ id: schema.costCenterMaster.cost_center_id, code: schema.costCenterMaster.cost_center_code, name: schema.costCenterMaster.cost_center_name })
+          .from(schema.costCenterMaster).where(inArray(schema.costCenterMaster.cost_center_id, ids('cost_center_id')))
+        : [],
+    ]);
+    const byId = <T extends { id: string }>(rows: T[]) => new Map<string | null | undefined, T>(rows.map((r) => [r.id, r]));
+    const userOf = byId(userRows), accountOf = byId(accountRows), centreOf = byId(centreRows);
+    return {
+      ...journal,
+      created_by_name: userOf.get(journal.created_by)?.name ?? null,
+      posted_by_name: userOf.get(journal.posted_by)?.name ?? null,
+      lines: lines.map((l) => ({
+        ...l,
+        account_code: accountOf.get(l.gl_account_id)?.code ?? null,
+        account_name: accountOf.get(l.gl_account_id)?.name ?? null,
+        cost_center_code: centreOf.get(l.cost_center_id)?.code ?? null,
+        cost_center_name: centreOf.get(l.cost_center_id)?.name ?? null,
+      })),
+    };
   }
 
   // The document a system journal was posted from, with codes and names filled in, so the
@@ -392,6 +443,87 @@ export class JournalService {
   }
 
   /**
+   * Every journal the list's filters match, one row per line, with the names behind its ids (account, cost centre, NOB, LOB, who created and
+   * posted it): what the journal page's CSV export writes. The list on screen stops at 200 entries; the export goes to JOURNAL_EXPORT_LIMIT and
+   * says when it stopped there, so a cut file is never taken for a whole one. Rows keep the list's order, and each entry's lines their posted order.
+   */
+  async exportLines(query: QueryJournalDto, tenantId: string) {
+    const found = await this.findAll(Object.assign(new QueryJournalDto(), query, { limit: JOURNAL_EXPORT_LIMIT + 1, offset: 0 }), tenantId);
+    const truncated = found.length > JOURNAL_EXPORT_LIMIT;
+    const headers = truncated ? found.slice(0, JOURNAL_EXPORT_LIMIT) : found;
+
+    const L = schema.journalLine, A = schema.glAccountMaster, C = schema.costCenterMaster, N = schema.nobMaster, B = schema.lobMaster;
+    const lineRows: Array<{
+      journal_id: string; line_no: number; debit_amount: string; credit_amount: string; description: string | null;
+      account_code: string | null; account_name: string | null; cost_center_code: string | null; cost_center_name: string | null;
+      nob_code: string | null; lob_code: string | null;
+    }> = [];
+    for (let i = 0; i < headers.length; i += 1000) {
+      const ids = headers.slice(i, i + 1000).map((h) => h.journal_id);
+      lineRows.push(...await this.db
+        .select({
+          journal_id: L.journal_id, line_no: L.line_no, debit_amount: L.debit_amount, credit_amount: L.credit_amount, description: L.description,
+          account_code: A.account_code, account_name: A.account_name, cost_center_code: C.cost_center_code, cost_center_name: C.cost_center_name,
+          nob_code: N.nob_code, lob_code: B.lob_code,
+        })
+        .from(L)
+        .leftJoin(A, eq(A.gl_account_id, L.gl_account_id))
+        .leftJoin(C, eq(C.cost_center_id, L.cost_center_id))
+        .leftJoin(N, eq(N.nob_id, L.nob_id))
+        .leftJoin(B, eq(B.lob_id, L.lob_id))
+        .where(inArray(L.journal_id, ids)));
+    }
+    const linesOf = new Map<string, typeof lineRows>();
+    for (const l of lineRows) {
+      const list = linesOf.get(l.journal_id) ?? [];
+      list.push(l);
+      linesOf.set(l.journal_id, list);
+    }
+
+    const userIds = [...new Set(headers.flatMap((h) => [h.created_by, h.posted_by]).filter((v): v is string => !!v))];
+    const users = userIds.length
+      ? await this.db.select({ id: schema.userMaster.user_id, name: schema.userMaster.full_name }).from(schema.userMaster).where(inArray(schema.userMaster.user_id, userIds))
+      : [];
+    const userName = new Map<string | null, string>(users.map((u) => [u.id, u.name]));
+
+    const rows = headers.flatMap((h): JournalExportRow[] => {
+      const entry = {
+        journal_no: h.journal_no,
+        posting_date: h.posting_date,
+        status: h.status,
+        source: h.source,
+        source_document_type: h.source_document_type,
+        source_document_no: h.source_document_no,
+        description: h.description,
+        total_debit: h.total_debit,
+        total_credit: h.total_credit,
+        created_by_name: userName.get(h.created_by) ?? null,
+        created_at: h.created_at,
+        posted_by_name: userName.get(h.posted_by) ?? null,
+        posted_at: h.posted_at,
+      };
+      const lines = [...(linesOf.get(h.journal_id) ?? [])].sort((a, b) => a.line_no - b.line_no);
+      // An entry with no lines still gets its row, so the file lists every entry the filters matched.
+      if (!lines.length) return [{ ...entry, line_no: null, account_code: null, account_name: null, cost_center_code: null, cost_center_name: null, nob_code: null, lob_code: null, line_description: null, debit_amount: null, credit_amount: null }];
+      return lines.map((l) => ({
+        ...entry,
+        line_no: l.line_no,
+        account_code: l.account_code,
+        account_name: l.account_name,
+        cost_center_code: l.cost_center_code,
+        cost_center_name: l.cost_center_name,
+        nob_code: l.nob_code,
+        lob_code: l.lob_code,
+        line_description: l.description,
+        debit_amount: l.debit_amount,
+        credit_amount: l.credit_amount,
+      }));
+    });
+
+    return { entries: headers.length, truncated, limit: JOURNAL_EXPORT_LIMIT, rows };
+  }
+
+  /**
    * The journal was posted from a document of this farm: a batch's posting (the batch's farm), a goods receipt into one of its locations, or a costing run
    * for one of its batches or animals. A whole-herd run that costs animals on two farms is listed under both.
    */
@@ -513,7 +645,7 @@ export class JournalService {
         status: 'POSTED',
         total_debit: totalDebit.toString(),
         total_credit: totalCredit.toString(),
-        posted_at: toMysqlTimestamp() as any,
+        posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
         posted_by: userPayload?.userId || null,
         updated_by: userPayload?.userId || null,
       })
@@ -558,8 +690,6 @@ export class JournalService {
       }
 
       const journalId = randomUUID();
-      const postedTime = toMysqlTimestamp();
-
       const journalNo = await this.db.transaction(async (tx) => {
         const no = await this.generateJournalNo(params.tenantId, params.companyId, tx);
         await tx.insert(schema.journalHeader).values({
@@ -576,7 +706,7 @@ export class JournalService {
           status: 'POSTED',
           total_debit: totalDebit.toString(),
           total_credit: totalCredit.toString(),
-          posted_at: postedTime as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: params.userId || null,
           created_by: params.userId || null,
           updated_by: params.userId || null,

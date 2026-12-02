@@ -94,12 +94,17 @@ export function whyNotFarrowing(sow: Row, matings: Row[]): string | null {
   return null;
 }
 
-/** The semen lots a service on `matingDate` can draw from: doses left, collected on or before it, not expired by it. */
+/**
+ * The semen lots a service on `matingDate` can draw from: doses left, collected on or before it, in stock by it, not expired by it.
+ * "In stock" is `stocked_on`, the day the doses first reached a store: for a QC lot that is the day QC accepted it, which can be months
+ * after the collection date, and the inventory refuses a mating dated before it.
+ */
 export function lotState(lot: Row, matingDate: string): { left: number; usable: boolean; why: string | null } {
   const left = Number(lot.doses_collected) - Number(lot.doses_used_internal || 0) - Number(lot.doses_sold || 0);
   if (left <= 0) return { left, usable: false, why: "no doses left" };
   if (lot.expiry_date && String(lot.expiry_date).slice(0, 10) < matingDate) return { left, usable: false, why: `expired ${formatDate(lot.expiry_date)}` };
   if (lot.collection_date && String(lot.collection_date).slice(0, 10) > matingDate) return { left, usable: false, why: "collected after the mating" };
+  if (lot.stocked_on && String(lot.stocked_on).slice(0, 10) > matingDate) return { left, usable: false, why: `in stock only from ${formatDate(lot.stocked_on)}` };
   return { left, usable: true, why: null };
 }
 

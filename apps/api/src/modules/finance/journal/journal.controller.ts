@@ -31,6 +31,16 @@ export class JournalController {
     return { success: true, message: 'Journal Entries retrieved successfully.', data: result };
   }
 
+  // Declared before ':id', or Nest would read "export" as a journal id.
+  @Get('export')
+  @RequirePermission('FINANCE', 'JOURNAL', 'view')
+  @ApiOperation({ summary: 'Journal Entries matching the list filters, one row per line with account, cost centre and user names, for the CSV export' })
+  async exportLines(@Query() query: QueryJournalDto, @Req() req: any) {
+    const tenantId = req.user?.tenantId || req['tenantId'];
+    const result = await this.journalService.exportLines(query, tenantId);
+    return { success: true, message: 'Journal Entries exported.', data: result };
+  }
+
   @Get(':id/source-document')
   @RequirePermission('FINANCE', 'JOURNAL', 'view')
   @ApiOperation({ summary: 'The document a system Journal Entry was posted from, read-only, with names filled in' })
@@ -45,7 +55,7 @@ export class JournalController {
   @ApiOperation({ summary: 'Fetch a single Journal Entry with its lines' })
   @ApiParam({ name: 'id', description: 'Journal Entry UUID' })
   async findOne(@Param('id') id: string) {
-    const result = await this.journalService.findOne(id);
+    const result = await this.journalService.findOneDetailed(id);
     return { success: true, message: 'Journal Entry details retrieved.', data: result };
   }
 
@@ -74,7 +84,8 @@ export class JournalController {
   @ApiParam({ name: 'id', description: 'Journal Entry UUID' })
   async post(@Param('id') id: string, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const result = await this.journalService.post(id, tenantId, req.user);
+    await this.journalService.post(id, tenantId, req.user);
+    const result = await this.journalService.findOneDetailed(id);
     return { success: true, message: 'Journal Entry posted successfully.', data: result };
   }
 }

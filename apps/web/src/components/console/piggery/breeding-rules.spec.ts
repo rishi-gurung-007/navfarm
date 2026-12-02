@@ -71,6 +71,17 @@ describe("semen lots", () => {
     expect(lotState({ ...lot, doses_used_internal: 39 }, "2026-10-12").why).toBe("no doses left");
   });
 
+  it("refuses a mating dated before the lot's doses reached stock, though collected earlier", () => {
+    // Collected 1 May but accepted by QC (and so put into stock) only on 1 Dec.
+    const late = { doses_collected: 12, doses_used_internal: 0, doses_sold: 0, collection_date: "2026-05-01", expiry_date: null, stocked_on: "2026-12-01" };
+    const st = lotState(late, "2026-06-02");
+    expect(st.usable).toBe(false);
+    expect(st.why).toMatch(/^in stock only from /);
+    expect(lotState(late, "2026-12-01")).toEqual({ left: 12, usable: true, why: null });
+    // A lot with no stock date (not inventoried) is judged by its collection date alone, as before.
+    expect(lotState({ ...late, stocked_on: null }, "2026-06-02").usable).toBe(true);
+  });
+
   it("days since a boar was last collected, counting pooled lots", () => {
     const lots = [
       { boar_id: "b1", collection_date: "2026-10-10" },
@@ -118,6 +129,8 @@ describe("checkMating", () => {
     expect(errorsOf(run({ semen_lot_id: "l", semen_dose_qty: "2" }, { lot }))).toEqual([]);
     expect(fields(run({ semen_lot_id: "l", semen_dose_qty: "1.5" }, { lot }))).toContain("semen_dose_qty");
     expect(fields(run({ semen_lot_id: "l", mating_date: "2026-05-01" }, { lot }))).toContain("semen_lot_id");
+    // In stock only after the mating date: the form says so before Save, instead of the inventory refusing it.
+    expect(fields(run({ semen_lot_id: "l", semen_dose_qty: "1" }, { lot: { ...lot, stocked_on: "2026-03-05" } }))).toContain("semen_lot_id");
   });
 });
 

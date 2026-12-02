@@ -1,10 +1,27 @@
 import {
-  accountsContradictingGroup, accountsOfKind, changedAccounts, groupFitsItem, itemColumnsFromGroup, lockedAccountChanges, missingForMethod, validateGroup,
+  accountRoleConflicts, accountsContradictingGroup, accountsOfKind, changedAccounts, groupFitsItem, itemColumnsFromGroup, lockedAccountChanges, missingForMethod, validateGroup,
 } from './gl-posting-group.rules';
 
 const bio = { kind: 'BIOLOGICAL', group_code: 'G1', asset_gl_id: 'A', accum_amort_gl_id: 'B', amort_expense_gl_id: 'C', writeoff_gl_id: 'W', fv_gain_gl_id: null, fv_loss_gl_id: null };
 
 describe('posting group rules', () => {
+  it('refuses an account in two roles when one of them is cost, accumulated amortization or fair value adjustment (JE-000154)', () => {
+    const accum = { account_id: 'ACC', field: 'accum_amort_gl_id' as const, where: 'item GGP-IMP-M' };
+    // GGP-IMP-MALE as it was first saved: the item's accumulated account as the acquisition account.
+    expect(accountRoleConflicts('BIOLOGICAL', { asset_gl_id: 'ACC' }, [accum], (id) => (id === 'ACC' ? '150210' : id))).toEqual([
+      'Acquisition cost account: 150210 is already the accumulated amortization account of item GGP-IMP-M. An account holds one of cost, accumulated amortization or fair value adjustment; choose another.',
+    ]);
+    // The same account in the same role elsewhere is fine (two items carried in one acquisition account).
+    expect(accountRoleConflicts('BIOLOGICAL', { asset_gl_id: 'A' }, [{ account_id: 'A', field: 'asset_gl_id', where: 'item X' }])).toEqual([]);
+    // Profit and loss accounts may be shared among themselves, in the group and elsewhere.
+    expect(accountRoleConflicts('BIOLOGICAL', { asset_gl_id: 'A', fv_gain_gl_id: 'P', fv_loss_gl_id: 'P' }, [{ account_id: 'P', field: 'writeoff_gl_id', where: 'posting group G2' }])).toEqual([]);
+    // Inside one group: accumulated amortization as the adjustment account, reported once.
+    expect(accountRoleConflicts('BIOLOGICAL', { asset_gl_id: 'A', accum_amort_gl_id: 'B', fv_adjustment_gl_id: 'B' }, [])).toHaveLength(1);
+    // Another item's acquisition account as this group's fair value adjustment account.
+    expect(accountRoleConflicts('BIOLOGICAL', { asset_gl_id: 'A', fv_adjustment_gl_id: 'C' }, [{ account_id: 'C', field: 'asset_gl_id', where: 'item GP-LOC-M' }])).toHaveLength(1);
+    expect(accountRoleConflicts('INVENTORY', { inventory_gl_id: 'ACC' }, [accum])).toEqual([]);
+  });
+
   it('keeps the fair value adjustment account apart from the acquisition account, copies it to the item, and lets it be named once on a charged group (0268)', () => {
     expect(validateGroup('BIOLOGICAL', 'G', 'n', { asset_gl_id: 'A', fv_adjustment_gl_id: 'A' })).toEqual([
       'The fair value adjustment account must be a different account from the acquisition cost account, or be left empty.',

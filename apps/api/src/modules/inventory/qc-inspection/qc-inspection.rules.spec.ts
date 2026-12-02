@@ -1,5 +1,6 @@
 import {
-  decideOutcome, dispositionsFor, judgeLine, lineNumber, resolveDisposition, settleProblem, specLineProblem, specProblems, specRowsToStore,
+  decideOutcome, decidingRoundDue, dispositionsFor, judgeLine, lineNumber, postingDateProblem, resolveDisposition, settleProblem, specLineProblem, specProblems,
+  specRowsToStore,
 } from './qc-inspection.rules';
 
 const valueSpec = { measurement_code: 'C', sampling_type: 'VALUE', min_value: '2', max_value: '4', is_mandatory: true };
@@ -218,5 +219,41 @@ describe('settleProblem', () => {
 describe('lineNumber', () => {
   it('steps by 10000', () => {
     expect([0, 1, 2].map(lineNumber)).toEqual([10000, 20000, 30000]);
+  });
+});
+
+describe('postingDateProblem', () => {
+  const now = new Date('2026-12-01T06:00:00Z');
+  it('accepts a back-dated posting on or after the collection, up to today', () => {
+    expect(postingDateProblem({ postingDate: '2026-05-01', sourcePostingDate: '2026-05-01', now })).toBeNull();
+    expect(postingDateProblem({ postingDate: '2026-12-01', sourcePostingDate: '2026-05-01', now })).toBeNull();
+  });
+
+  it('refuses a date before the receipt or collection it inspects', () => {
+    expect(postingDateProblem({ postingDate: '2026-04-30', sourcePostingDate: '2026-05-01', now })).toBe("Posting Date cannot be before the receipt's posting date (2026-05-01).");
+  });
+
+  it('refuses a future date, with a day of slack for a farm ahead of UTC', () => {
+    expect(postingDateProblem({ postingDate: '2026-12-02', sourcePostingDate: '2026-05-01', now })).toBeNull();
+    expect(postingDateProblem({ postingDate: '2026-12-03', sourcePostingDate: '2026-05-01', now })).toBe('Posting Date cannot be in the future.');
+  });
+
+  it("refuses a date before the lot's last check fell due", () => {
+    expect(postingDateProblem({ postingDate: '2026-05-03', sourcePostingDate: '2026-05-01', checkedOn: '2026-05-05', now })).toMatch(/last check, due 2026-05-05/);
+    expect(postingDateProblem({ postingDate: '2026-05-05', sourcePostingDate: '2026-05-01', checkedOn: '2026-05-05', now })).toBeNull();
+  });
+});
+
+describe('decidingRoundDue', () => {
+  const rounds = [
+    { round_no: 0, due_date: '2026-05-01', status: 'DONE', result: 'PASS' },
+    { round_no: 1, due_date: '2026-05-02', status: 'DONE', result: 'FAIL' },
+    { round_no: 2, due_date: '2026-05-03', status: 'CANCELLED', result: null },
+    { round_no: 3, due_date: '2026-05-04', status: 'PENDING', result: null },
+  ];
+  it('takes the latest round recorded, or the one being recorded now, never a cancelled or pending one', () => {
+    expect(decidingRoundDue(rounds)).toBe('2026-05-02');
+    expect(decidingRoundDue(rounds, 3)).toBe('2026-05-04');
+    expect(decidingRoundDue([])).toBeNull();
   });
 });

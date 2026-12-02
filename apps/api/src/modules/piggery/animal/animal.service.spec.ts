@@ -1752,6 +1752,7 @@ describe('AnimalService', () => {
         'BIO_SALE_PROCEEDS:1000',
         'BIO_DISPOSAL_SOLD:100',
       ]);
+      expect(glPosting.postBatchCostEntry.mock.calls.map(([p]: any) => p.sourceDocumentType)).toEqual(['ANIMAL_EXIT', 'ANIMAL_EXIT']);
     });
 
     it('a sale below her book value books the loss in the opposite direction', async () => {
@@ -1770,6 +1771,8 @@ describe('AnimalService', () => {
     it('a death with no batch to post it is written off to mortality at her book value (mature once her costing has started)', async () => {
       await exit({ disposal_type: 'DIED' }, 640);
       expect(posted()).toEqual(['BIO_MORTALITY_MATURE:640']);
+      // Against her animal code as an animal exit, not as a batch (a batch PIG-2025-0002 does not exist, so the journal's source could not be opened).
+      expect(glPosting.postBatchCostEntry.mock.calls[0][0]).toMatchObject({ sourceDocumentType: 'ANIMAL_EXIT', documentNo: 'PIG-2025-0002' });
       glPosting.postBatchCostEntry.mockClear();
       await (service as any).postExitJournals(
         { ...animal, costing_start_date: '2027-01-01' },

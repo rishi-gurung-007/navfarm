@@ -384,6 +384,31 @@ export function completionPlan(rounds: RoundState[], today: string): { completin
   return { completing: last.round_no, cancel: [] };
 }
 
+/**
+ * What is wrong with a QC Posting Date (the day the accepted quantity enters stock, or a transfer's rejection goes back), or null.
+ * Not after today, with one day of slack so a farm ahead of UTC can post on its own today. Not before the receipt or collection the
+ * inspection checks. Not before the latest round that decides the lot fell due, because stock cannot enter before its last check.
+ */
+export function postingDateProblem(i: { postingDate: string; sourcePostingDate: string; checkedOn?: string | null; now?: Date }): string | null {
+  const limit = new Date((i.now ?? new Date()).getTime());
+  limit.setUTCDate(limit.getUTCDate() + 1);
+  if (i.postingDate > limit.toISOString().slice(0, 10)) return 'Posting Date cannot be in the future.';
+  const source = String(i.sourcePostingDate).slice(0, 10);
+  if (i.postingDate < source) return `Posting Date cannot be before the receipt's posting date (${source}).`;
+  const checked = i.checkedOn ? String(i.checkedOn).slice(0, 10) : null;
+  if (checked && i.postingDate < checked) return `Posting Date cannot be before the lot's last check, due ${checked}.`;
+  return null;
+}
+
+/** The due date of the latest round that decides the lot: the rounds recorded, and the one being recorded now. Null when there is none. */
+export function decidingRoundDue(rounds: RoundState[], recordingNow: number | null = null): string | null {
+  const due = rounds
+    .filter((r) => r.status === 'DONE' || r.round_no === recordingNow)
+    .map((r) => String(r.due_date).slice(0, 10))
+    .sort();
+  return due.length ? due[due.length - 1] : null;
+}
+
 /** A round passes when none of its mandatory checks failed. */
 export function roundResult(lines: { is_mandatory: boolean; result: string | null }[]): 'PASS' | 'FAIL' {
   return lines.some((l) => l.is_mandatory && l.result === 'FAIL') ? 'FAIL' : 'PASS';

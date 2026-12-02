@@ -186,7 +186,11 @@ describe('BreedingService', () => {
         LitterCostService,
         {
           provide: GlPostingService,
-          useValue: { postBatchCostEntry: jest.fn() },
+          useValue: {
+            postBatchCostEntry: jest.fn(),
+            animalAssetAccountId: jest.fn().mockResolvedValue('acct-sow'),
+            animalAssetAccountIds: jest.fn().mockResolvedValue(new Map()),
+          },
         },
       ],
     }).compile();
@@ -1249,6 +1253,15 @@ describe('BreedingService', () => {
           .find((v) => v && 'cost_per_piglet' in v);
         expect(Number(farrowSet.cost_per_piglet)).toBeCloseTo(7.5); // 75 over 10 weaned
         expect(result.message).toContain('Lactation cost 75.00 moved');
+        // The GL follows the ledger: her part out of her asset account, her batch's share out of the account the batch's cost went into
+        // (the mapping's own here: no class account for the batch).
+        const posted = ((service as any).litterCost.glPosting.postBatchCostEntry as jest.Mock).mock.calls
+          .map(([p]) => p)
+          .filter((p) => p.transactionType === 'BIO_LITTER_BIRTH');
+        expect(posted.map((p) => [p.amount, p.creditAccountId])).toEqual([
+          [60, 'acct-sow'],
+          [15, undefined],
+        ]);
       });
 
       it('has nothing to take from her when it was all expensed, so a sow past her costing start hands nothing over', async () => {

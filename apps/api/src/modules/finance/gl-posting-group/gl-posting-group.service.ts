@@ -9,7 +9,8 @@ import { listFilterConditions, runMasterList } from '../../../common/master-list
 import { masterScopeConditions, MasterScope } from '../../../common/master-data-scope';
 import { CreateGlPostingGroupDto, QueryGlPostingGroupDto, UpdateGlPostingGroupDto } from './dto/gl-posting-group.dto';
 import {
-  ACCOUNT_FIELDS, ACCOUNT_LABELS, accountsOfKind, changedAccounts, fieldsOfKind, GroupAccounts, groupFitsItem, itemColumnsFromGroup, lockedAccountChanges, validateGroup,
+  ACCOUNT_FIELDS, ACCOUNT_LABELS, AccountUse, accountRoleConflicts, accountsOfKind, BIO_ACCOUNT_FIELDS, changedAccounts, fieldsOfKind, GroupAccounts, groupFitsItem,
+  ITEM_COLUMN, itemColumnsFromGroup, lockedAccountChanges, validateGroup,
 } from './gl-posting-group.rules';
 
 type Group = typeof schema.glPostingGroup.$inferSelect;
@@ -51,6 +52,41 @@ export class GlPostingGroupService {
     }
   }
 
+  /**
+   * Refuses an account that would hold two things: a biological account in a balance-sheet role (cost, accumulated amortization, fair value adjustment) that
+   * another group, an item outside this group, or this group itself already uses in another role. See `accountRoleConflicts`.
+   */
+  private async assertAccountRoles(companyId: string, groupId: string | null, kind: string, accounts: GroupAccounts) {
+    if (kind !== 'BIOLOGICAL') return;
+    const ids = [...new Set(BIO_ACCOUNT_FIELDS.map((f) => accounts[f]).filter((v): v is string => !!v))];
+    if (!ids.length) return;
+    const G = schema.glPostingGroup;
+    const I = schema.itemMaster;
+    const elsewhere: AccountUse[] = [];
+    const groups = await this.db.select().from(G).where(and(eq(G.company_id, companyId), eq(G.kind, 'BIOLOGICAL'), isNull(G.deleted_at)));
+    for (const g of groups) {
+      if (g.posting_group_id === groupId) continue;
+      for (const f of BIO_ACCOUNT_FIELDS) {
+        const v = (g as Record<string, unknown>)[f] as string | null;
+        if (v && ids.includes(v)) elsewhere.push({ account_id: v, field: f, where: `posting group ${g.group_code}` });
+      }
+    }
+    // An item of this group takes the group's accounts when it is saved, so only items outside it count.
+    const items = await this.db.select().from(I).where(and(eq(I.company_id, companyId), isNull(I.deleted_at), eq(I.is_biological_asset, true)));
+    for (const it of items) {
+      if (groupId && it.posting_group_id === groupId) continue;
+      for (const f of BIO_ACCOUNT_FIELDS) {
+        const v = (it as Record<string, unknown>)[ITEM_COLUMN[f]] as string | null;
+        if (v && ids.includes(v)) elsewhere.push({ account_id: v, field: f, where: `item ${it.item_code}` });
+      }
+    }
+    const codes = await this.db.select({ id: schema.glAccountMaster.gl_account_id, code: schema.glAccountMaster.account_code }).from(schema.glAccountMaster)
+      .where(inArray(schema.glAccountMaster.gl_account_id, ids));
+    const codeOf = new Map(codes.map((c) => [c.id, c.code]));
+    const problems = accountRoleConflicts(kind, accounts, elsewhere, (id) => codeOf.get(id) ?? id);
+    if (problems.length) throw new BadRequestException(problems);
+  }
+
   private itemsOf(groupId: string) {
     return this.db
       .select()
@@ -76,6 +112,7 @@ export class GlPostingGroupService {
     const problems = validateGroup(dto.kind, code, dto.group_name, dto as GroupAccounts);
     if (problems.length) throw new BadRequestException(problems);
     await this.assertAccountsUsable(companyId, tenantId, accounts);
+    await this.assertAccountRoles(companyId, null, dto.kind, accounts);
     const [dup] = await this.db
       .select({ id: schema.glPostingGroup.posting_group_id })
       .from(schema.glPostingGroup)
@@ -104,6 +141,7 @@ export class GlPostingGroupService {
     const changed = changedAccounts(pick(group), merged);
     if (changed.length) {
       await this.assertAccountsUsable(group.company_id, tenantId, merged);
+      await this.assertAccountRoles(group.company_id, id, group.kind, merged);
       // An item of the group must keep what its costing method needs.
       const next = { ...group, ...merged } as Group;
       for (const item of items) {

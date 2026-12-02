@@ -705,7 +705,7 @@ export class GoodsReceiptService {
         .update(schema.goodsReceipt)
         .set({
           status: 'POSTED',
-          posted_at: toMysqlTimestamp() as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: userPayload?.userId || null,
           updated_by: userPayload?.userId || null,
         })

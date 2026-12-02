@@ -41,7 +41,7 @@ import { farmStoreOf } from '../../../common/farm-store';
 import { isCurrentBioLot } from './current-bio-lot';
 import { nextPendingEntryDate } from './next-pending-entry-date';
 import { assertDayNotCosted } from '../../finance/bio-costing/bio-costing-data-entry';
-import { herdCarryingAccount, lotWipAccount, pigletLotAccount } from './herd-account';
+import { herdCarryingAccount, herdClassAccount, lotWipAccount, pigletLotAccount } from './herd-account';
 import { BatchDayReversalService } from './batch-day-reversal.service';
 import {
   animalOutputEvent,
@@ -2660,23 +2660,7 @@ export class BatchService {
   private async batchClassAccount(
     batchId: string,
   ): Promise<string | undefined> {
-    const rows = await this.db
-      .select({ animal_id: schema.animalRegister.animal_id })
-      .from(schema.animalRegister)
-      .where(
-        and(
-          eq(schema.animalRegister.current_batch_id, batchId),
-          eq(schema.animalRegister.is_active, true),
-        ),
-      );
-    if (!rows.length) return undefined;
-    const accounts = await this.glPostingService.animalAssetAccountIds(
-      rows.map((r) => r.animal_id),
-    );
-    const distinct = new Set(rows.map((r) => accounts.get(r.animal_id) ?? ''));
-    return distinct.size === 1 && !distinct.has('')
-      ? [...distinct][0]
-      : undefined;
+    return herdClassAccount(this.db, this.glPostingService, batchId);
   }
 
   /**

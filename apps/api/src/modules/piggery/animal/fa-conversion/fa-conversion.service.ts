@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { and, desc, eq, getTableColumns, like } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, like, sql } from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
 import * as schema from '../../../../core/database/schema';
@@ -184,7 +184,7 @@ export class FaConversionService {
       const T = schema.faInventoryConversion;
       await this.db.update(T).set({
         status: 'POSTED', active_key: null, conversion_date: dto.conversion_date, nbv_at_conversion: String(nbv), gain_loss: String(conversionGainLoss(marketValue, nbv)),
-        inventory_ledger_id: (received as { ledger_id: string }).ledger_id, lot_no: animal.animal_code, posted_by: userId ?? null, posted_at: now(),
+        inventory_ledger_id: (received as { ledger_id: string }).ledger_id, lot_no: animal.animal_code, posted_by: userId ?? null, posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
       }).where(eq(T.conversion_id, id));
       await this.audit.log({ tenantId, companyId: row.company_id, userId, action: 'POST', entityName: 'fa_inventory_conversion', entityId: id, newValues: { nbv, market_value: marketValue } });
     });

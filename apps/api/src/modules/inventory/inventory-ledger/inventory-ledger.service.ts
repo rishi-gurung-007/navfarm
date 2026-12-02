@@ -951,6 +951,9 @@ export class InventoryLedgerService {
           conditions.push(
             eq(schema.inventoryLedger.warehouse_id, params.warehouseId),
           );
+        // A shortage of one lot is helped only by later receipts of that lot: other lots' stock would overstate it.
+        if (params.lotNo)
+          conditions.push(eq(schema.inventoryLedger.lot_no, params.lotNo));
         const [row] = await executor
           .select({
             receivedLaterQty: sql<string>`COALESCE(SUM(${schema.inventoryLedger.remaining_quantity}), 0)`,

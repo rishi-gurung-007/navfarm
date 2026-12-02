@@ -13,7 +13,7 @@ import { QcSourceHandlers, type QcSettledInspection } from './qc-source-handlers
 import { GlPostingService } from '../../finance/journal/gl-posting.service';
 import { ApproveQcDeviationDto, CompleteQcInspectionDto, QueryQcInspectionDto, RecordQcRoundDto, RefuseQcDeviationDto, SettleQcRejectionDto } from './dto/qc-inspection.dto';
 import {
-  completionPlan, decideOutcome, judgeLine, resolveDisposition, roundDueDate, roundResult, roundsFor, roundToRecordProblem, settleProblem, specLinesForSource,
+  completionPlan, decideOutcome, decidingRoundDue, judgeLine, postingDateProblem, resolveDisposition, roundDueDate, roundResult, roundsFor, roundToRecordProblem, settleProblem, specLinesForSource,
   type InspectionLineSpec, type LineResult,
 } from './qc-inspection.rules';
 
@@ -465,9 +465,16 @@ export class QcInspectionService {
       });
       if ('error' in rejection) throw new BadRequestException(rejection.error);
 
+      // The inspector may date the posting (the screen offers it since 1 Dec): a lot checked months ago can be entered as stock on the day
+      // it was. A deviation keeps the date for its approval to post on.
       const postingDate = dto.posting_date ?? today();
-      if ((outcome.postNow > 0 || TRANSFER_SOURCES.includes(inspection.source_doc_type)) && postingDate < inspection.source_posting_date) {
-        throw new BadRequestException(`Posting Date cannot be before the receipt's posting date (${inspection.source_posting_date}).`);
+      if (outcome.postNow > 0 || outcome.result === 'DEVIATION' || TRANSFER_SOURCES.includes(inspection.source_doc_type)) {
+        const problem = postingDateProblem({
+          postingDate,
+          sourcePostingDate: inspection.source_posting_date,
+          checkedOn: inspection.rounds > 1 ? decidingRoundDue(inspection.round_list, completingRound) : null,
+        });
+        if (problem) throw new BadRequestException(problem);
       }
 
       // Claim the OPEN -> next transition before writing anything, so two people completing the same inspection cannot both post.
@@ -556,9 +563,12 @@ export class QcInspectionService {
         throw new ForbiddenException('A deviation must be approved by someone other than the inspector.');
       }
       const postingDate = dto.posting_date ?? inspection.posting_date ?? today();
-      if (postingDate < inspection.source_posting_date) {
-        throw new BadRequestException(`Posting Date cannot be before the receipt's posting date (${inspection.source_posting_date}).`);
-      }
+      const problem = postingDateProblem({
+        postingDate,
+        sourcePostingDate: inspection.source_posting_date,
+        checkedOn: inspection.rounds > 1 ? decidingRoundDue(inspection.round_list) : null,
+      });
+      if (problem) throw new BadRequestException(problem);
 
       const [claim] = await this.db
         .update(schema.qcInspection)

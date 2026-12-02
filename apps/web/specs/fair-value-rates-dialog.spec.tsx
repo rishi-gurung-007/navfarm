@@ -13,6 +13,9 @@ jest.mock("../src/hooks/useLanguage", () => ({ useLanguage: () => ({ t: (key: st
 jest.mock("../src/hooks/useAuth", () => ({ getStoredUser: () => ({ userId: "u1", userType: "TENANT_ADMIN" }), hasPermission: jest.fn(() => true) }));
 jest.mock("../src/components/ui/toast", () => ({ showToast: { success: jest.fn(), error: jest.fn() } }));
 
+/** The weight basis is one dropdown (the shared Select, backed by a native select for forms and tests). */
+const pickBasis = (value: string) => fireEvent.change(document.getElementById("fvr-basis-native")!, { target: { value } });
+
 const rate = { rate_id: "r1", effective_from: "2026-04-01", age_week_from: 0, expected_weight_kg: "120.000", price_per_kg: "2.050000", costs_to_sell_pct: null };
 const later = { rate_id: "r2", effective_from: "2026-07-01", age_week_from: 0, expected_weight_kg: "150.000", price_per_kg: "3.600000", costs_to_sell_pct: "5.00" };
 
@@ -39,14 +42,14 @@ describe("FairValueRatesDialog", () => {
   it("turns live weight into CDM with the dressing % on the Live -> CDM basis, shows the working, and sends it", async () => {
     render(<FairValueRatesDialog itemId="item-1" open onClose={() => {}} />);
     await screen.findByText("2026-07-01");
-    expect(screen.queryByLabelText("fvrDressing")).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: /fvrBasis_DRESSING/ }));
+    expect(screen.queryByLabelText("fvrDressing", { selector: "input" })).toBeNull();
+    pickBasis("DRESSING");
     fireEvent.change(screen.getByLabelText("fvrWeightLive"), { target: { value: "76.9" } });
     fireEvent.change(screen.getByLabelText("fvrPriceCdm"), { target: { value: "2.09" } });
     const add = screen.getByRole("button", { name: "fvrAdd" }) as HTMLButtonElement;
     expect(add.disabled).toBe(true); // this basis needs the dressing %
     expect(screen.getByText("fvrNeedDressing")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("fvrDressing"), { target: { value: "62" } });
+    fireEvent.change(screen.getByLabelText("fvrDressing", { selector: "input" }), { target: { value: "62" } });
     expect(screen.getByTestId("fvr-calc").textContent).toContain("76.9 kg × 62% = 47.678 kg CDM × 2.09");
     expect(screen.getByTestId("fvr-calc").textContent).toContain("99.65");
     fireEvent.click(add);
@@ -57,8 +60,8 @@ describe("FairValueRatesDialog", () => {
   it("takes the weight as CDM on the CDM basis, with no dressing %", async () => {
     render(<FairValueRatesDialog itemId="item-1" open onClose={() => {}} />);
     await screen.findByText("2026-07-01");
-    fireEvent.click(screen.getByRole("radio", { name: /fvrBasis_CDM/ }));
-    expect(screen.queryByLabelText("fvrDressing")).toBeNull();
+    pickBasis("CDM");
+    expect(screen.queryByLabelText("fvrDressing", { selector: "input" })).toBeNull();
     fireEvent.change(screen.getByLabelText("fvrWeightCdm"), { target: { value: "47.678" } });
     fireEvent.change(screen.getByLabelText("fvrPriceCdm"), { target: { value: "2.09" } });
     fireEvent.click(screen.getByRole("button", { name: "fvrAdd" }));
@@ -83,7 +86,7 @@ describe("FairValueRatesDialog", () => {
     expect(add.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("fvrWeightLive"), { target: { value: "150" } });
     fireEvent.change(screen.getByLabelText("fvrPriceLive"), { target: { value: "3.6" } });
-    fireEvent.change(screen.getByLabelText("fvrCosts"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("fvrCosts", { selector: "input" }), { target: { value: "5" } });
     expect(screen.getByTestId("fvr-calc").textContent).toBe("fvrCalcTitle150 kg × 3.6 = 540.00 − 5% = 513.00");
     expect(add.disabled).toBe(false);
     fireEvent.click(add);

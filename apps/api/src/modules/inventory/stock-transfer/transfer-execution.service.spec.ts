@@ -34,6 +34,11 @@ import { GlPostingService } from '../../finance/journal/gl-posting.service';
 import { UomService } from '../../master-data/uom/uom.service';
 import { SiloFeedService } from '../silo-feed/silo-feed.service';
 import { StockTransferService } from './stock-transfer.service';
+import { MySqlDialect } from 'drizzle-orm/mysql-core';
+import type { SQL } from 'drizzle-orm';
+
+/** posted_at is stamped by the database's clock, as created_at is: a UTC string bound from Node was read as IST and landed 5½ hours early. */
+const dbClock = (value: unknown) => new MySqlDialect().sqlToQuery(value as SQL).sql === 'CURRENT_TIMESTAMP';
 
 const SCOPE: FarmScope = { farmId: null, companyId: 'co-1', restricted: false, lobId: null };
 const ADMIN = { userId: 'u-admin', userType: 'COMPANY_ADMIN' };
@@ -502,7 +507,8 @@ describe('postDirectTransfer — one shipment plus its matching receipt', () => 
     }, 'tenant-1', ADMIN));
     const updates = updatesOf(schema.stockTransfer);
     expect(updates.map((u) => u.status)).toEqual(['IN_TRANSIT', 'POSTED']);
-    expect(updates[1]).toMatchObject({ posted_by: 'u-admin', posted_at: expect.any(String) });
+    expect(updates[1]).toMatchObject({ posted_by: 'u-admin' });
+    expect(dbClock(updates[1].posted_at)).toBe(true);
   });
 });
 
@@ -677,7 +683,8 @@ describe('Part E Task 4b — status follows the events', () => {
     await as(() => service.postReceipt('tr-1', { posting_date: '2026-10-04', shipment_id: 'sh-1', lines: [{ line_id: 'line-1', quantity: 4 }] }, 'tenant-1', ADMIN));
     const updates = updatesOf(schema.stockTransfer);
     expect(updates).toHaveLength(1);
-    expect(updates[0]).toMatchObject({ status: 'POSTED', posted_by: 'u-admin', posted_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/) });
+    expect(updates[0]).toMatchObject({ status: 'POSTED', posted_by: 'u-admin' });
+    expect(dbClock(updates[0].posted_at)).toBe(true);
   });
 
   it('refuses a shipment or a receipt against a POSTED transfer', async () => {

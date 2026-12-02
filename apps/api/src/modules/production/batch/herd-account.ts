@@ -5,11 +5,30 @@
  * Before 11 Nov 2026 a piglet lot's birth cost and deaths used the BIO_LITTER_BIRTH debit (Weaners Inventory) while its feed, a sale out of
  * it and a transfer of its head used the pre-mature account, so its value was split between two accounts and each exit took it from one.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import * as schema from '../../../core/database/schema';
 import type { GlPostingService } from '../../finance/journal/gl-posting.service';
 import { isCurrentBioLot } from './current-bio-lot';
+
+/**
+ * The one asset account a herd of registered animals is carried in: where its capitalised feed and overhead go when no animal is named, so where they
+ * come back out of. Undefined when it holds no active animal, or its animals are carried in different accounts (their items name different ones).
+ */
+export async function herdClassAccount(
+  db: MySql2Database<typeof schema>,
+  gl: Pick<GlPostingService, 'animalAssetAccountIds'>,
+  batchId: string,
+): Promise<string | undefined> {
+  const rows = await db
+    .select({ animal_id: schema.animalRegister.animal_id })
+    .from(schema.animalRegister)
+    .where(and(eq(schema.animalRegister.current_batch_id, batchId), eq(schema.animalRegister.is_active, true)));
+  if (!rows.length) return undefined;
+  const accounts = await gl.animalAssetAccountIds(rows.map((r) => r.animal_id));
+  const distinct = new Set(rows.map((r) => accounts.get(r.animal_id) ?? ''));
+  return distinct.size === 1 && !distinct.has('') ? [...distinct][0] : undefined;
+}
 
 type Herd = {
   batch_id: string;

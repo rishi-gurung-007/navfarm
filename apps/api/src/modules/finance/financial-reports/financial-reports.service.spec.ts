@@ -450,6 +450,20 @@ describe('FinancialReportsService', () => {
         expect(res.costingTieOut.rows.find((r: any) => r.role === 'ACCUMULATED_AMORTISATION')).toMatchObject({ ledger: 0, gl: 82.1447, difference: 82.1447, reconciled: false });
       });
 
+      it('shows a posting from elsewhere that landed in the accumulated account (a goods receipt debited to it, JE-000154)', async () => {
+        const res: any = await call(
+          [run()],
+          [
+            line({ debit: '82.1447' }),
+            line({ account_id: 'gl-acc', code: '2150', name: 'Accumulated amortisation', credit: '82.1447' }),
+            line({ account_id: 'gl-acc', code: '2150', name: 'Accumulated amortisation', source: 'GOODS_RECEIPT', posting_date: '2026-01-01', debit: '1800' }),
+          ],
+          1,
+        );
+        expect(res.costingTieOut.rows.find((r: any) => r.role === 'ACCUMULATED_AMORTISATION')).toMatchObject({ ledger: 82.1447, reconciled: false });
+        expect(res.costingTieOut.rows.find((r: any) => r.role === 'AMORTISATION_EXPENSE')).toMatchObject({ reconciled: true });
+      });
+
       it('clears: a death with its exit journal leaves nothing in the account on either side', async () => {
         const res: any = await call(
           [run({ died: 1 })],
