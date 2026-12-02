@@ -32,10 +32,12 @@ describe('Windows production deployment configuration', () => {
     await expect(config.rewrites()).rejects.toThrow(/must not contain credentials|must be an origin/);
   });
 
-  it('keeps the web production port explicit in its Nx target', () => {
+  // This checkout runs on 3003 (API 2878, MySQL 3307) beside the other NAVFarm checkout on 3002 / 2877 / 3306.
+  it('keeps the web ports explicit in its Nx targets', () => {
     const webPackage = require('../package.json');
 
     expect(webPackage.nx.targets.start.options.command)
-      .toBe('next start --hostname 0.0.0.0 --port 3002');
+      .toBe('next start --hostname 0.0.0.0 --port 3003');
+    expect(webPackage.nx.targets.dev.options.port).toBe(3003);
   });
 });

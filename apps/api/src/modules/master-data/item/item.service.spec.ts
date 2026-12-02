@@ -33,7 +33,15 @@ describe('ItemService', () => {
     })),
   };
 
+  // apps/api/.env may set BC_ITEM_MASTER_SOURCE=BC (items created in BC only); these tests cover NAVFarm-created items.
+  const envItemMasterSource = process.env.BC_ITEM_MASTER_SOURCE;
+  afterAll(() => {
+    if (envItemMasterSource === undefined) delete process.env.BC_ITEM_MASTER_SOURCE;
+    else process.env.BC_ITEM_MASTER_SOURCE = envItemMasterSource;
+  });
+
   beforeEach(async () => {
+    process.env.BC_ITEM_MASTER_SOURCE = 'NAVFARM';
     mockDbSelect.mockReset();
     mockDbInsert.mockReset();
     mockDbUpdate.mockReset();
@@ -354,7 +362,7 @@ describe('ItemService', () => {
         });
 
       await expect(service.findAll({}, 'tenant-123')).resolves.toEqual({
-        data: [{ ...legacyItem, tracking_locked: false, valuation_locked: false, posting_group_accounts: '', bio_costing_locked: false }], total: 1, limit: 50, offset: 0,
+        data: [{ ...legacyItem, tracking_locked: false, valuation_locked: false, posting_group_accounts: '', bio_costing_locked: false, source: 'NAVFARM', bc_managed: false }], total: 1, limit: 50, offset: 0,
       });
     });
   });

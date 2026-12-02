@@ -174,6 +174,10 @@ const EXEMPT: Record<string, string> = {
     'Master data, not farm-specific.',
   'integration/business-central/business-central.controller.ts':
     'Platform-admin connection diagnostics for Business Central; no farm data.',
+  'integration/business-central/fa-sync/bc-fa-sync.controller.ts':
+    'Reconciles BC bio-asset FAs with costing profiles and the animal register company-wide; no farm-scoped data.',
+  'integration/business-central/item-sync/bc-item-sync.controller.ts':
+    'Syncs the Item master from BC items — master data, not farm-specific.',
   'integration/business-central/vendor-sync/bc-vendor-sync.controller.ts':
     'Syncs the Supplier master from BC vendors — master data, not farm-specific.',
   'master-data/uom/uom.controller.ts': 'Master data, not farm-specific.',

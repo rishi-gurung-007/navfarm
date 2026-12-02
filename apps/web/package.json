@@ -2,12 +2,12 @@
   "name": "web",
   "version": "0.0.1",
   "private": true,
-  "//": "The NAVFarm web app runs on port 3002 only: currently the assigned port is 3002 and other are occupied by other applications in the server. Do not move it to 3000/3001 or anything else.",
+  "//": "This checkout (BC integration copy) runs the web app on port 3003, the API on 2878 and MySQL on 3307 (scripts/local-db-3307.sh), so it never collides with the other NAVFarm checkout on 3002 / 2877 / 3306. Do not move it to 3000/3001.",
   "nx": {
     "targets": {
       "dev": {
         "options": {
-          "port": 3002
+          "port": 3003
         }
       },
       "start": {
@@ -18,7 +18,7 @@
         ],
         "options": {
           "cwd": "apps/web",
-          "command": "next start --hostname 0.0.0.0 --port 3002"
+          "command": "next start --hostname 0.0.0.0 --port 3003"
         }
       },
       "typecheck": {

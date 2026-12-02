@@ -435,7 +435,7 @@ export interface MasterDataConfig {
   idKey: string;
   fields: MasterDataField[];
   /** Frontend-only BC references. Never part of creation/edit payloads. */
-  bcFields?: { key: string; label: string }[];
+  bcFields?: { key: string; label: string; /** Sub-heading in the Business Central panel. */ group?: string }[];
   /** BC owns this catalog; local users may browse but cannot mutate it. */
   owner?: "BC";
   /**

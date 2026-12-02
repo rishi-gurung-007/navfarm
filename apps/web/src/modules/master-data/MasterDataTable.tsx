@@ -84,6 +84,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { ItemTemplateSelectModal } from './ItemTemplateSelectModal';
 import FairValueRatesDialog from './FairValueRatesDialog';
 import { BcVendorAutoRefresh } from './BcVendorPanel';
+import { BcItemSyncBar } from './BcItemSyncBar';
 import QcSpecDialog, { toApiLines, type QcSpecRow } from './QcSpecDialog';
 import { exportMasterRowsToCsv } from './utils/master-csv';
 import MasterDataImportModal from './MasterDataImportModal';
@@ -835,6 +836,10 @@ export function MasterDataTable({
   // locally editable and the notice states the blueprint's position rather than
   // the screen pretending a BC connection exists. Rishi's call, 2026-09-06.
   const bcOwned = config.owner === 'BC';
+  // Business Central is the item master (BC item integration on, BC_ITEM_MASTER_SOURCE=BC): items come only from the
+  // BC sync, so "Add Item" and "Template" are hidden. Set by BcItemSyncBar from the API's settings.
+  const [bcItemMaster, setBcItemMaster] = useState(false);
+  const createBlockedByBc = config.key === 'item' && bcItemMaster;
   const administrationRestricted =
     !!config.businessAdminOnly &&
     !['TENANT_ADMIN', 'COMPANY_ADMIN'].includes(currentUser?.userType || '');
@@ -4566,7 +4571,7 @@ export function MasterDataTable({
                   </button>
                 )}
 
-              {config.key === 'item' && !readOnly && canCreateItem && (
+              {config.key === 'item' && !readOnly && canCreateItem && !createBlockedByBc && (
                 <button
                   type="button"
                   onClick={() => setTemplateModalOpen(true)}
@@ -4579,7 +4584,7 @@ export function MasterDataTable({
                 </button>
               )}
 
-              {!readOnly && !exhausted && (
+              {!readOnly && !exhausted && !createBlockedByBc && (
                 <button
                   type="button"
                   onClick={openCreate}
@@ -4900,7 +4905,7 @@ export function MasterDataTable({
                       <Upload className="h-3.5 w-3.5" /> Import CSV
                     </button>
                   )}
-                {config.key === 'item' && !readOnly && canCreateItem && (
+                {config.key === 'item' && !readOnly && canCreateItem && !createBlockedByBc && (
                   <button
                     type="button"
                     onClick={() => setTemplateModalOpen(true)}
@@ -4910,7 +4915,7 @@ export function MasterDataTable({
                     <FileText className="h-3.5 w-3.5" /> Template
                   </button>
                 )}
-                {!readOnly && !exhausted && (
+                {!readOnly && !exhausted && !createBlockedByBc && (
                   <button
                     onClick={openCreate}
                     className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
@@ -4928,6 +4933,8 @@ export function MasterDataTable({
             (config.key === 'supplier' ? (
               // Suppliers come from BC: refresh silently on open, no notice bar.
               <BcVendorAutoRefresh onChanged={() => void load()} />
+            ) : config.key === 'item' ? (
+              <BcItemSyncBar config={config} onChanged={() => void load()} onMasterSource={setBcItemMaster} />
             ) : (
               <BcOwnershipNotice config={config} />
             ))}

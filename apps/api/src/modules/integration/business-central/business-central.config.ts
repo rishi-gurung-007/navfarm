@@ -27,6 +27,69 @@ export interface BcVendorSyncConfig {
   maxDeactivateRatio: number;
 }
 
+export interface BcItemSyncConfig {
+  /** ODataV4 web service publishing the NAVFarm item fields (BC developer's name: NavfarmItems). */
+  service: string;
+  /** Units of measure per item (NavfarmItemUOM) — kept on the item for reference. */
+  uomService: string;
+  /** BC Item Card web service (ItemCardApi): tracking code, Blocked, posting groups, costs, planning — '' to skip. */
+  cardService: string;
+  /** FLAGGED = only items with "NavFarm Sync" ticked (BBP-1 §1.5); ALL = every item (rehearsal only — 5,958 in UAT). */
+  scope: 'FLAGGED' | 'ALL';
+  /** BC = items are created in BC only (BBP-1 §1.5: "NAVFarm users cannot create … items"); NAVFARM = both. */
+  masterSource: 'BC' | 'NAVFARM';
+  scheduleEnabled: boolean;
+  writeBack: boolean;
+  syncStatusSynced: string;
+  syncStatusError: string;
+  maxDeactivateRatio: number;
+  /** BC Item Category Code → NAVFarm item type code (item_type_master). PROPOSAL until the client confirms it. */
+  typeMap: Record<string, string>;
+  /** Item type for a BC category not in typeMap. */
+  defaultType: string;
+}
+
+/**
+ * Proposed BC category → NAVFarm item type map, from the categories present in SandboxUAT (25 Nov 2026). The client
+ * has not confirmed it: override with BC_ITEM_TYPE_MAP="DRUGS=MEDICINE,FEED=FEED,…". Vaccines sit inside DRUGS in BC,
+ * so they arrive as MEDICINE until BC gives them their own category.
+ */
+export const DEFAULT_ITEM_TYPE_MAP: Record<string, string> = {
+  DRUGS: 'MEDICINE',
+  FEED: 'FEED',
+  PREMIXES: 'RAW_MATERIAL',
+  'RAW MATERIALS': 'RAW_MATERIAL',
+  'MILL ADDITIVES': 'RAW_MATERIAL',
+  'BIO ASSETS': 'LIVING_ASSET',
+  CATTLE: 'LIVING_ASSET',
+  SEMEN: 'LIVING_ASSET',
+  CONSUMABLES: 'CONSUMABLE',
+  'LAB TEST KITS': 'CONSUMABLE',
+};
+
+/** "DRUGS=MEDICINE, FEED=FEED" → { DRUGS: 'MEDICINE', FEED: 'FEED' } (keys upper-cased). */
+export function parseTypeMap(raw: string | undefined): Record<string, string> | null {
+  if (!raw || !raw.trim()) return null;
+  const map: Record<string, string> = {};
+  for (const pair of raw.split(',')) {
+    const [k, v] = pair.split('=').map((x) => x?.trim());
+    if (k && v) map[k.toUpperCase()] = v.toUpperCase();
+  }
+  return Object.keys(map).length ? map : null;
+}
+
+export interface BcFaSyncConfig {
+  /** ODataV4 web service of bio-asset fixed assets (BC developer's name: NavfarmBioAssets). */
+  service: string;
+  /** FA depreciation books (NavfarmFADeprBooks) — book value and method per FA. */
+  deprBookService: string;
+  /** The depreciation book NAVFarm reconciles against (Triple C: "TRIPLE C"). */
+  depreciationBook: string;
+  scheduleEnabled: boolean;
+  /** Book-value difference (LCY) below which NAVFarm and BC are treated as equal. */
+  bookValueTolerance: number;
+}
+
 export interface BusinessCentralConfig {
   enabled: boolean;
   tenantId: string;
@@ -46,6 +109,8 @@ export interface BusinessCentralConfig {
   navfarmTenantCode: string;
   navfarmCompanyCode: string;
   vendor: BcVendorSyncConfig;
+  item: BcItemSyncConfig;
+  fa: BcFaSyncConfig;
 }
 
 const int = (value: string | undefined, fallback: number, min: number, max: number): number => {
@@ -81,6 +146,27 @@ export function readBusinessCentralConfig(env: NodeJS.ProcessEnv = process.env):
       syncStatusSynced: env.BC_VENDOR_SYNC_STATUS_SYNCED ?? '',
       syncStatusError: env.BC_VENDOR_SYNC_STATUS_ERROR ?? '',
       maxDeactivateRatio: Math.min(1, Math.max(0, Number(env.BC_VENDOR_MAX_DEACTIVATE_RATIO ?? '0.5') || 0.5)),
+    },
+    item: {
+      service: (env.BC_ITEM_SERVICE || 'NavfarmItems').trim(),
+      uomService: (env.BC_ITEM_UOM_SERVICE || 'NavfarmItemUOM').trim(),
+      cardService: (env.BC_ITEM_CARD_SERVICE ?? 'ItemCardApi').trim(),
+      scope: env.BC_ITEM_SYNC_SCOPE === 'ALL' ? 'ALL' : 'FLAGGED',
+      masterSource: env.BC_ITEM_MASTER_SOURCE === 'BC' ? 'BC' : 'NAVFARM',
+      scheduleEnabled: env.BC_ITEM_SYNC_SCHEDULE_ENABLED === 'true',
+      writeBack: env.BC_ITEM_WRITEBACK_ENABLED === 'true',
+      syncStatusSynced: env.BC_ITEM_SYNC_STATUS_SYNCED ?? '',
+      syncStatusError: env.BC_ITEM_SYNC_STATUS_ERROR ?? '',
+      maxDeactivateRatio: Math.min(1, Math.max(0, Number(env.BC_ITEM_MAX_DEACTIVATE_RATIO ?? '0.5') || 0.5)),
+      typeMap: parseTypeMap(env.BC_ITEM_TYPE_MAP) ?? DEFAULT_ITEM_TYPE_MAP,
+      defaultType: (env.BC_ITEM_DEFAULT_TYPE || 'CONSUMABLE').trim().toUpperCase(),
+    },
+    fa: {
+      service: (env.BC_FA_SERVICE || 'NavfarmBioAssets').trim(),
+      deprBookService: (env.BC_FA_DEPR_BOOK_SERVICE || 'NavfarmFADeprBooks').trim(),
+      depreciationBook: (env.BC_FA_DEPRECIATION_BOOK || 'TRIPLE C').trim(),
+      scheduleEnabled: env.BC_FA_SYNC_SCHEDULE_ENABLED === 'true',
+      bookValueTolerance: Math.max(0, Number(env.BC_FA_BOOK_VALUE_TOLERANCE ?? '0.01') || 0.01),
     },
   };
 }

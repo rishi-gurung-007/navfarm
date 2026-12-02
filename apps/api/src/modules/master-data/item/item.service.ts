@@ -43,6 +43,7 @@ import {
 } from '../../../common/master-list-query';
 import { assertCodeUnchanged } from '../../../common/master-code';
 import { isFeedTypeCode } from '../../../common/feed-form';
+import { readBusinessCentralConfig } from '../../integration/business-central/business-central.config';
 import { lotBalances } from '../../inventory/inventory-ledger/lot-balance';
 import { recomputeStartsForItem } from '../../finance/bio-costing/bio-costing-start';
 import {
@@ -59,6 +60,117 @@ const BIO_DECIMAL_COLUMNS = new Set<string>(['bio_residual_fixed_amount', 'bio_r
 
 const toMysqlTimestamp = (date: Date = new Date()) => {
   return date.toISOString().slice(0, 19).replace('T', ' ');
+};
+
+/**
+ * Business Central items (docs/BC-DEVELOPER-GUIDE.md M3; BBP-1 §1.5 "Items … are CREATED IN D365BC only"). An item the
+ * BC item sync brought in carries extension_config.bc.source = 'BC': the fields the sync writes are refused on edit,
+ * and it is stopped from BC, not deleted here. NAVFarm's own fields (diet no., feed form, withdrawal days, QC spec,
+ * bio-costing profile, stock levels…) stay editable. With BC_ITEM_MASTER_SOURCE=BC, new items are refused as well.
+ */
+const BC_LOCKED_ITEM_FIELDS = [
+  'item_code',
+  'item_name',
+  'item_type',
+  'uom_primary',
+  'valuation_method',
+  'standard_cost',
+  'is_lot_tracked',
+  'is_serial_tracked',
+  'is_qc_required',
+  'is_biological_asset',
+] as const;
+const BC_ITEM_MESSAGE = 'This item is maintained in Business Central. Change it on the BC Item Card; the item sync brings the change here.';
+
+const isBcItem = (item: { extension_config?: unknown }): boolean => {
+  let ext = item.extension_config as any;
+  if (typeof ext === 'string') {
+    try {
+      ext = JSON.parse(ext);
+    } catch {
+      ext = null;
+    }
+  }
+  return ext?.bc?.source === 'BC';
+};
+
+/**
+ * The BC link (extension_config.bc, written by the item sync from NavfarmItems + ItemCardApi) as flat display values
+ * for the item's Business Central panel. Empty for a NAVFarm item, and for a BC item synced before the card was read
+ * the card values are simply absent (the panel shows "—").
+ */
+const bcItemDisplay = (item: { extension_config?: unknown }): Record<string, string | null> => {
+  let ext = item.extension_config as any;
+  if (typeof ext === 'string') {
+    try {
+      ext = JSON.parse(ext);
+    } catch {
+      ext = null;
+    }
+  }
+  const bc = ext?.bc;
+  if (bc?.source !== 'BC') return {};
+  const card = bc.card ?? {};
+  const yn = (v: unknown) => (v === undefined || v === null ? null : v ? 'Yes' : 'No');
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: 4 }) : null);
+  const t = (v: unknown) => (v === undefined || v === null || v === '' ? null : String(v));
+  const units = Array.isArray(bc.units) && bc.units.length ? bc.units.map((u: any) => `${u.code} (×${n(u.qtyPerBase) ?? '?'})`).join(', ') : null;
+  return {
+    bc_item_no: t(bc.no),
+    bc_description_2: t(card.description2),
+    bc_category: t(bc.category),
+    bc_type: t(bc.type),
+    bc_blocked: yn(card.blocked),
+    bc_units: units,
+    bc_purch_uom: t(card.purchUom),
+    bc_sales_uom: t(card.salesUom),
+    bc_costing_method: t(bc.costingMethod),
+    bc_unit_cost: n(card.unitCost ?? bc.unitCost),
+    bc_standard_cost: n(card.standardCost),
+    bc_last_direct_cost: n(card.lastDirectCost),
+    bc_unit_price: n(card.unitPrice),
+    bc_inventory: n(card.inventory),
+    bc_inventory_posting_group: t(card.inventoryPostingGroup),
+    bc_gen_prod_posting_group: t(card.genProdPostingGroup),
+    bc_vat_prod_posting_group: t(card.vatProdPostingGroup),
+    bc_item_tracking_code: t(card.itemTrackingCode),
+    bc_lot_nos: t(card.lotNos),
+    bc_serial_nos: t(card.serialNos),
+    bc_expiration_calculation: t(card.expirationCalculation),
+    bc_replenishment: t(card.replenishment),
+    bc_vendor_no: t(card.vendorNo),
+    bc_vendor_item_no: t(card.vendorItemNo),
+    bc_lead_time: t(card.leadTime),
+    bc_safety_stock: n(card.safetyStock),
+    bc_reorder_point: n(card.reorderPoint),
+    bc_qc_item: yn(bc.qcItem),
+    bc_register: yn(bc.register),
+    // BC fills Gender on every item; it only means something on a Register (animal) item.
+    bc_gender: bc.register ? t(bc.gender) : null,
+    bc_residual: yn(bc.residualApplicable),
+    bc_navfarm_sync: yn(bc.navfarmSync),
+    bc_last_modified: t(card.lastDateModified),
+    bc_synced_at: bc.syncedAt ? `${bc.syncedAt} UTC` : null,
+    bc_sync_error: t(bc.syncError),
+  };
+};
+
+const sameItemValue = (a: unknown, b: unknown) => {
+  const norm = (v: unknown) => {
+    if (v === undefined || v === null || v === '') return null;
+    if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())) return Number(v);
+    if (typeof v === 'string') return v.trim().toUpperCase();
+    return v;
+  };
+  return norm(a) === norm(b);
+};
+
+const assertItemsCreatedInNavfarm = () => {
+  if (readBusinessCentralConfig().item.masterSource === 'BC') {
+    throw new BadRequestException(
+      'Items are created in Business Central. Create the item there and tick "NavFarm Sync"; the item sync adds it here.',
+    );
+  }
 };
 
 /** The item types a withdrawal period applies to. Every other type stores none. */
@@ -367,6 +479,7 @@ export class ItemService {
   }
 
   async create(dto: CreateItemDto, tenantId: string, userPayload?: any) {
+    assertItemsCreatedInNavfarm();
     // The number is drawn from the series inside this transaction, so a save that fails after it (a duplicate,
     // a bad reference) rolls the counter back instead of burning the number.
     return withTenantTransaction(this.cls, () => this.createRecord(dto, tenantId, userPayload));
@@ -606,6 +719,7 @@ export class ItemService {
     companyId: string | null,
     userPayload?: any,
   ) {
+    assertItemsCreatedInNavfarm();
     const effectiveCompanyId = dto.company_id || companyId || null;
 
     // 1. Verify template exists and is active
@@ -797,6 +911,9 @@ export class ItemService {
     return {
       ...item,
       attributes,
+      source: isBcItem(item) ? 'BC' : 'NAVFARM',
+      bc_managed: isBcItem(item),
+      ...bcItemDisplay(item),
     };
   }
 
@@ -938,6 +1055,10 @@ export class ItemService {
       tracking_locked: row.on_hand_qty > 0.0001 || row.open_documents > 0,
       // The form locks Valuation Method for a biological asset (TDD: un-editable) and once the item has inventory entries.
       valuation_locked: !!row.is_biological_asset || !!row.has_inventory,
+      // Items brought in by the BC item sync: the list shows where each item comes from, the form locks BC's fields.
+      source: isBcItem(row) ? 'BC' : 'NAVFARM',
+      bc_managed: isBcItem(row),
+      ...bcItemDisplay(row),
     }));
     return { data: rows, total: Number(counted?.total ?? 0), limit, offset };
   }
@@ -1256,6 +1377,12 @@ export class ItemService {
     userPayload?: any,
   ) {
     const item = await this.findOne(id);
+    if (isBcItem(item)) {
+      const changed = BC_LOCKED_ITEM_FIELDS.filter(
+        (f) => (dto as Record<string, unknown>)[f] !== undefined && !sameItemValue((dto as Record<string, unknown>)[f], (item as Record<string, unknown>)[f]),
+      );
+      if (changed.length) throw new BadRequestException(`${BC_ITEM_MESSAGE} Fields maintained in BC: ${changed.join(', ')}.`);
+    }
     await this.assertCostingAndTrackingUnlocked(item, dto);
     const postingGroupId = await this.applyPostingGroup(dto as Record<string, any>, item as any, tenantId, item.company_id);
 
@@ -1641,6 +1768,9 @@ export class ItemService {
 
   async remove(id: string, tenantId: string, userPayload?: any) {
     const item = await this.findOne(id, true);
+    if (isBcItem(item)) {
+      throw new BadRequestException(`${BC_ITEM_MESSAGE} To stop using it here, untick "NavFarm Sync" on the BC item; the sync deactivates it.`);
+    }
 
     // If this was an uncompleted draft, hard delete it so it frees up the item code
     if (item.status === 'DRAFT' || !item.item_name || !item.item_name.trim()) {
@@ -1688,6 +1818,9 @@ export class ItemService {
 
     if (!item) {
       throw new NotFoundException(`Item with ID '${id}' not found.`);
+    }
+    if (isBcItem(item)) {
+      throw new BadRequestException(`${BC_ITEM_MESSAGE} Tick "NavFarm Sync" on the BC item to bring it back.`);
     }
 
     // Already usable: nothing to restore. Checking deleted_at alone missed an item that is inactive

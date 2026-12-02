@@ -539,7 +539,8 @@
         ],
         "options": {
           "buildTarget": "api:build",
-          "runBuildTargetDependencies": false
+          "runBuildTargetDependencies": false,
+          "port": 9230
         },
         "configurations": {
           "development": {
@@ -1115,6 +1116,22 @@
         "options": {
           "cwd": "apps/api",
           "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.scripts.json src/scripts/bc-sync-vendors.ts"
+        }
+      },
+      "db-bc-sync-items": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "options": {
+          "cwd": "apps/api",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.scripts.json src/scripts/bc-sync-items.ts"
+        }
+      },
+      "db-bc-sync-fa": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "options": {
+          "cwd": "apps/api",
+          "command": "node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.scripts.json src/scripts/bc-sync-fa.ts"
         }
       }
     }

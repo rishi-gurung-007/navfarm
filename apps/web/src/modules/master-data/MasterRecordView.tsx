@@ -113,7 +113,9 @@ export function MasterRecordView({ config, id, onClose }: { config: MasterDataCo
         const left = !!config.statusActiveValues && !!status && !config.statusActiveValues.includes(status);
         return <p><StatusBadge status="BLOCKED" label={left ? status.charAt(0) + status.slice(1).toLowerCase() : "Blocked"} /></p>;
       })()}
-      {config.owner === "BC" && <BcOwnershipNotice config={config} />}
+      {config.owner === "BC" && (record.bc_managed === true
+        ? <p role="note" title={config.bcNote} className="text-sm text-(--text-secondary)">Synced from Business Central — change it on the BC card; the next sync brings the change here.</p>
+        : <BcOwnershipNotice config={config} />)}
       {sections.map((sec) => (
         <div key={sec.title || "main"} className="space-y-3">
           {sec.title && (
@@ -135,18 +137,34 @@ export function MasterRecordView({ config, id, onClose }: { config: MasterDataCo
         </div>
       ))}
       {config.key === "location" && record.location_type === "SHED" && <ShedSilos silos={record.attached_silos} />}
-      {!!config.bcFields?.length && <section aria-label="Business Central" className="rounded-lg border border-[var(--border)] p-4">
+      {/* A record the BC sync did not bring in (bc_managed === false) has no BC values to show. */}
+      {!!config.bcFields?.length && record.bc_managed !== false && <section aria-label="Business Central" className="rounded-lg border border-[var(--border)] p-4">
         <h3 className="font-semibold">Business Central</h3>
         <p className="mt-1 text-xs text-[var(--text-muted)]">Read-only references from BC. A dash means no BC value has been received; it is not a zero or a confirmed status.</p>
-        <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {config.bcFields.map((field) => <div key={field.key}>
-            <dt className="text-xs text-[var(--text-muted)]">{field.label} <span className="ml-1 rounded border border-[var(--border)] px-1.5 py-0.5">From BC</span></dt>
-            <dd className="mt-1 break-words text-sm"><MasterFieldValue field={config.fields.find((f) => f.key === field.key)} value={record[field.key]} record={record} /></dd>
-          </div>)}
-        </dl>
+        {groupBcFields(config.bcFields).map((grp) => <div key={grp.title || "bc"} className="mt-4">
+          {grp.title && <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] border-b pb-1 border-[var(--border)]">{grp.title}</h4>}
+          <dl className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {grp.fields.map((field) => <div key={field.key}>
+              <dt className="text-xs text-[var(--text-muted)]">{field.label} <span className="ml-1 rounded border border-[var(--border)] px-1.5 py-0.5">From BC</span></dt>
+              <dd className="mt-1 break-words text-sm"><MasterFieldValue field={config.fields.find((f) => f.key === field.key)} value={record[field.key]} record={record} /></dd>
+            </div>)}
+          </dl>
+        </div>)}
       </section>}
     </div>}
   </Dialog>;
+}
+
+/** BC panel fields in config order, under their group headings (one untitled group when none is set). */
+function groupBcFields(fields: NonNullable<MasterDataConfig["bcFields"]>) {
+  const groups: { title: string; fields: typeof fields }[] = [];
+  for (const f of fields) {
+    const title = f.group ?? "";
+    const g = groups.find((x) => x.title === title);
+    if (g) g.fields.push(f);
+    else groups.push({ title, fields: [f] });
+  }
+  return groups;
 }
 
 /**

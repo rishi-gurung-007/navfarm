@@ -144,9 +144,14 @@ pnpm nx lint web            # 85 errors is the accepted baseline — gate on "no
 
 - **Never run `pkill`.** It has killed a whole session here. Stop a server by a
   PID confirmed with `lsof -ti :PORT`.
-- Web app is **port 3002 only** (dev and start), API **2877**. Why 3002 and not
-  anything else: currently the assigned port is 3002 and other are occupied by
-  other applications in the server. Do not move it. Rishi browses the app in Brave
+- **This checkout (BC integration copy, 25 Nov 2026): web 3003, API 2878, MySQL
+  3307** — `scripts/local-db-3307.sh start` before serving the API (it does not
+  start after a reboot). The other NAVFarm checkout keeps web 3002, API 2877,
+  MySQL 3306; the two must never share databases, so do not point this one back.
+  Settings live in `apps/api/.env` (port, CORS, FRONTEND_URL, DATABASE_PORT),
+  `apps/web/.env.local` (API upstream) and the web Nx targets.
+- In the original checkout the web app is **port 3002 only** (dev and start), API
+  **2877**: the other ports on the server are taken. Rishi browses the app in Brave
   while you work — **leave the dev server running** unless memory is genuinely
   red (`top -l 1 -n 0 | grep PhysMem`, `sysctl vm.swapusage`). The machine has
   8 GB and swaps hard.

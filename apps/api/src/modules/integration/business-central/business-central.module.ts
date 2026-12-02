@@ -8,6 +8,10 @@ import { BusinessCentralController } from './business-central.controller';
 import { BcVendorSyncController } from './vendor-sync/bc-vendor-sync.controller';
 import { BcVendorSyncService } from './vendor-sync/bc-vendor-sync.service';
 import { BcVendorWriteService } from './vendor-sync/bc-vendor-write.service';
+import { BcItemSyncController } from './item-sync/bc-item-sync.controller';
+import { BcItemSyncService } from './item-sync/bc-item-sync.service';
+import { BcFaSyncController } from './fa-sync/bc-fa-sync.controller';
+import { BcFaSyncService } from './fa-sync/bc-fa-sync.service';
 
 /**
  * Business Central connector: OAuth token cache, OData client, connection diagnostics.
@@ -15,7 +19,7 @@ import { BcVendorWriteService } from './vendor-sync/bc-vendor-write.service';
  */
 @Module({
   imports: [ConfigModule.forFeature(businessCentralConfig)],
-  controllers: [BusinessCentralController, BcVendorSyncController],
+  controllers: [BusinessCentralController, BcVendorSyncController, BcItemSyncController, BcFaSyncController],
   providers: [
     {
       provide: BUSINESS_CENTRAL_CONFIG,
@@ -28,7 +32,9 @@ import { BcVendorWriteService } from './vendor-sync/bc-vendor-write.service';
     BcConnectionService,
     BcVendorSyncService,
     BcVendorWriteService,
+    BcItemSyncService,
+    BcFaSyncService,
   ],
-  exports: [BcODataClient, BcConnectionService, BcTokenService, BcVendorSyncService, BcVendorWriteService, BUSINESS_CENTRAL_CONFIG],
+  exports: [BcODataClient, BcConnectionService, BcTokenService, BcVendorSyncService, BcVendorWriteService, BcItemSyncService, BcFaSyncService, BUSINESS_CENTRAL_CONFIG],
 })
 export class BusinessCentralModule {}

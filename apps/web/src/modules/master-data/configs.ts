@@ -2425,26 +2425,51 @@ const bioLock: Pick<MasterDataField, 'lockWhenRowFlag' | 'lockReason'> = {
   lockReason: () =>
     'an animal of this item has been charged by a costing run — its costing terms are fixed',
 };
+/** Items brought in by the Business Central item sync: BC owns these fields (the API refuses changes to them too). */
+const bcItemLock = () => 'maintained on the Business Central item — the item sync updates it';
+
 const item: MasterDataConfig = {
   key: 'item',
   owner: 'BC',
   bcNote:
     'BBP-1 §1.5: \u201CItems (feed, medicine, vaccine, semen dose, overhead supplies) are CREATED IN D365BC only. NAVFarm cannot create items independently.\u201D',
+  // What the BC item sync read from NavfarmItems + the BC Item Card (ItemCardApi); shown on BC items only.
   bcFields: [
-    { key: 'item_code', label: 'Item No.' },
-    { key: 'item_name', label: 'Description' },
-    { key: 'uom_primary', label: 'Base Unit of Measure' },
-    { key: 'item_type', label: 'Item Type' },
-    { key: 'bc_lot_nos', label: 'Lot Nos.' },
-    { key: 'withdrawal_days', label: 'Withdrawal Days' },
-    { key: 'bc_inventory_posting_group', label: 'Inventory Posting Group' },
-    {
-      key: 'bc_gen_prod_posting_group',
-      label: 'General Product Posting Group',
-    },
-    { key: 'inventory_gl_account', label: 'Inventory GL Account' },
-    { key: 'cogs_gl_account', label: 'COGS GL Account' },
-    { key: 'bc_consumption_gl_account', label: 'Consumption GL Account' },
+    { key: 'bc_item_no', label: 'Item No.', group: 'General' },
+    { key: 'bc_description_2', label: 'Description 2', group: 'General' },
+    { key: 'bc_category', label: 'Item Category Code', group: 'General' },
+    { key: 'bc_type', label: 'Type', group: 'General' },
+    { key: 'bc_blocked', label: 'Blocked', group: 'General' },
+    { key: 'bc_last_modified', label: 'Last Date Modified', group: 'General' },
+    { key: 'bc_units', label: 'Units (qty per base unit)', group: 'Units of Measure' },
+    { key: 'bc_purch_uom', label: 'Purchase Unit of Measure', group: 'Units of Measure' },
+    { key: 'bc_sales_uom', label: 'Sales Unit of Measure', group: 'Units of Measure' },
+    { key: 'bc_costing_method', label: 'Costing Method', group: 'Costs & Posting' },
+    { key: 'bc_unit_cost', label: 'Unit Cost', group: 'Costs & Posting' },
+    { key: 'bc_standard_cost', label: 'Standard Cost', group: 'Costs & Posting' },
+    { key: 'bc_last_direct_cost', label: 'Last Direct Cost', group: 'Costs & Posting' },
+    { key: 'bc_unit_price', label: 'Unit Price', group: 'Costs & Posting' },
+    { key: 'bc_inventory', label: 'Inventory (qty in BC at last sync)', group: 'Costs & Posting' },
+    { key: 'bc_inventory_posting_group', label: 'Inventory Posting Group', group: 'Costs & Posting' },
+    { key: 'bc_gen_prod_posting_group', label: 'Gen. Prod. Posting Group', group: 'Costs & Posting' },
+    { key: 'bc_vat_prod_posting_group', label: 'VAT Prod. Posting Group', group: 'Costs & Posting' },
+    { key: 'bc_item_tracking_code', label: 'Item Tracking Code', group: 'Item Tracking' },
+    { key: 'bc_lot_nos', label: 'Lot Nos.', group: 'Item Tracking' },
+    { key: 'bc_serial_nos', label: 'Serial Nos.', group: 'Item Tracking' },
+    { key: 'bc_expiration_calculation', label: 'Expiration Calculation', group: 'Item Tracking' },
+    { key: 'bc_replenishment', label: 'Replenishment System', group: 'Replenishment & Planning' },
+    { key: 'bc_vendor_no', label: 'Vendor No.', group: 'Replenishment & Planning' },
+    { key: 'bc_vendor_item_no', label: 'Vendor Item No.', group: 'Replenishment & Planning' },
+    { key: 'bc_lead_time', label: 'Lead Time Calculation', group: 'Replenishment & Planning' },
+    { key: 'bc_safety_stock', label: 'Safety Stock Quantity', group: 'Replenishment & Planning' },
+    { key: 'bc_reorder_point', label: 'Reorder Point', group: 'Replenishment & Planning' },
+    { key: 'bc_qc_item', label: 'QC Item', group: 'NAVFarm Settings in BC' },
+    { key: 'bc_register', label: 'Register (animal item)', group: 'NAVFarm Settings in BC' },
+    { key: 'bc_gender', label: 'Gender', group: 'NAVFarm Settings in BC' },
+    { key: 'bc_residual', label: 'Residual Value Applicable', group: 'NAVFarm Settings in BC' },
+    { key: 'bc_navfarm_sync', label: 'NavFarm Sync ticked', group: 'NAVFarm Settings in BC' },
+    { key: 'bc_synced_at', label: 'Last Synced', group: 'Sync' },
+    { key: 'bc_sync_error', label: 'Sync Error', group: 'Sync' },
   ],
   label: 'Items',
   description: 'Inventory item master — raw materials, finished goods, assets.',
@@ -2470,6 +2495,8 @@ const item: MasterDataConfig = {
     { key: 'sub_category', label: 'Sub Category' },
     { key: 'template_code', label: 'Template' },
     { key: 'uom_primary', label: 'UOM' },
+    // BC = brought in by the Business Central item sync (NavfarmItems); NAVFARM = created here.
+    { key: 'source', label: 'Source' },
   ],
   fields: [
     { key: 'company_id', label: 'Company', type: 'text', hideInForm: true },
@@ -2512,6 +2539,8 @@ const item: MasterDataConfig = {
     },
     {
       key: 'item_type',
+      lockWhenRowFlag: 'bc_managed',
+      lockReason: bcItemLock,
       label: 'Item Type',
       type: 'select-entity',
       required: true,
@@ -2535,6 +2564,8 @@ const item: MasterDataConfig = {
     },
     {
       key: 'item_name',
+      lockWhenRowFlag: 'bc_managed',
+      lockReason: bcItemLock,
       label: 'Name',
       type: 'text',
       required: true,
@@ -2589,6 +2620,8 @@ const item: MasterDataConfig = {
     // no single obviously-correct type to narrow this picker to.
     {
       key: 'uom_primary',
+      lockWhenRowFlag: 'bc_managed',
+      lockReason: bcItemLock,
       label: 'Primary UOM',
       type: 'select-entity',
       required: true,
