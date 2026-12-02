@@ -183,6 +183,24 @@ describe('Trip Register report definition', () => {
     ]);
   });
 
+  it('trips per truck chart leaves out cancelled trips, as the totals do', () => {
+    const rows = [
+      row({ registration_no: 'A' }),
+      row({ registration_no: 'A', status: 'CANCELLED' }),
+      row({ registration_no: 'A', status: 'CANCELLED' }),
+      row({ registration_no: null, status: 'CANCELLED' }),
+      row({ registration_no: 'B' }),
+    ];
+    expect(chart('per_truck').series(rows)).toEqual([
+      { label: 'A', value: 1 },
+      { label: 'B', value: 1 },
+    ]);
+    // Only cancelled trips: nothing to draw.
+    expect(chart('per_truck').series([row({ status: 'CANCELLED' })])).toEqual(
+      [],
+    );
+  });
+
   it('marks the money columns and declares the totals, with the cancelled note', () => {
     expect(
       TRIP_REGISTER_REPORT.columns.filter((c) => c.money).map((c) => c.key),

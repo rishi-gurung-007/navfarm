@@ -226,6 +226,8 @@ export const TRIP_REGISTER_REPORT: ReportDef<TripRegisterRow> = {
       series: (rows) => {
         const counts = new Map<string, number>();
         for (const r of rows) {
+          // Cancelled trips are left out, as in the totals above the table.
+          if (r.status === 'CANCELLED') continue;
           const k = r.registration_no ?? NA;
           counts.set(k, (counts.get(k) ?? 0) + 1);
         }

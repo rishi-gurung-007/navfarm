@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, eq, inArray, isNotNull, isNull, ne, sql, sum } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, sql, sum, type SQL } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../core/database/schema';
@@ -189,12 +189,16 @@ export class LogisticsReportService {
    * The trip filters every range report shares: tenant, company, not deleted, the user's farm scope, the range (a trip is in
    * it by its actual departure day, else its planned departure day) and the truck and route filters.
    */
-  protected tripRangeConditions(query: RangeQueryDto, companyId: string, tenantId: string) {
+  protected tripRangeConditions(
+    query: RangeQueryDto, companyId: string, tenantId: string,
+    // Another report may place trips in time differently (Vehicle Utilisation reads the trips on the road in the range).
+    inRange: SQL = sql`date(coalesce(${schema.logisticsTrip.actual_departure}, ${schema.logisticsTrip.planned_departure})) between ${query.from} and ${query.to}`,
+  ) {
     const T = schema.logisticsTrip;
     return [
       eq(T.tenant_id, tenantId), eq(T.company_id, companyId), isNull(T.deleted_at),
       ...restrictedScopeConditions(farmScope(this.cls), { companyId: T.company_id }),
-      sql`date(coalesce(${T.actual_departure}, ${T.planned_departure})) between ${query.from} and ${query.to}`,
+      inRange,
       ...(query.truckId ? [eq(T.vehicle_id, query.truckId)] : []),
       ...(query.routeId ? [eq(T.route_id, query.routeId)] : []),
     ];
@@ -438,7 +442,7 @@ export class LogisticsReportService {
 
   /**
    * Vehicle Utilisation: one row per active truck of the company (the truck, ownership and type filters narrow them), from the
-   * trips that departed in the range (the shared range conditions, cancelled left out) and the truck's Phase 5 work orders
+   * trips on the road at some time in the range (cancelled left out) and the truck's Phase 5 work orders
    * (not cancelled). The metrics clip both to the range.
    */
   async vehicleUtilisation(query: RangeQueryDto, tenantId: string): Promise<ReportData<VehicleUtilisationRow>> {
@@ -466,7 +470,11 @@ export class LogisticsReportService {
     }).from(T)
       .leftJoin(R, eq(R.route_id, T.route_id))
       .where(and(
-        ...this.tripRangeConditions({ ...query, truckId: undefined }, companyId, tenantId),
+        // The trips on the road at some time in the range: left on or before its last day, and back (else arrived, else
+        // still counted from the day it left) on or after its first. The metrics clip the days and count only the trips
+        // and km that left inside the range.
+        ...this.tripRangeConditions({ ...query, truckId: undefined }, companyId, tenantId, sql`date(${T.actual_departure}) <= ${query.to}
+          and date(greatest(coalesce(${T.returned_at}, ${T.actual_arrival}, ${T.actual_departure}), ${T.actual_departure})) >= ${query.from}`),
         inArray(T.vehicle_id, ids), ne(T.status, 'CANCELLED'), isNotNull(T.actual_departure),
       ));
 

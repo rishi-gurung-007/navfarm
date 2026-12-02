@@ -44,6 +44,26 @@ describe('vehicleUtilisationRows', () => {
     expect(r.days_on_road).toBe(2);
   });
 
+  it('counts a trip and its km by the day it departed, but its road days by every day it was out inside the range', () => {
+    // Left on 29 Nov, back on 2 Dec: the trip belongs to November, but the truck was on the road on 1 and 2 Dec.
+    const [r] = run([trip('t1', { actual_departure: '2026-11-29 08:00:00', returned_at: '2026-12-02 10:00:00', distance_km: null })]);
+    expect(r).toMatchObject({ trips: 0, km: 0, days_on_road: 2, days_in_maintenance: 0 });
+    expect(r.utilisation_pct).toBe(6.45);
+  });
+
+  it('does not count a trip that departed after the range, nor its days', () => {
+    const [r] = run([trip('t1', { actual_departure: '2027-01-02 08:00:00', returned_at: '2027-01-04 10:00:00' })]);
+    expect(r).toMatchObject({ trips: 0, km: 0, days_on_road: 0 });
+  });
+
+  it('adds the days of a trip from before the range to those of a trip inside it, once per day', () => {
+    const [r] = run([
+      trip('t1', { actual_departure: '2026-11-29 08:00:00', returned_at: '2026-12-02 10:00:00' }),
+      trip('t2', { actual_departure: '2026-12-02 12:00:00', returned_at: '2026-12-03 10:00:00' }),
+    ]);
+    expect(r).toMatchObject({ trips: 1, km: 100, days_on_road: 3 });
+  });
+
   it('counts the days as a set of dates: overlapping trips never count a day twice, and never pass 100 percent', () => {
     const [r] = run([
       trip('t1', { actual_departure: '2026-12-01 08:00:00', returned_at: '2026-12-31 10:00:00' }),

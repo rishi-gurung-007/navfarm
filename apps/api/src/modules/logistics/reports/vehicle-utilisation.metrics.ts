@@ -55,8 +55,8 @@ function addDays(into: Set<string>, start: string | null, end: string | null, fr
 }
 
 /**
- * One row per truck. A trip counts when it departed (an actual departure) and is not cancelled; its days on the road run
- * from the departure day to the day it returned, else arrived. A work order that is not cancelled counts from the day it
+ * One row per truck. A trip counts (with its km) when it departed inside the range and is not cancelled; its days on the
+ * road run from the departure day to the day it returned, else arrived, and count even when it left before the range. A work order that is not cancelled counts from the day it
  * started, else its planned start, to its completion date, else its planned end. Days are sets of dates, clipped to the
  * range, so overlaps never count a day twice. A truck with no activity shows zeros.
  */
@@ -81,8 +81,11 @@ export function vehicleUtilisationRows(
       if (t.vehicle_id !== v.vehicle_id || t.status === 'CANCELLED') continue;
       const out = dayOf(t.actual_departure);
       if (out === null) continue;
-      count += 1;
-      km = km === null || t.distance_km === null ? null : km + t.distance_km;
+      // The trip and its km belong to the day it departed; the days it was on the road count wherever they fall in the range.
+      if (out >= range.from && out <= range.to) {
+        count += 1;
+        km = km === null || t.distance_km === null ? null : km + t.distance_km;
+      }
       addDays(road, out, dayOf(t.returned_at) ?? dayOf(t.actual_arrival), range.from, range.to);
     }
 

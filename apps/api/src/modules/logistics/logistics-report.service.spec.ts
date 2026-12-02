@@ -807,6 +807,17 @@ describe('LogisticsReportService.vehicleUtilisation', () => {
     expect(w.params).toEqual(expect.arrayContaining([TENANT, CO, 'v1', 'CANCELLED']));
   });
 
+  it('reads the trips whose time on the road overlaps the range, not only those that left inside it', async () => {
+    await makeService({ companyId: CO }).service.vehicleUtilisation(Q, TENANT);
+    const t = reads.find((x) => x.table === schema.logisticsTrip)!;
+    // A trip that left on or before the last day and was back (else arrived, else left) on or after the first day.
+    expect(t.sql).toContain('`returned_at`');
+    expect(t.sql).toContain('`actual_arrival`');
+    expect(t.sql).not.toContain('between');
+    expect(t.sql).not.toContain('`planned_departure`');
+    expect(t.params).toEqual(expect.arrayContaining(['2026-12-01', '2026-12-31']));
+  });
+
   it('builds the rows, the totals and the left-out count from trips, route distance and work orders', async () => {
     trucks.push({ vehicle_id: 'v2', registration_no: 'REG-2', ownership: 'HIRED', vehicle_type: 'LIVESTOCK' });
     trips = [

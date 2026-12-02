@@ -3206,7 +3206,7 @@ export const translations = {
     lgrDaysInMaintenance: 'Days in Maintenance',
     lgrUtilisationPct: 'Utilisation %',
     lgrVuTotalsNote:
-      'A trip counts once it has departed (cancelled trips do not). A day counts once however many trips or work orders cover it. Days are clipped to the dates chosen. Km adds the route distance of each trip and leaves out a truck whose trips have an unknown distance.',
+      "A trip counts, with its km, on the day it departed inside the dates chosen (cancelled trips do not). A day on the road counts once however many trips or work orders cover it, including the days of a trip that left before the dates. Days are clipped to the dates chosen. Km adds the route distance of each trip and leaves out a truck whose trips have an unknown distance.",
     lgrVuLeftOutNote:
       'Trucks with a trip of unknown distance, shown without km: {{count}}',
     lgrChartKmPerTruck: 'Km per truck',

@@ -130,4 +130,11 @@ describe('Vehicle Utilisation report definition', () => {
     expect(days.series(rows).map((p) => p.value)).toEqual([12, 5]);
     expect(days.second!.series(rows).map((p) => p.value)).toEqual([3, 0]);
   });
+
+  it('explains that a trip counts by its departure day while its days on the road count wherever they fall in the dates', async () => {
+    const { translations } = await import('../src/utils/translations');
+    const note = (translations.en as Record<string, string>)[D.totalsNoteKey!];
+    expect(note).toMatch(/left earlier|before the dates/i);
+    expect(note).toMatch(/cancelled/i);
+  });
 });
