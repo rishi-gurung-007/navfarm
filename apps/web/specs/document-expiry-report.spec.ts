@@ -2,6 +2,7 @@ import {
   DOCUMENT_EXPIRY_REPORT,
   type DocumentExpiryRow,
 } from '../src/components/console/reports/logistics/document-expiry.report';
+import { en } from '../src/components/console/reports/logistics/report-types';
 
 jest.mock('../src/services/api-client', () => ({ api: { get: jest.fn() } }));
 
@@ -90,7 +91,38 @@ describe('Document Expiry report definition', () => {
     ]);
     expect(series).toEqual([
       { label: 'Insurance', value: 2 },
+      { label: 'Licence', value: 0 },
       { label: 'Fitness', value: 1 },
+      { label: 'Other', value: 0 },
     ]);
+  });
+
+  it('keeps the document-type order fixed whatever order the rows come in', () => {
+    const labels = (types: string[]) =>
+      chart('by_type')
+        .series(types.map((document_type) => row({ document_type })))
+        .map((p) => p.label);
+    expect(labels(['OTHER', 'FITNESS', 'INSURANCE'])).toEqual(
+      labels(['INSURANCE', 'FITNESS', 'OTHER']),
+    );
+    expect(labels(['OTHER'])).toEqual([
+      'Insurance',
+      'Licence',
+      'Fitness',
+      'Other',
+    ]);
+  });
+
+  it('caps Due within at 365 days, as the API does', () => {
+    expect(DOCUMENT_EXPIRY_REPORT.filters[0].max).toBe(365);
+  });
+
+  it('the left-out notes read correctly for one', () => {
+    for (const key of ['lgrLeftOutNote', 'lgrDocLeftOutNote'] as const) {
+      const one = en(key, { count: 1 });
+      expect(one).toContain('1');
+      expect(one).not.toMatch(/\b1 (rows|papers)\b/);
+      expect(en(key, { count: 3 })).toContain('3');
+    }
   });
 });

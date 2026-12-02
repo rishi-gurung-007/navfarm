@@ -57,6 +57,7 @@ export const DOCUMENT_EXPIRY_REPORT: ReportDef<DocumentExpiryRow> = {
       labelKey: 'lgrWithinDays',
       kind: 'number',
       default: '30',
+      max: 365,
     },
     { name: 'truckId', labelKey: 'lgrTruck', kind: 'select', options: trucks },
     {
@@ -108,13 +109,19 @@ export const DOCUMENT_EXPIRY_REPORT: ReportDef<DocumentExpiryRow> = {
       key: 'by_type',
       titleKey: 'lgrChartByType',
       kind: 'bar',
+      // The master's order, every type shown (0 where none), as the band chart; a type the list lacks goes last.
       series: (rows) => {
-        const counts = new Map<string, number>();
-        for (const r of rows)
-          counts.set(r.document_type, (counts.get(r.document_type) ?? 0) + 1);
-        return [...counts].map(([type, n]) => ({
+        const types = [
+          ...DOCUMENT_TYPES,
+          ...new Set(
+            rows
+              .map((r) => r.document_type)
+              .filter((d) => !DOCUMENT_TYPES.includes(d)),
+          ),
+        ];
+        return types.map((type) => ({
           label: words(type),
-          value: n,
+          value: rows.filter((r) => r.document_type === type).length,
         }));
       },
     },

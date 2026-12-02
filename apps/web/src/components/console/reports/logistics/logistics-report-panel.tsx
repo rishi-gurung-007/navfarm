@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, FileSpreadsheet, Loader2, Play, RefreshCw } from 'lucide-react';
 import { api } from '@/services/api-client';
 import { getActiveCompanyId } from '@/hooks/useAuth';
@@ -48,12 +48,28 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
   const [report, setReport] = useState<ReportData<any> | null>(null);
   /** The filters the shown report was generated for: the button reads Generated while they still match. */
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+  /** The filters line of the shown report, fixed when it was generated: the Excel sheet states what the rows are for. */
+  const [generatedInfo, setGeneratedInfo] = useState('');
+  /** The company the pickers were last filled for. */
+  const optionsCompany = useRef(company);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   // The pickers' choices, for the active company; a list that cannot be read leaves its picker empty.
   useEffect(() => {
     let current = true;
+    // Another company's truck (or route, farm…) means nothing here: a switch clears what was picked from a list.
+    if (optionsCompany.current !== company) {
+      optionsCompany.current = company;
+      setValues((v) => ({
+        ...v,
+        ...Object.fromEntries(
+          def.filters
+            .filter((f) => f.kind === 'select' && f.options)
+            .map((f) => [f.name, f.default ?? '']),
+        ),
+      }));
+    }
     for (const f of def.filters) {
       if (f.kind !== 'select' || !f.options) continue;
       Promise.resolve()
@@ -71,7 +87,22 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
   const setValue = (name: string, value: string) =>
     setValues((v) => ({ ...v, [name]: value }));
 
-  const ready = def.filters.every((f) => !f.required || values[f.name]);
+  /** What the report uses for a filter: the value entered, else the filter's default. */
+  const used = (f: FilterDef) => values[f.name] || f.default || '';
+  /** A number outside 0…max (or not whole) is stopped here, before the API refuses it. */
+  const numberError = (f: FilterDef) => {
+    const v = values[f.name];
+    if (f.kind !== 'number' || !v) return '';
+    const n = Number(v);
+    const fits = Number.isInteger(n) && n >= 0 && (f.max == null || n <= f.max);
+    if (fits) return '';
+    return f.max == null
+      ? t('lgrNumberMin', { min: 0 })
+      : t('lgrNumberRange', { min: 0, max: f.max });
+  };
+  const ready = def.filters.every(
+    (f) => (!f.required || values[f.name]) && !numberError(f),
+  );
   const filtersKey = JSON.stringify([company, values]);
   const upToDate = !!report && generatedKey === filtersKey;
   const rows = report?.rows ?? [];
@@ -82,8 +113,7 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
     setError('');
     try {
       const qs = new URLSearchParams();
-      for (const f of def.filters)
-        if (values[f.name]) qs.set(f.name, values[f.name]);
+      for (const f of def.filters) if (used(f)) qs.set(f.name, used(f));
       if (company) qs.set('companyId', company);
       setReport(
         unwrap<ReportData<any>>(
@@ -91,9 +121,15 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
         ),
       );
       setGeneratedKey(filtersKey);
+      setGeneratedInfo(
+        def.filters
+          .map((f) => `${t(f.labelKey)}: ${shownValue(f)}`)
+          .join('   '),
+      );
     } catch (err: any) {
       setReport(null);
       setGeneratedKey(null);
+      setGeneratedInfo('');
       setError(err?.message || t('rptLoadFailed'));
     } finally {
       setLoading(false);
@@ -105,9 +141,9 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
       ? t(def.leftOutNoteKey ?? 'lgrLeftOutNote', { count: report.left_out })
       : '';
 
-  /** A filter as the Excel sheet states it: its label and the value chosen, a picker's by its name. */
+  /** A filter as the Excel sheet states it: the value used (a picker's by its name), or All. */
   const shownValue = (f: FilterDef) => {
-    const v = values[f.name];
+    const v = used(f);
     if (!v) return t('rptAll');
     return options[f.name]?.find((o) => o.value === v)?.label ?? v;
   };
@@ -121,9 +157,7 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
           name: t(def.titleKey),
           title: t(def.titleKey),
           info: [
-            def.filters
-              .map((f) => `${t(f.labelKey)}: ${shownValue(f)}`)
-              .join('   '),
+            generatedInfo,
             t('rptGeneratedAt', { at: formatDateTime(report.generated_at) }),
           ],
           headers: def.columns.map((c) => t(c.labelKey)),
@@ -145,6 +179,7 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
           id={id}
           type="number"
           min={0}
+          max={f.max}
           inputMode="numeric"
           aria-label={label}
           aria-required={f.required || undefined}
@@ -215,6 +250,7 @@ export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
             label={t(f.labelKey)}
             htmlFor={f.kind === 'select' ? undefined : `lgr-filter-${f.name}`}
             required={f.required}
+            error={numberError(f) || undefined}
           >
             {control(f)}
           </Field>

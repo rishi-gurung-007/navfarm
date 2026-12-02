@@ -11,13 +11,14 @@ import LogisticsReportPanel from '../src/components/console/reports/logistics/lo
 import type { ReportDef } from '../src/components/console/reports/logistics/report-types';
 import { api } from '../src/services/api-client';
 import { downloadExcel } from '../src/utils/excel-export';
+import { getActiveCompanyId } from '../src/hooks/useAuth';
 
 jest.mock('../src/services/api-client', () => ({ api: { get: jest.fn() } }));
 jest.mock('../src/utils/excel-export', () => ({
   downloadExcel: jest.fn(async () => undefined),
 }));
 jest.mock('../src/hooks/useAuth', () => ({
-  getActiveCompanyId: () => 'co-1',
+  getActiveCompanyId: jest.fn(() => 'co-1'),
 }));
 jest.mock('../src/hooks/useLanguage', () => {
   const t = (key: string, vars?: Record<string, unknown>) =>
@@ -27,6 +28,7 @@ jest.mock('../src/hooks/useLanguage', () => {
 
 const get = api.get as jest.Mock;
 const excel = downloadExcel as jest.Mock;
+const activeCompany = getActiveCompanyId as jest.Mock;
 
 type Row = { id: string; truck: string; cost: number | null };
 
@@ -52,6 +54,7 @@ const def: ReportDef<Row> = {
       labelKey: 'lgrWithinDays',
       kind: 'number',
       default: '30',
+      max: 365,
     },
   ],
   columns: [
@@ -106,6 +109,7 @@ const ROWS: Row[] = [
 beforeEach(() => {
   get.mockReset().mockResolvedValue(report(ROWS));
   excel.mockClear();
+  activeCompany.mockReset().mockReturnValue('co-1');
 });
 
 async function pick(label: string, option: string) {
@@ -248,5 +252,86 @@ describe('LogisticsReportPanel — export, errors, left out', () => {
     render(<LogisticsReportPanel def={def} />);
     await generated();
     expect(screen.queryByText(/LeftOutNote/)).toBeNull();
+  });
+});
+
+describe('LogisticsReportPanel — fix round 1', () => {
+  const exportedInfo = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'rptExportExcel' }));
+    await waitFor(() => expect(excel).toHaveBeenCalledTimes(1));
+    return excel.mock.calls[0][1].info[0] as string;
+  };
+
+  it('the Excel info line states the filters the report was generated with, not the ones typed since', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'lgrWithinDays' }),
+      {
+        target: { value: '60' },
+      },
+    );
+    await pick('lgrTruck', 'Site Two');
+    expect(screen.getByRole('button', { name: 'rptRegenerate' })).toBeTruthy();
+    const info = await exportedInfo();
+    expect(info).toContain('lgrWithinDays: 30');
+    expect(info).toContain('lgrTruck: Site One');
+    expect(info).not.toContain('60');
+    expect(info).not.toContain('Site Two');
+  });
+
+  it('an emptied number filter sends its default, and the info line says so', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'lgrWithinDays' }),
+      {
+        target: { value: '' },
+      },
+    );
+    await generated();
+    const qs = new URLSearchParams(get.mock.calls[0][0].split('?')[1]);
+    expect(qs.get('withinDays')).toBe('30');
+    expect(await exportedInfo()).toContain('lgrWithinDays: 30');
+  });
+
+  it('a number above its max keeps Generate disabled and names the limit, without a request', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await pick('lgrTruck', 'Site One');
+    const box = screen.getByRole('spinbutton', { name: 'lgrWithinDays' });
+    expect(box.getAttribute('max')).toBe('365');
+    fireEvent.change(box, { target: { value: '400' } });
+    const generate = screen.getByRole('button', { name: 'rptGenerate' });
+    expect((generate as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('lgrNumberRange:{"min":0,"max":365}')).toBeTruthy();
+    fireEvent.click(generate);
+    expect(get).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: '365' } });
+    expect((generate as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('clears a picked option when the active company changes', async () => {
+    const { rerender } = render(<LogisticsReportPanel def={def} />);
+    await pick('lgrTruck', 'Site One');
+    expect(
+      (screen.getByRole('button', { name: 'rptGenerate' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    activeCompany.mockReturnValue('co-2');
+    rerender(<LogisticsReportPanel def={{ ...def }} />);
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole('button', {
+            name: 'rptGenerate',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true),
+    );
+    await pick('lgrTruck', 'Site Two');
+    fireEvent.click(screen.getByRole('button', { name: 'rptGenerate' }));
+    await screen.findByRole('button', { name: 'rptGenerated' });
+    const qs = new URLSearchParams(get.mock.calls[0][0].split('?')[1]);
+    expect(qs.get('site')).toBe('S2');
+    expect(qs.get('companyId')).toBe('co-2');
   });
 });

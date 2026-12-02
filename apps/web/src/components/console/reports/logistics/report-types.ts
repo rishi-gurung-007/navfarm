@@ -18,7 +18,10 @@ export type FilterDef = {
   options?: (ctx: {
     company: string;
   }) => Promise<FilterOption[]> | FilterOption[];
+  /** Used when the field is left empty: sent to the API and stated in the Excel sheet. */
   default?: string;
+  /** A number filter's largest allowed value (the API's own limit); Generate waits until the value fits. */
+  max?: number;
 };
 
 export type ColumnDef<Row> = {
