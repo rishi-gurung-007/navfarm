@@ -99,8 +99,8 @@ The browser console showed one React error, "Each child in a list should have a 
 
 ## Findings
 
-1. **Estimate vs Actual says "Within limit" on rows with no variance.** For a trip with no estimate or no actual cost (variance N/A, 6 of the 8 rows), the Against Limit column shows "Within limit", which claims a check that was never made. `over_threshold` is false for them. Not fixed.
-2. **Cost per Farm does not say that submitted trips come from vouchers.** Its hint line explains draft figures only. A reader comparing it with the Trip Register's actual cost (1,950 against 1,700 here) has nothing on screen to explain the gap. The spec says the hint line should let a reader tell. Not fixed.
+1. **Estimate vs Actual says "Within limit" on rows with no variance.** For a trip with no estimate or no actual cost (variance N/A, 6 of the 8 rows), the Against Limit column shows "Within limit", which claims a check that was never made. `over_threshold` is false for them. Fixed afterwards in `5fd6ff7b` (see below).
+2. **Cost per Farm does not say that submitted trips come from vouchers.** Its hint line explains draft figures only. A reader comparing it with the Trip Register's actual cost (1,950 against 1,700 here) has nothing on screen to explain the gap. The spec says the hint line should let a reader tell. Fixed afterwards in `5fd6ff7b` (see below).
 3. **A rejected or withdrawn voucher drops that farm's part** of a submitted trip until it is resubmitted (accepted ruling, Task 6).
 
 ## Not proven
@@ -112,3 +112,11 @@ The browser console showed one React error, "Each child in a list should have a 
 - **A user who holds a REPORTS key.** No role in `nf_ccc` holds the six keys, so the allowed path was driven as the company admin; the farm-scope behaviour of a restricted user who holds a key is by unit test only.
 - **A company with no base currency or no logistics settings.** `nf_ccc` has both; covered by unit tests.
 - **Other tenants and the test servers.** Not touched (no migration in this phase).
+
+## Follow-up: findings 1 and 2 fixed (`5fd6ff7b`)
+
+- **Finding 1.** Estimate vs Actual shows N/A in the Against Limit column (empty in Excel) on a row with no variance; a known variance still reads "Within limit" or "Over limit". Test first (failed with "Within limit" where N/A was expected), then fixed.
+- **Finding 2.** The Cost per Farm note under the totals now says that, once a trip's costs are submitted, the report shows the vouchers Finance has, so its total can differ from the Trip Register's actual cost if the cost lines changed after submitting. Test first (the note had no mention of vouchers), then fixed.
+- Re-run after the fix: the two specs and the report, nav and role specs (11 suites, 99 tests), web typecheck clean, web lint 103 errors (baseline), prettier clean on the touched files.
+- **Not re-checked in a running app.** Both are wording changes pinned by the specs above; the servers were not started again.
+
