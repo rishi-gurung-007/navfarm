@@ -1,4 +1,7 @@
-import { documentExpiryRows } from './document-expiry.metrics';
+import {
+  documentExpiryRows,
+  undatedDocuments,
+} from './document-expiry.metrics';
 import {
   assertRange,
   assertWithinDays,
@@ -98,12 +101,45 @@ describe('documentExpiryRows', () => {
   });
 });
 
+describe('undatedDocuments', () => {
+  it('counts the papers with a missing or malformed expiry date, and only those', () => {
+    const docs = [
+      doc('ok', '2026-12-10'),
+      doc('far', '2130-01-01'),
+      doc('bad', 'garbage'),
+      doc('none', null),
+    ];
+    expect(undatedDocuments(docs, {})).toBe(2);
+  });
+
+  it('counts only the papers the filter asks about', () => {
+    const docs = [
+      doc('a', null, { vehicle_id: 'v1', document_type: 'INSURANCE' }),
+      doc('b', null, { vehicle_id: 'v2', document_type: 'INSURANCE' }),
+      doc('c', null, { vehicle_id: 'v1', document_type: 'LICENCE' }),
+    ];
+    expect(undatedDocuments(docs, { truckId: 'v1' })).toBe(2);
+    expect(undatedDocuments(docs, { documentType: 'LICENCE' })).toBe(1);
+    expect(
+      undatedDocuments(docs, { truckId: 'v2', documentType: 'LICENCE' }),
+    ).toBe(0);
+  });
+});
+
 describe('report-common', () => {
   it('assertRange rejects reversed and malformed dates', () => {
     expect(() => assertRange('2026-12-05', '2026-12-01')).toThrow();
     expect(() => assertRange('x', '2026-12-01')).toThrow();
     expect(() => assertRange('2026-02-30', '2026-12-01')).toThrow();
     expect(() => assertRange('2026-12-01', '2026-12-01')).not.toThrow();
+  });
+
+  it('assertRange allows a span of up to 366 days and refuses a longer one', () => {
+    expect(() => assertRange('2026-01-01', '2026-12-31')).not.toThrow(); // 365 days
+    expect(() => assertRange('2026-01-01', '2027-01-01')).not.toThrow(); // 366 days, both ends counted
+    expect(() => assertRange('2026-01-01', '2027-01-02')).toThrow(/366 days/);
+    expect(() => assertRange('1900-01-01', '2999-12-31')).toThrow(/366 days/);
+    expect(() => assertRange('2024-02-29', '2025-02-28')).not.toThrow(); // a leap year, 366 days
   });
 
   it('assertWithinDays accepts 0-365 integers only', () => {

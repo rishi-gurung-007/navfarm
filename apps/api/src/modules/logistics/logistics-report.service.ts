@@ -1,4 +1,8 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import {
   and,
   eq,
@@ -6,6 +10,7 @@ import {
   isNotNull,
   isNull,
   ne,
+  or,
   sql,
   sum,
   type SQL,
@@ -21,6 +26,7 @@ import {
 } from '../../common/farm-scope';
 import {
   documentExpiryRows,
+  undatedDocuments,
   type DocumentExpiryFact,
   type DocumentExpiryRow,
 } from './reports/document-expiry.metrics';
@@ -91,12 +97,18 @@ export class LogisticsReportService {
     return db;
   }
 
-  /** The company of a request: the workspace's when it has one (a different one is refused), else the requested. */
-  protected companyFor(requested?: string): string | null {
+  /**
+   * The company of a request: the workspace's when it has one (a different one is refused), else the requested. With
+   * neither, the report is refused and says why (never every company's rows, and never a silent empty report).
+   */
+  protected companyFor(requested?: string): string {
     const scope = farmScope(this.cls);
     if (scope.companyId && requested && requested !== scope.companyId)
       throw new ForbiddenException('Report company must match the workspace.');
-    return scope.companyId || requested || null;
+    const companyId = scope.companyId || requested;
+    if (!companyId)
+      throw new BadRequestException('Select a company workspace first.');
+    return companyId;
   }
 
   protected emptyReport<Row>(): ReportData<Row> {
@@ -121,8 +133,6 @@ export class LogisticsReportService {
       totals: { expired: 0, within_7: 0, within_30: 0 },
     };
     const companyId = this.companyFor(query.companyId);
-    // No company in scope or requested: nothing to show (never every company's papers).
-    if (!companyId) return out;
 
     const V = schema.logisticsVehicle;
     const D = schema.logisticsVehicleDocument;
@@ -164,12 +174,7 @@ export class LogisticsReportService {
     }));
     const filter = { truckId: query.truckId, documentType: query.documentType };
     // A paper of the asked truck or type with no usable date cannot be placed in time: counted as left out.
-    out.left_out = facts.filter(
-      (f) =>
-        (!filter.truckId || f.vehicle_id === filter.truckId) &&
-        (!filter.documentType || f.document_type === filter.documentType) &&
-        documentExpiryRows([f], today, 36_500, {}).length === 0,
-    ).length;
+    out.left_out = undatedDocuments(facts, filter);
     out.rows = documentExpiryRows(facts, today, withinDays, filter);
     out.totals = {
       expired: out.rows.filter((r) => r.band === 'EXPIRED').length,
@@ -193,7 +198,6 @@ export class LogisticsReportService {
       totals: { overdue: 0, due_soon: 0, not_recorded: 0, ok: 0 },
     };
     const companyId = this.companyFor(query.companyId);
-    if (!companyId) return out;
 
     const V = schema.logisticsVehicle;
     const trucks = await this.db
@@ -364,7 +368,6 @@ export class LogisticsReportService {
       totals: tripRegisterTotals([]),
     };
     const companyId = this.companyFor(query.companyId);
-    if (!companyId) return out;
 
     const T = schema.logisticsTrip;
     const V = schema.logisticsVehicle;
@@ -475,7 +478,6 @@ export class LogisticsReportService {
       totals: estimateVsActualTotals([], null),
     };
     const companyId = this.companyFor(query.companyId);
-    if (!companyId) return out;
 
     const T = schema.logisticsTrip;
     const V = schema.logisticsVehicle;
@@ -732,7 +734,6 @@ export class LogisticsReportService {
       >,
     };
     const companyId = this.companyFor(query.companyId);
-    if (!companyId) return out;
 
     const T = schema.logisticsTrip;
     const found = await this.db
@@ -821,7 +822,8 @@ export class LogisticsReportService {
   }
 
   /**
-   * Vehicle Utilisation: one row per active truck of the company (the truck, ownership and type filters narrow them), from the
+   * Vehicle Utilisation: one row per active truck of the company, and per truck that has a trip in the range even if it has
+   * been deactivated since (the truck, ownership and type filters narrow them), from the
    * trips on the road at some time in the range (cancelled left out) and the truck's Phase 5 work orders
    * (not cancelled). The metrics clip both to the range.
    */
@@ -838,29 +840,10 @@ export class LogisticsReportService {
       >,
     };
     const companyId = this.companyFor(query.companyId);
-    if (!companyId) return out;
 
-    const V = schema.logisticsVehicle;
-    const trucks = await this.db
-      .select()
-      .from(V)
-      .where(
-        and(
-          eq(V.tenant_id, tenantId),
-          eq(V.company_id, companyId),
-          eq(V.is_active, true),
-          isNull(V.deleted_at),
-          ...restrictedScopeConditions(farmScope(this.cls), {
-            companyId: V.company_id,
-          }),
-          ...(query.truckId ? [eq(V.vehicle_id, query.truckId)] : []),
-          ...(query.ownership ? [eq(V.ownership, query.ownership)] : []),
-          ...(query.vehicleType ? [eq(V.vehicle_type, query.vehicleType)] : []),
-        ),
-      );
-    if (!trucks.length) return out;
-    const ids = trucks.map((t) => t.vehicle_id as string);
-
+    // The trips on the road at some time in the range come first: they say which trucks to read besides the active ones.
+    // A trip is on the road if it left on or before the last day and was back (else arrived, else still counted from the
+    // day it left) on or after the first. The metrics clip the days and count only the trips and km that left inside it.
     const T = schema.logisticsTrip;
     const R = schema.logisticsRoute;
     const trips = await this.db
@@ -877,21 +860,48 @@ export class LogisticsReportService {
       .leftJoin(R, eq(R.route_id, T.route_id))
       .where(
         and(
-          // The trips on the road at some time in the range: left on or before its last day, and back (else arrived, else
-          // still counted from the day it left) on or after its first. The metrics clip the days and count only the trips
-          // and km that left inside the range.
           ...this.tripRangeConditions(
-            { ...query, truckId: undefined },
+            query,
             companyId,
             tenantId,
             sql`date(${T.actual_departure}) <= ${query.to}
           and date(greatest(coalesce(${T.returned_at}, ${T.actual_arrival}, ${T.actual_departure}), ${T.actual_departure})) >= ${query.from}`,
           ),
-          inArray(T.vehicle_id, ids),
           ne(T.status, 'CANCELLED'),
           isNotNull(T.actual_departure),
         ),
       );
+    const onTheRoad = [
+      ...new Set(
+        trips.map((t) => t.vehicle_id).filter((id): id is string => !!id),
+      ),
+    ];
+
+    // Every active truck of the company, and any truck (active or not, but not deleted) that has such a trip: a truck
+    // deactivated since still did the work, and its trips would otherwise vanish from the report.
+    const V = schema.logisticsVehicle;
+    const trucks = await this.db
+      .select()
+      .from(V)
+      .where(
+        and(
+          eq(V.tenant_id, tenantId),
+          eq(V.company_id, companyId),
+          or(
+            eq(V.is_active, true),
+            onTheRoad.length ? inArray(V.vehicle_id, onTheRoad) : undefined,
+          ),
+          isNull(V.deleted_at),
+          ...restrictedScopeConditions(farmScope(this.cls), {
+            companyId: V.company_id,
+          }),
+          ...(query.truckId ? [eq(V.vehicle_id, query.truckId)] : []),
+          ...(query.ownership ? [eq(V.ownership, query.ownership)] : []),
+          ...(query.vehicleType ? [eq(V.vehicle_type, query.vehicleType)] : []),
+        ),
+      );
+    if (!trucks.length) return out;
+    const ids = trucks.map((t) => t.vehicle_id as string);
 
     const W = schema.logisticsWorkOrder;
     const orders = await this.db

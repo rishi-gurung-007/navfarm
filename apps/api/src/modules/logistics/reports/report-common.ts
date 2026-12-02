@@ -17,6 +17,8 @@ export const envelope = <Row>(message: string, data: ReportData<Row>) => ({
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86_400_000;
+/** The longest date range a report accepts, both ends counted: one leap year. */
+export const MAX_RANGE_DAYS = 366;
 
 /** A real calendar date `YYYY-MM-DD` as UTC milliseconds, else null (so 2026-02-30 is malformed). */
 const utcDay = (value: unknown): number | null => {
@@ -34,6 +36,15 @@ export function assertRange(from: string, to: string): void {
     throw new BadRequestException('"to" must be a date as YYYY-MM-DD.');
   if (from > to)
     throw new BadRequestException('"from" must not be after "to".');
+  // Both days count, so a year is 365 or 366 days; anything longer reads the whole history into memory.
+  if (
+    Math.round(((utcDay(to) as number) - (utcDay(from) as number)) / DAY_MS) +
+      1 >
+    MAX_RANGE_DAYS
+  )
+    throw new BadRequestException(
+      `The date range can span at most ${MAX_RANGE_DAYS} days.`,
+    );
 }
 
 export function assertWithinDays(n: number): void {

@@ -57,3 +57,19 @@ export function documentExpiryRows(
       a.registration_no.localeCompare(b.registration_no),
   );
 }
+
+/**
+ * The papers a report cannot place in time: those of the asked truck and type that have no expiry date or a malformed
+ * one. A paper with a valid date far in the future is not among them; it is simply outside the window.
+ */
+export function undatedDocuments(
+  docs: DocumentExpiryFact[],
+  filter: { truckId?: string; documentType?: string },
+): number {
+  return docs.filter(
+    (d) =>
+      (!filter.truckId || d.vehicle_id === filter.truckId) &&
+      (!filter.documentType || d.document_type === filter.documentType) &&
+      (!d.expiry_date || daysBetween(d.expiry_date, d.expiry_date) === null),
+  ).length;
+}
