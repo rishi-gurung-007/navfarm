@@ -38,6 +38,16 @@ describe('menu by permission (20 Oct)', () => {
     ]);
     expect(grantsFor('/master-data/stage')).toEqual([['PRODUCTION', 'STAGE']]);
     expect(grantsFor('/logistics/work-orders')).toEqual([['LOGISTICS', 'MAINTENANCE']]);
+    // Logistics Phase 7: one REPORTS key per logistics report.
+    for (const [path, key] of [
+      ['trip-register', 'LOGISTICS_TRIP_REGISTER'],
+      ['vehicle-utilisation', 'LOGISTICS_VEHICLE_UTILISATION'],
+      ['estimate-vs-actual', 'LOGISTICS_ESTIMATE_VS_ACTUAL'],
+      ['cost-per-farm', 'LOGISTICS_COST_PER_FARM'],
+      ['maintenance-due', 'LOGISTICS_MAINTENANCE_DUE'],
+      ['document-expiry', 'LOGISTICS_DOCUMENT_EXPIRY'],
+    ])
+      expect(grantsFor(`/reports/logistics-${path}`)).toEqual([['REPORTS', key]]);
     expect(grantsFor('/dashboard')).toBeNull();
     expect(grantsFor('/approvals')).toEqual(
       expect.arrayContaining([

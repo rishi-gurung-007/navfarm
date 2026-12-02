@@ -82,6 +82,14 @@ const DEFAULT_RESOURCES = [
     name: 'Monthly Ops',
     nameKey: 'rolMonthlyOps',
   },
+  // Logistics Phase 7 reports, one key each; each report's task adds its key once its API route enforces it
+  // (role-permissions-coverage.spec.ts: nothing is offered that the API never checks).
+  {
+    module_code: 'REPORTS',
+    resource: 'LOGISTICS_DOCUMENT_EXPIRY',
+    name: 'Document Expiry',
+    nameKey: 'lgrDocumentExpiry',
+  },
   {
     module_code: 'FINANCE',
     resource: 'STOCK_VARIANCE',

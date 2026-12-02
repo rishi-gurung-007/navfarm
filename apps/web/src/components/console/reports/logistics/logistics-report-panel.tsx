@@ -1,0 +1,326 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { Check, FileSpreadsheet, Loader2, Play, RefreshCw } from 'lucide-react';
+import { api } from '@/services/api-client';
+import { getActiveCompanyId } from '@/hooks/useAuth';
+import { useLanguage } from '@/hooks/useLanguage';
+import { formatDateTime } from '@/utils/date-short';
+import { Button } from '@/components/ui/button';
+import { DateInput } from '@/components/ui/date-input';
+import { Field } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
+import { ScrollTable } from '@/components/ui/scroll-table';
+import { EmptyState } from '@/components/ui/states';
+import { Tabs } from '@/components/ui/tabs';
+import { Toast } from '@/components/ui/toast';
+import { NA } from '@/utils/na';
+import { downloadExcel } from '@/utils/excel-export';
+import LogisticsReportCharts from './logistics-report-charts';
+import type {
+  FilterDef,
+  FilterOption,
+  ReportData,
+  ReportDef,
+} from './report-types';
+
+function unwrap<T = any>(res: any): T {
+  return (Array.isArray(res) ? res : (res?.data ?? res)) as T;
+}
+
+const initialValues = (filters: FilterDef[]) =>
+  Object.fromEntries(filters.map((f) => [f.name, f.default ?? '']));
+
+/**
+ * Any logistics report (Phase 7), drawn from its definition with the Monthly Ops behaviour: the filter card,
+ * Generate / Generated / Regenerate (a changed filter keeps the report shown), Export Excel of the rows on screen, and
+ * the Table | Charts tabs fed by the one request. The active company goes as `companyId`, as Monthly Ops sends it.
+ */
+export default function LogisticsReportPanel({ def }: { def: ReportDef<any> }) {
+  const { t } = useLanguage();
+  const company = getActiveCompanyId() || '';
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    initialValues(def.filters),
+  );
+  const [options, setOptions] = useState<Record<string, FilterOption[]>>({});
+  const [tab, setTab] = useState('table');
+  const [report, setReport] = useState<ReportData<any> | null>(null);
+  /** The filters the shown report was generated for: the button reads Generated while they still match. */
+  const [generatedKey, setGeneratedKey] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  // The pickers' choices, for the active company; a list that cannot be read leaves its picker empty.
+  useEffect(() => {
+    let current = true;
+    for (const f of def.filters) {
+      if (f.kind !== 'select' || !f.options) continue;
+      Promise.resolve()
+        .then(() => f.options!({ company }))
+        .then(
+          (list) => current && setOptions((o) => ({ ...o, [f.name]: list })),
+        )
+        .catch(() => current && setOptions((o) => ({ ...o, [f.name]: [] })));
+    }
+    return () => {
+      current = false;
+    };
+  }, [def, company]);
+
+  const setValue = (name: string, value: string) =>
+    setValues((v) => ({ ...v, [name]: value }));
+
+  const ready = def.filters.every((f) => !f.required || values[f.name]);
+  const filtersKey = JSON.stringify([company, values]);
+  const upToDate = !!report && generatedKey === filtersKey;
+  const rows = report?.rows ?? [];
+
+  const generate = async () => {
+    if (!ready) return;
+    setLoading(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams();
+      for (const f of def.filters)
+        if (values[f.name]) qs.set(f.name, values[f.name]);
+      if (company) qs.set('companyId', company);
+      setReport(
+        unwrap<ReportData<any>>(
+          await api.get(`${def.endpoint}?${qs.toString()}`),
+        ),
+      );
+      setGeneratedKey(filtersKey);
+    } catch (err: any) {
+      setReport(null);
+      setGeneratedKey(null);
+      setError(err?.message || t('rptLoadFailed'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const leftOutNote =
+    report && report.left_out > 0
+      ? t(def.leftOutNoteKey ?? 'lgrLeftOutNote', { count: report.left_out })
+      : '';
+
+  /** A filter as the Excel sheet states it: its label and the value chosen, a picker's by its name. */
+  const shownValue = (f: FilterDef) => {
+    const v = values[f.name];
+    if (!v) return t('rptAll');
+    return options[f.name]?.find((o) => o.value === v)?.label ?? v;
+  };
+
+  const exportExcel = async () => {
+    if (!report) return;
+    try {
+      await downloadExcel(
+        `${def.fileName}_${report.generated_at.slice(0, 10)}.xlsx`,
+        {
+          name: t(def.titleKey),
+          title: t(def.titleKey),
+          info: [
+            def.filters
+              .map((f) => `${t(f.labelKey)}: ${shownValue(f)}`)
+              .join('   '),
+            t('rptGeneratedAt', { at: formatDateTime(report.generated_at) }),
+          ],
+          headers: def.columns.map((c) => t(c.labelKey)),
+          rows: rows.map((r) => def.columns.map((c) => c.excel(r))),
+          note: leftOutNote || undefined,
+        },
+      );
+    } catch (err: any) {
+      setError(err?.message || t('rptLoadFailed'));
+    }
+  };
+
+  const control = (f: FilterDef) => {
+    const id = `lgr-filter-${f.name}`;
+    const label = t(f.labelKey);
+    if (f.kind === 'number')
+      return (
+        <Input
+          id={id}
+          type="number"
+          min={0}
+          inputMode="numeric"
+          aria-label={label}
+          aria-required={f.required || undefined}
+          value={values[f.name] ?? ''}
+          onChange={(e) => setValue(f.name, e.target.value)}
+        />
+      );
+    if (f.kind === 'date')
+      return (
+        <DateInput
+          id={id}
+          aria-label={label}
+          value={values[f.name] ?? ''}
+          onChange={(e) => setValue(f.name, e.target.value)}
+          className="nf-input w-full"
+        />
+      );
+    return (
+      <SearchableSelect
+        ariaLabel={label}
+        ariaRequired={f.required}
+        value={values[f.name] ?? ''}
+        onChange={(v) => setValue(f.name, v)}
+        options={options[f.name] ?? []}
+        columnHeaders={false}
+        onClear={f.required ? undefined : () => setValue(f.name, '')}
+        placeholder={t(f.required ? 'lgrSelect' : 'rptAll')}
+      />
+    );
+  };
+
+  const [first, ...rest] = def.columns;
+  const TH =
+    'h-9 whitespace-nowrap border-b px-3 text-[10px] font-semibold uppercase tracking-wider';
+  const TD = 'border-b px-3 py-2 align-top text-xs';
+  const cell = (c: (typeof def.columns)[number], r: any) => {
+    const text = c.cell(r);
+    const hint = c.hint?.(r);
+    return (
+      <>
+        <div
+          className="whitespace-pre-line"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {text || NA}
+        </div>
+        {hint && (
+          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {hint}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div
+        className="grid grid-cols-1 gap-3 rounded-[var(--radius-md)] border p-4 sm:grid-cols-2 lg:grid-cols-4"
+        style={{
+          backgroundColor: 'var(--surface)',
+          borderColor: 'var(--border)',
+        }}
+      >
+        {def.filters.map((f) => (
+          <Field
+            key={f.name}
+            label={t(f.labelKey)}
+            htmlFor={f.kind === 'select' ? undefined : `lgr-filter-${f.name}`}
+            required={f.required}
+          >
+            {control(f)}
+          </Field>
+        ))}
+        <div className="flex flex-wrap items-end justify-end gap-2 sm:col-span-2 lg:col-span-4">
+          {/* As Monthly Ops: Generate; Generated while the filters match the report shown; Regenerate once one changes. */}
+          <Button onClick={generate} disabled={!ready || loading || upToDate}>
+            {loading ? (
+              <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+            ) : upToDate ? (
+              <Check className="mr-1.5 h-4 w-4" />
+            ) : report ? (
+              <RefreshCw className="mr-1.5 h-4 w-4" />
+            ) : (
+              <Play className="mr-1.5 h-4 w-4" />
+            )}
+            {t(
+              upToDate
+                ? 'rptGenerated'
+                : report
+                  ? 'rptRegenerate'
+                  : 'rptGenerate',
+            )}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={exportExcel}
+            disabled={!rows.length}
+          >
+            <FileSpreadsheet className="mr-1.5 h-4 w-4" />
+            {t('rptExportExcel')}
+          </Button>
+        </div>
+      </div>
+
+      <Toast variant="danger" message={error} onClose={() => setError('')} />
+
+      {rows.length > 0 && (
+        <Tabs
+          items={[
+            { value: 'table', label: t('mopViewTable') },
+            { value: 'charts', label: t('mopViewCharts') },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      )}
+
+      {!report ? (
+        <EmptyState title={t('lgrPrompt')} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t('lgrNoRows')} />
+      ) : tab === 'charts' ? (
+        <LogisticsReportCharts charts={def.charts} rows={rows} />
+      ) : (
+        <ScrollTable label={t(def.titleKey)}>
+          <thead>
+            <tr style={{ color: 'var(--text-secondary)' }}>
+              <th
+                scope="col"
+                data-sticky-col="last"
+                style={{ ['--sticky-left' as string]: '0rem' }}
+                className={`${TH} ${first.num ? 'text-right' : ''}`}
+              >
+                {t(first.labelKey)}
+              </th>
+              {rest.map((c) => (
+                <th
+                  key={c.key}
+                  scope="col"
+                  className={`${TH} ${c.num ? 'text-right' : ''}`}
+                >
+                  {t(c.labelKey)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i} data-group-alt={i % 2 ? 'true' : undefined}>
+                <td
+                  data-sticky-col="last"
+                  style={{ ['--sticky-left' as string]: '0rem' }}
+                  className={`${TD} font-medium ${first.num ? 'text-right tabular-nums' : ''}`}
+                >
+                  {cell(first, r)}
+                </td>
+                {rest.map((c) => (
+                  <td
+                    key={c.key}
+                    className={`${TD} ${c.num ? 'text-right tabular-nums' : ''}`}
+                  >
+                    {cell(c, r)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </ScrollTable>
+      )}
+
+      {leftOutNote && (
+        <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+          {leftOutNote}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,252 @@
+import React from 'react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { toast } from 'react-toastify';
+import LogisticsReportPanel from '../src/components/console/reports/logistics/logistics-report-panel';
+import type { ReportDef } from '../src/components/console/reports/logistics/report-types';
+import { api } from '../src/services/api-client';
+import { downloadExcel } from '../src/utils/excel-export';
+
+jest.mock('../src/services/api-client', () => ({ api: { get: jest.fn() } }));
+jest.mock('../src/utils/excel-export', () => ({
+  downloadExcel: jest.fn(async () => undefined),
+}));
+jest.mock('../src/hooks/useAuth', () => ({
+  getActiveCompanyId: () => 'co-1',
+}));
+jest.mock('../src/hooks/useLanguage', () => {
+  const t = (key: string, vars?: Record<string, unknown>) =>
+    vars ? `${key}:${JSON.stringify(vars)}` : key;
+  return { useLanguage: () => ({ t }) };
+});
+
+const get = api.get as jest.Mock;
+const excel = downloadExcel as jest.Mock;
+
+type Row = { id: string; truck: string; cost: number | null };
+
+/** A made-up report: one required pick, one number with a default, two columns and two charts. */
+const def: ReportDef<Row> = {
+  reportKey: 'TEST_REPORT',
+  endpoint: '/reports/logistics/test',
+  titleKey: 'lgrDocumentExpiry',
+  fileName: 'test-report',
+  filters: [
+    {
+      name: 'site',
+      labelKey: 'lgrTruck',
+      kind: 'select',
+      required: true,
+      options: () => [
+        { value: 'S1', label: 'Site One' },
+        { value: 'S2', label: 'Site Two' },
+      ],
+    },
+    {
+      name: 'withinDays',
+      labelKey: 'lgrWithinDays',
+      kind: 'number',
+      default: '30',
+    },
+  ],
+  columns: [
+    {
+      key: 'truck',
+      labelKey: 'lgrTruck',
+      cell: (r) => r.truck,
+      excel: (r) => r.truck,
+    },
+    {
+      key: 'cost',
+      labelKey: 'lgrDaysLeft',
+      num: true,
+      cell: (r) => (r.cost == null ? 'N/A' : String(r.cost)),
+      hint: (r) => (r.cost == null ? null : `hint ${r.id}`),
+      excel: (r) => r.cost,
+    },
+  ],
+  charts: [
+    {
+      key: 'cost',
+      titleKey: 'lgrChartByBand',
+      kind: 'bar',
+      series: (rows) => rows.map((r) => ({ label: r.truck, value: r.cost })),
+    },
+    {
+      key: 'nothing',
+      titleKey: 'lgrChartByType',
+      kind: 'line',
+      series: (rows) => rows.map((r) => ({ label: r.truck, value: null })),
+    },
+  ],
+};
+
+const report = (rows: Row[], left_out = 0) => ({
+  success: true,
+  message: 'ok',
+  data: {
+    generated_at: '2026-12-02T10:00:00Z',
+    rows,
+    totals: {},
+    left_out,
+    currency: null,
+  },
+});
+
+const ROWS: Row[] = [
+  { id: 'a', truck: 'ABC 123', cost: 40 },
+  { id: 'b', truck: 'XYZ 789', cost: null },
+];
+
+beforeEach(() => {
+  get.mockReset().mockResolvedValue(report(ROWS));
+  excel.mockClear();
+});
+
+async function pick(label: string, option: string) {
+  fireEvent.click(await screen.findByRole('button', { name: label }));
+  fireEvent.click(await screen.findByRole('option', { name: option }));
+}
+
+async function generated() {
+  await pick('lgrTruck', 'Site One');
+  fireEvent.click(screen.getByRole('button', { name: 'rptGenerate' }));
+  await screen.findByRole('button', { name: 'rptGenerated' });
+}
+
+describe('LogisticsReportPanel — Generate', () => {
+  it('keeps Generate disabled until the required filters are set', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    const generate = screen.getByRole('button', { name: 'rptGenerate' });
+    expect((generate as HTMLButtonElement).disabled).toBe(true);
+    await pick('lgrTruck', 'Site One');
+    expect((generate as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('calls the endpoint with the filters and companyId, then reads Generated', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    expect(get).toHaveBeenCalledTimes(1);
+    const url: string = get.mock.calls[0][0];
+    expect(url.startsWith('/reports/logistics/test?')).toBe(true);
+    const qs = new URLSearchParams(url.split('?')[1]);
+    expect(qs.get('site')).toBe('S1');
+    expect(qs.get('withinDays')).toBe('30');
+    expect(qs.get('companyId')).toBe('co-1');
+    expect(
+      (
+        screen.getByRole('button', {
+          name: 'rptGenerated',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
+
+  it('offers Regenerate after a filter changes and keeps the rows on screen', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    fireEvent.change(
+      screen.getByRole('spinbutton', { name: 'lgrWithinDays' }),
+      {
+        target: { value: '60' },
+      },
+    );
+    expect(screen.getByRole('button', { name: 'rptRegenerate' })).toBeTruthy();
+    expect(within(screen.getByRole('table')).getByText('ABC 123')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'rptRegenerate' }));
+    await screen.findByRole('button', { name: 'rptGenerated' });
+    expect(get).toHaveBeenLastCalledWith(
+      expect.stringContaining('withinDays=60'),
+    );
+  });
+});
+
+describe('LogisticsReportPanel — table and charts', () => {
+  it('shows the Table | Charts tabs only once rows exist', async () => {
+    get.mockResolvedValue(report([]));
+    render(<LogisticsReportPanel def={def} />);
+    expect(screen.queryByRole('tab')).toBeNull();
+    await generated();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.getByText('lgrNoRows')).toBeTruthy();
+  });
+
+  it('draws the rows: cells, hints, and N/A for a missing value', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('ABC 123')).toBeTruthy();
+    expect(within(table).getByText('hint a')).toBeTruthy();
+    expect(within(table).getByText('N/A')).toBeTruthy();
+    expect(within(table).queryByText('hint b')).toBeNull();
+  });
+
+  it('switches to a card per chart without another request; an all-null chart shows no data', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('tab', { name: 'mopViewCharts' }));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('img', { name: 'lgrChartByBand' })).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'lgrChartByType' })).toBeNull();
+    expect(screen.getByText('lgrChartByType')).toBeTruthy();
+    expect(screen.getByText('lgrChartNoData')).toBeTruthy();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('LogisticsReportPanel — export, errors, left out', () => {
+  it('exports the excel values of the rows on screen', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    fireEvent.click(screen.getByRole('button', { name: 'rptExportExcel' }));
+    await waitFor(() => expect(excel).toHaveBeenCalledTimes(1));
+    const [fileName, sheet] = excel.mock.calls[0];
+    expect(fileName).toMatch(/^test-report.*\.xlsx$/);
+    expect(sheet.headers).toEqual(['lgrTruck', 'lgrDaysLeft']);
+    expect(sheet.rows).toEqual([
+      ['ABC 123', 40],
+      ['XYZ 789', null],
+    ]);
+  });
+
+  it('shows the error toast and no table when the request is refused', async () => {
+    const toastError = jest
+      .spyOn(toast, 'error')
+      .mockImplementation((() => 'id') as any);
+    get.mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { status: 403 }),
+    );
+    render(<LogisticsReportPanel def={def} />);
+    await pick('lgrTruck', 'Site One');
+    fireEvent.click(screen.getByRole('button', { name: 'rptGenerate' }));
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith('Forbidden', expect.anything()),
+    );
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('button', { name: 'rptGenerate' })).toBeTruthy();
+    toastError.mockRestore();
+  });
+
+  it('notes how many rows were left out', async () => {
+    get.mockResolvedValue(report(ROWS, 3));
+    render(
+      <LogisticsReportPanel
+        def={{ ...def, leftOutNoteKey: 'lgrDocLeftOutNote' }}
+      />,
+    );
+    await generated();
+    expect(screen.getByText('lgrDocLeftOutNote:{"count":3}')).toBeTruthy();
+  });
+
+  it('says nothing about left-out rows when there are none', async () => {
+    render(<LogisticsReportPanel def={def} />);
+    await generated();
+    expect(screen.queryByText(/LeftOutNote/)).toBeNull();
+  });
+});

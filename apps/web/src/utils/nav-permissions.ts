@@ -55,6 +55,30 @@ const ROUTE_GRANTS: Array<[path: string, anyOf: Grant[]]> = [
   ['/reports/farrowing', [['REPORTS', 'FARROWING']]],
   ['/reports/monthly-ops', [['REPORTS', 'MONTHLY_OPS']]],
   [
+    '/reports/logistics-trip-register',
+    [['REPORTS', 'LOGISTICS_TRIP_REGISTER']],
+  ],
+  [
+    '/reports/logistics-vehicle-utilisation',
+    [['REPORTS', 'LOGISTICS_VEHICLE_UTILISATION']],
+  ],
+  [
+    '/reports/logistics-estimate-vs-actual',
+    [['REPORTS', 'LOGISTICS_ESTIMATE_VS_ACTUAL']],
+  ],
+  [
+    '/reports/logistics-cost-per-farm',
+    [['REPORTS', 'LOGISTICS_COST_PER_FARM']],
+  ],
+  [
+    '/reports/logistics-maintenance-due',
+    [['REPORTS', 'LOGISTICS_MAINTENANCE_DUE']],
+  ],
+  [
+    '/reports/logistics-document-expiry',
+    [['REPORTS', 'LOGISTICS_DOCUMENT_EXPIRY']],
+  ],
+  [
     '/alerts',
     [
       ['PRODUCTION', 'BATCH'],

@@ -8,6 +8,9 @@ import { ConsolePage } from '@/components/ui/console-page';
 import { ShieldAlert } from 'lucide-react';
 import FarrowingReportPanel from './farrowing-report-panel';
 import MonthlyOpsPanel from './monthly-ops-panel';
+import LogisticsReportPanel from './logistics/logistics-report-panel';
+import { DOCUMENT_EXPIRY_REPORT } from './logistics/document-expiry.report';
+import type { ReportDef } from './logistics/report-types';
 
 /**
  * The operational reports (Triple-C_reports COMMENTS.xlsx), one entry per report, each with its own view
@@ -26,9 +29,21 @@ export const REPORT_SECTIONS = [
     labelKey: 'rptMonthlyOps',
     descriptionKey: 'rptMonthlyOpsDescription',
   },
+  // Logistics Phase 7: one entry per logistics report, each drawn by LogisticsReportPanel from its definition.
+  {
+    key: 'LOGISTICS_DOCUMENT_EXPIRY',
+    href: '/reports/logistics-document-expiry',
+    labelKey: 'lgrDocumentExpiry',
+    descriptionKey: 'lgrDocumentExpiryDescription',
+  },
 ] as const;
 
 export type ReportKey = (typeof REPORT_SECTIONS)[number]['key'];
+
+/** The logistics reports' definitions by key; a key listed here is drawn by the shared panel. */
+const LOGISTICS_REPORTS: Partial<Record<ReportKey, ReportDef<any>>> = {
+  LOGISTICS_DOCUMENT_EXPIRY: DOCUMENT_EXPIRY_REPORT,
+};
 
 export function ReportPage({ reportKey }: { reportKey: ReportKey }) {
   const { t } = useLanguage();
@@ -67,7 +82,9 @@ export function ReportPage({ reportKey }: { reportKey: ReportKey }) {
         title={t(section.labelKey)}
         description={t(section.descriptionKey)}
       />
-      {section.key === 'MONTHLY_OPS' ? (
+      {LOGISTICS_REPORTS[section.key] ? (
+        <LogisticsReportPanel def={LOGISTICS_REPORTS[section.key]!} />
+      ) : section.key === 'MONTHLY_OPS' ? (
         <MonthlyOpsPanel />
       ) : (
         <FarrowingReportPanel />
