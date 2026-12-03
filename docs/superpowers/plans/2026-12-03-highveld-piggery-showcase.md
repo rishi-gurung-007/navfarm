@@ -189,10 +189,25 @@ budget lines, only Hillside on the GM dashboard, and Riverside's forecast and re
 customers, alert rules, journals or the logistics reports. Backup from before:
 `exports/nf_example-before-kudzai-piggery-2026-12-03.sql.gz`.
 
+**Kill sheets, added 3 Dec:** `--stage4` now builds a Sable Ridge Abattoir kill sheet and product summary for
+each of the 11 finisher batches sold (`lib/highveld-kill-sheets.ts`), uploads them through the app's preview and
+confirms them. The workbooks follow the parser's layout and the profile of the client's real Porta sheet: grades A
+and B, sex M/F, one carcass every 28 seconds, Porker / Baconer / Heavy Baconer / Trimmings by carcass weight, priced so
+a pig fetches about its booked sale. Each sheet is seeded by its batch number, so a rerun builds the same file.
+
+- 11 sheets, all MATCHED, 1,500 carcasses at 87.7–90.4 kg, 61 grade B.
+- Filed under Riverside on the sale day. The machine reads the 08:00 kill times as IST, so they are stored at 02:30,
+  as Triple C's real sheet was.
+- November on the GM dashboard: 318 carcasses, CDM 88.7 against a 90 budget, kg sold a sow a year 2,704 against 2,600,
+  product value 78,282.74 against 78,800.40 booked.
+- Backup from before: `exports/nf_example-before-kill-sheets-2026-12-03.sql.gz`.
+
 **Found, not changed:**
 
-- **Sales:** kg sold a sow, carcass weight and the slaughter panel stay empty. They come from abattoir kill-sheet
-  files, and Highveld has none.
+- **App bug: the GM dashboard's slaughter panel ignores the user's farm.** `slaughterMetrics` filters only on the farm
+  chosen on screen (`query.farmId`), so Kudzai (Hillside only) sees Riverside's 318 carcasses there. The rest of his
+  dashboard is Hillside only, and his kill sheet list is empty.
+
 - **Dashboard actuals are high:** cost of sales is about 45 a pig against the 247.80 sale value (margin 82%). No
   overhead costs are posted, so the actual PBT equals the gross margin. Weaner 70-day weight reads 11.3 kg
   against 28. These come from the stage 3 history, not from stage 4.
