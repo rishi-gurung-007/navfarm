@@ -620,7 +620,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/fix-feed-inventory-account.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/fix-feed-inventory-account.ts",
           "cwd": "apps/api"
         }
       },
@@ -628,7 +628,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-test-sow-ggp-imp-f.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-test-sow-ggp-imp-f.ts",
           "cwd": "apps/api"
         }
       },
@@ -636,7 +636,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/fix-litter-gilt-cost.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/fix-litter-gilt-cost.ts",
           "cwd": "apps/api"
         }
       },
@@ -984,7 +984,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-lactation-journal.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/verify-lactation-journal.ts",
           "cwd": "apps/api"
         }
       },
@@ -1000,7 +1000,7 @@
         "executor": "nx:run-commands",
         "cache": false,
         "options": {
-          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-fair-value-walkthrough.ts",
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-fair-value-walkthrough.ts",
           "cwd": "apps/api"
         }
       },
