@@ -321,7 +321,9 @@ export default function InventoryLedgerDetail({
             <span className="flex items-center gap-1">
               <Calendar className="h-3.5 w-3.5" style={S.muted} />
               Posting Date:{' '}
-              <strong style={S.primary}>{formatDate(entry.posting_date)}</strong>
+              <strong style={S.primary}>
+                {formatDate(entry.posting_date)}
+              </strong>
             </span>
             {entry.external_reference_no && (
               <span className="flex items-center gap-1">
@@ -872,9 +874,7 @@ export default function InventoryLedgerDetail({
                       {lot.lot_no || lot.serial_no || NA}
                     </TableCell>
                     <TableCell className="py-2.5 px-3 font-mono" style={S.sub}>
-                      {lot.expiry_date
-                        ? formatDate(lot.expiry_date)
-                        : NA}
+                      {lot.expiry_date ? formatDate(lot.expiry_date) : NA}
                     </TableCell>
                     <TableCell
                       className="py-2.5 px-3 font-mono text-right font-semibold"
@@ -1254,7 +1254,9 @@ export default function InventoryLedgerDetail({
                         className="py-2.5 px-3 font-mono"
                         style={S.primary}
                       >
-                        {app.application_date ? formatDate(app.application_date) : NA}
+                        {app.application_date
+                          ? formatDate(app.application_date)
+                          : NA}
                       </TableCell>
                       <TableCell
                         className="py-2.5 px-3 font-mono font-medium"
@@ -1391,9 +1393,7 @@ export default function InventoryLedgerDetail({
           {entry.created_at && (
             <span className="flex items-center gap-1 font-mono" style={S.muted}>
               <Clock className="h-3 w-3" /> System Created:{' '}
-              <span style={S.sub}>
-                {formatDateTime(entry.created_at)}
-              </span>
+              <span style={S.sub}>{formatDateTime(entry.created_at)}</span>
             </span>
           )}
         </div>

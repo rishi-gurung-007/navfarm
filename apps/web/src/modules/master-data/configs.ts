@@ -1,7 +1,13 @@
 import type { MasterDataConfig, MasterDataField } from './types';
 import { LOGISTICS_CONFIGS } from './logistics-configs';
 import { BUDGET_CONFIGS } from './budget-configs';
-import { ANIMAL_ACCOUNT_NOTE, GL_MAPPING_TYPE_RULES, mappingDimensions, type MappingDimension, type MappingPath } from './gl-mapping-fields';
+import {
+  ANIMAL_ACCOUNT_NOTE,
+  GL_MAPPING_TYPE_RULES,
+  mappingDimensions,
+  type MappingDimension,
+  type MappingPath,
+} from './gl-mapping-fields';
 
 const STATUS_OPTIONS = [
   { value: 'ACTIVE', label: 'Active' },
@@ -142,7 +148,13 @@ const location: MasterDataConfig = {
       readOnly: true,
       createOnly: true,
       importable: true,
-      aliases: ['Master Code', 'Master Code ID', 'Identifier', 'ID', 'Location Code'],
+      aliases: [
+        'Master Code',
+        'Master Code ID',
+        'Identifier',
+        'ID',
+        'Location Code',
+      ],
       helpText:
         'Generated from the selected Location Type prefix and kept permanently.',
       section: 'Identification',
@@ -302,10 +314,14 @@ const location: MasterDataConfig = {
       max: 9999999,
       step: '1',
       visibleWhen: {
-        anyOf: [{ key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] }],
+        anyOf: [
+          { key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] },
+        ],
       },
       requiredWhen: {
-        anyOf: [{ key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] }],
+        anyOf: [
+          { key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] },
+        ],
       },
       section: 'Identification',
     },
@@ -317,10 +333,14 @@ const location: MasterDataConfig = {
       entityValueKey: 'uom_code',
       entityLabelKeys: ['uom_code', 'uom_name'],
       visibleWhen: {
-        anyOf: [{ key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] }],
+        anyOf: [
+          { key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] },
+        ],
       },
       requiredWhen: {
-        anyOf: [{ key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] }],
+        anyOf: [
+          { key: 'location_type', notEquals: ['SILO', 'MILL', 'BIN', 'STORE'] },
+        ],
       },
       section: 'Identification',
     },
@@ -1200,9 +1220,19 @@ const animal: MasterDataConfig = {
       label: 'Status',
       type: 'select',
       hideInForm: true,
-      options: ['ACTIVE', 'QUARANTINE', 'SICK', 'PREGNANT', 'LACTATING', 'DRY', 'CULLED', 'DEAD', 'SOLD', 'SLAUGHTERED', 'CONVERTED_INV'].map(
-        (v) => ({ value: v, label: v }),
-      ),
+      options: [
+        'ACTIVE',
+        'QUARANTINE',
+        'SICK',
+        'PREGNANT',
+        'LACTATING',
+        'DRY',
+        'CULLED',
+        'DEAD',
+        'SOLD',
+        'SLAUGHTERED',
+        'CONVERTED_INV',
+      ].map((v) => ({ value: v, label: v })),
     },
     {
       key: 'nob_id',
@@ -2983,7 +3013,11 @@ const item: MasterDataConfig = {
       readOnly: true,
       hideInForm: false,
       helpText: 'Read only. Change them on the Posting Group, not on the item.',
-      visibleWhen: { allOf: [{ key: 'posting_group_accounts', notEquals: ['', null, undefined] }] },
+      visibleWhen: {
+        allOf: [
+          { key: 'posting_group_accounts', notEquals: ['', null, undefined] },
+        ],
+      },
       section: 'Accounting',
     },
     {
@@ -3018,7 +3052,8 @@ const item: MasterDataConfig = {
         { value: 'M', label: 'Male (boar)' },
       ],
       visibleWhen: BIO_ANY,
-      helpText: 'Which animals the item stands for; the residual value applies to females.',
+      helpText:
+        'Which animals the item stands for; the residual value applies to females.',
       section: BIO_SECTION,
       ...bioLock,
     },
@@ -3069,8 +3104,14 @@ const item: MasterDataConfig = {
       type: 'number',
       min: 0,
       step: '0.01',
-      visibleWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'FIXED' }]),
-      requiredWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'FIXED' }]),
+      visibleWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'FIXED' }],
+      ),
+      requiredWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'FIXED' }],
+      ),
       section: BIO_SECTION,
       ...bioLock,
     },
@@ -3080,8 +3121,14 @@ const item: MasterDataConfig = {
       type: 'number',
       min: 0,
       step: '0.001',
-      visibleWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }]),
-      requiredWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }]),
+      visibleWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }],
+      ),
+      requiredWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }],
+      ),
       section: BIO_SECTION,
       ...bioLock,
     },
@@ -3091,8 +3138,14 @@ const item: MasterDataConfig = {
       type: 'number',
       min: 0,
       step: '0.01',
-      visibleWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }]),
-      requiredWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }]),
+      visibleWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }],
+      ),
+      requiredWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }],
+      ),
       section: BIO_SECTION,
       ...bioLock,
     },
@@ -3101,8 +3154,12 @@ const item: MasterDataConfig = {
       label: 'Total Residual Value',
       type: 'number',
       readOnly: true,
-      visibleWhen: bioWhen(['AMORTIZATION'], [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }]),
-      helpText: 'Residual Weight × Residual Price per kg, worked out for you. Not stored; only weight and price are saved.',
+      visibleWhen: bioWhen(
+        ['AMORTIZATION'],
+        [{ key: 'bio_residual_rule', equals: 'WEIGHT_X_PRICE' }],
+      ),
+      helpText:
+        'Residual Weight × Residual Price per kg, worked out for you. Not stored; only weight and price are saved.',
       section: BIO_SECTION,
     },
     {
@@ -3125,7 +3182,10 @@ const item: MasterDataConfig = {
       label: 'Days in a Period',
       type: 'select',
       options: [
-        { value: 'FREQUENCY_DAYS', label: 'Frequency days (7 / 30 / 90 / 360)' },
+        {
+          value: 'FREQUENCY_DAYS',
+          label: 'Frequency days (7 / 30 / 90 / 360)',
+        },
         { value: 'ACTUAL', label: 'Actual days' },
       ],
       defaultValue: 'FREQUENCY_DAYS',
@@ -5520,26 +5580,44 @@ const glAccount: MasterDataConfig = {
 };
 
 // What a GL Mapping of the chosen transaction type can be narrowed by, and what its accounts are for (gl-mapping-fields.ts, from the posting code).
-const glRule = (form: Record<string, any>) => GL_MAPPING_TYPE_RULES.find((r) => r.type === String(form.transaction_type ?? '').toUpperCase());
-const glMatchedOn = (dimension: MappingDimension): NonNullable<MasterDataField['visibleWhen']> => ({
-  anyOf: [{ key: 'transaction_type', equals: GL_MAPPING_TYPE_RULES.filter((r) => mappingDimensions(r.type).includes(dimension)).map((r) => r.type) }],
+const glRule = (form: Record<string, any>) =>
+  GL_MAPPING_TYPE_RULES.find(
+    (r) => r.type === String(form.transaction_type ?? '').toUpperCase(),
+  );
+const glMatchedOn = (
+  dimension: MappingDimension,
+): NonNullable<MasterDataField['visibleWhen']> => ({
+  anyOf: [
+    {
+      key: 'transaction_type',
+      equals: GL_MAPPING_TYPE_RULES.filter((r) =>
+        mappingDimensions(r.type).includes(dimension),
+      ).map((r) => r.type),
+    },
+  ],
 });
 const GL_PATH_HINT: Record<MappingPath, string> = {
-  INVENTORY: 'Posted from an Inventory Ledger row: matched on Item Category, NOB, LOB, Stage, Valuation Method and Entry Type.',
-  BATCH: 'Posted as a batch or animal cost: matched on NOB, LOB and Stage only.',
+  INVENTORY:
+    'Posted from an Inventory Ledger row: matched on Item Category, NOB, LOB, Stage, Valuation Method and Entry Type.',
+  BATCH:
+    'Posted as a batch or animal cost: matched on NOB, LOB and Stage only.',
   UNUSED: 'In the starter chart, but no posting reads this type.',
 };
-const glSideHint = (side: 'debit' | 'credit') => (form: Record<string, any>) => {
-  const rule = glRule(form);
-  if (!rule) return undefined;
-  const role = side === 'debit' ? rule.debit : rule.credit;
-  return rule.replaced === side ? `${role}. Replaced by ${ANIMAL_ACCOUNT_NOTE}; this account is the fallback.` : role;
-};
+const glSideHint =
+  (side: 'debit' | 'credit') => (form: Record<string, any>) => {
+    const rule = glRule(form);
+    if (!rule) return undefined;
+    const role = side === 'debit' ? rule.debit : rule.credit;
+    return rule.replaced === side
+      ? `${role}. Replaced by ${ANIMAL_ACCOUNT_NOTE}; this account is the fallback.`
+      : role;
+  };
 
 const glMapping: MasterDataConfig = {
   key: 'gl-mapping',
   label: 'GL Mappings',
-  description: 'Maps each posting\'s transaction type to its debit and credit GL accounts. The form shows only the fields that type is matched on.',
+  description:
+    "Maps each posting's transaction type to its debit and credit GL accounts. The form shows only the fields that type is matched on.",
   apiBase: '/gl-mapping',
   idKey: 'mapping_id',
   group: 'Finance',
@@ -5566,7 +5644,8 @@ const glMapping: MasterDataConfig = {
       label: 'Item Category',
       type: 'select-entity',
       visibleWhen: glMatchedOn('item_category_id'),
-      helpText: 'Leave blank to match every category. Set to send one category\'s stock to its own accounts (e.g. vaccines to Veterinary Inventory).',
+      helpText:
+        "Leave blank to match every category. Set to send one category's stock to its own accounts (e.g. vaccines to Veterinary Inventory).",
       entityEndpoint: '/item-category',
       entityValueKey: 'category_id',
       entityLabelKeys: ['category_code', 'category_name'],
@@ -5620,13 +5699,18 @@ const glMapping: MasterDataConfig = {
       required: true,
       // The Inventory Ledger's own transaction types (INVENTORY_TRANSACTION_TYPES in the API); gl-mapping-transaction-types.spec.ts holds the two together.
       helpText:
-        'Which posting this mapping answers. New mappings are made for the Inventory Ledger\'s own types; the BIO_*, mortality and variance types come from the setup seed and are edited only.',
+        "Which posting this mapping answers. New mappings are made for the Inventory Ledger's own types; the BIO_*, mortality and variance types come from the setup seed and are edited only.",
       // A seeded type (BIO_*, MORTALITY, the variances) is not offered for a new mapping, but one already held is shown as it is.
       filterOptions: (options, form) => {
         const held = String(form.transaction_type ?? '');
-        return held && !options.some((o) => o.value === held) ? [...options, { value: held, label: `${held} (system)` }] : options;
+        return held && !options.some((o) => o.value === held)
+          ? [...options, { value: held, label: `${held} (system)` }]
+          : options;
       },
-      hintFor: (form) => { const rule = glRule(form); return rule ? GL_PATH_HINT[rule.path] : undefined; },
+      hintFor: (form) => {
+        const rule = glRule(form);
+        return rule ? GL_PATH_HINT[rule.path] : undefined;
+      },
       options: [
         { value: 'PURCHASE', label: 'Purchase — goods receipt (GRN)' },
         { value: 'CONSUMPTION', label: 'Consumption — stock issued' },
@@ -5634,8 +5718,14 @@ const glMapping: MasterDataConfig = {
         { value: 'TRANSFER_SHIPMENT', label: 'Transfer Out — shipment' },
         { value: 'TRANSFER_RECEIPT', label: 'Transfer In — receipt' },
         { value: 'SALES', label: 'Sales — stock sold' },
-        { value: 'VARIANCE_POSITIVE', label: 'Stock Adjustment — positive variance' },
-        { value: 'VARIANCE_NEGATIVE', label: 'Stock Adjustment — negative variance' },
+        {
+          value: 'VARIANCE_POSITIVE',
+          label: 'Stock Adjustment — positive variance',
+        },
+        {
+          value: 'VARIANCE_NEGATIVE',
+          label: 'Stock Adjustment — negative variance',
+        },
         { value: 'OVERHEAD', label: 'Overhead — no stock moves' },
         { value: 'DESCRIPTIVE', label: 'Descriptive — observation only' },
       ],
@@ -5648,7 +5738,12 @@ const glMapping: MasterDataConfig = {
         'Leave blank to match every entry type. Set to make this mapping win only for ledger rows written with this entry type.',
       visibleWhen: glMatchedOn('entry_type'),
       // Only the entry types a row of the chosen transaction type is written with.
-      filterOptions: (options, form) => { const rule = glRule(form); return rule ? options.filter((o) => rule.entryTypes.includes(o.value)) : options; },
+      filterOptions: (options, form) => {
+        const rule = glRule(form);
+        return rule
+          ? options.filter((o) => rule.entryTypes.includes(o.value))
+          : options;
+      },
       options: [
         { value: 'POSITIVE', label: 'Positive — stock in' },
         { value: 'NEGATIVE', label: 'Negative — stock out' },
@@ -5694,13 +5789,35 @@ const glPostingGroup: MasterDataConfig = {
     { key: 'group_code', label: 'Code' },
     { key: 'group_name', label: 'Name' },
     // "Group Type", not "Kind" (client, 18 Nov); the list shows the same words as the form.
-    { key: 'kind', label: 'Group Type', labels: { BIOLOGICAL: 'Biological (animals)', INVENTORY: 'Inventory (stock items)' } },
+    {
+      key: 'kind',
+      label: 'Group Type',
+      labels: {
+        BIOLOGICAL: 'Biological (animals)',
+        INVENTORY: 'Inventory (stock items)',
+      },
+    },
     { key: 'item_count', label: 'Items' },
   ],
   fields: [
     { key: 'company_id', label: 'Company', type: 'text', hideInForm: true },
-    { key: 'group_code', label: 'Code', type: 'text', required: true, createOnly: true, placeholder: 'GP-IMP-F', helpText: 'Short and unique within the company. It cannot be changed later.' },
-    { key: 'group_name', label: 'Name', type: 'text', required: true, placeholder: 'Imported gilts' },
+    {
+      key: 'group_code',
+      label: 'Code',
+      type: 'text',
+      required: true,
+      createOnly: true,
+      placeholder: 'GP-IMP-F',
+      helpText:
+        'Short and unique within the company. It cannot be changed later.',
+    },
+    {
+      key: 'group_name',
+      label: 'Name',
+      type: 'text',
+      required: true,
+      placeholder: 'Imported gilts',
+    },
     {
       key: 'kind',
       label: 'Group Type',
@@ -5712,7 +5829,8 @@ const glPostingGroup: MasterDataConfig = {
         { value: 'INVENTORY', label: 'Inventory (stock items)' },
       ],
       defaultValue: 'BIOLOGICAL',
-      helpText: 'Biological items take a biological group; stock items an inventory group. It cannot be changed later.',
+      helpText:
+        'Biological items take a biological group; stock items an inventory group. It cannot be changed later.',
     },
     {
       key: 'asset_gl_id',
@@ -5733,7 +5851,8 @@ const glPostingGroup: MasterDataConfig = {
       entityEndpoint: '/gl-account',
       entityValueKey: 'gl_account_id',
       entityLabelKeys: ['account_code', 'account_name'],
-      helpText: 'Credited by each amortization charge. Needed for amortization costing.',
+      helpText:
+        'Credited by each amortization charge. Needed for amortization costing.',
       visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
     },
     {
@@ -5744,7 +5863,8 @@ const glPostingGroup: MasterDataConfig = {
       entityEndpoint: '/gl-account',
       entityValueKey: 'gl_account_id',
       entityLabelKeys: ['account_code', 'account_name'],
-      helpText: 'Debited by each amortization charge. Needed for amortization costing.',
+      helpText:
+        'Debited by each amortization charge. Needed for amortization costing.',
       visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
     },
     {
@@ -5766,7 +5886,8 @@ const glPostingGroup: MasterDataConfig = {
       entityEndpoint: '/gl-account',
       entityValueKey: 'gl_account_id',
       entityLabelKeys: ['account_code', 'account_name'],
-      helpText: 'Debited by a fair value loss. Leave empty to post losses to the gain account.',
+      helpText:
+        'Debited by a fair value loss. Leave empty to post losses to the gain account.',
       visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
     },
     {
@@ -5777,7 +5898,8 @@ const glPostingGroup: MasterDataConfig = {
       entityEndpoint: '/gl-account',
       entityValueKey: 'gl_account_id',
       entityLabelKeys: ['account_code', 'account_name'],
-      helpText: 'An asset account apart from acquisition cost: a breeding animal\'s fair value gains and losses are carried here, so cost and fair value stay separate. Leave empty to carry them in the acquisition cost account.',
+      helpText:
+        "An asset account apart from acquisition cost: a breeding animal's fair value gains and losses are carried here, so cost and fair value stay separate. Leave empty to carry them in the acquisition cost account.",
       visibleWhen: { allOf: [{ key: 'kind', equals: 'BIOLOGICAL' }] },
     },
     {
@@ -5814,7 +5936,13 @@ const glPostingGroup: MasterDataConfig = {
       visibleWhen: { allOf: [{ key: 'kind', equals: 'INVENTORY' }] },
     },
     // Create takes no is_active (a new group is active by default); only the update API accepts it.
-    { key: 'is_active', label: 'Active', type: 'boolean', editOnly: true, helpText: 'A group in use by an item cannot be made inactive.' },
+    {
+      key: 'is_active',
+      label: 'Active',
+      type: 'boolean',
+      editOnly: true,
+      helpText: 'A group in use by an item cannot be made inactive.',
+    },
   ],
 };
 
@@ -6207,7 +6335,8 @@ const breedingLineSetup: MasterDataConfig = {
       entityEndpoint: '/setup/wizard/nobs',
       entityValueKey: 'nob_id',
       entityLabelKeys: ['nob_code', 'nob_name'],
-      helpText: 'Leave blank if this setup is shared across all business verticals.',
+      helpText:
+        'Leave blank if this setup is shared across all business verticals.',
     },
     {
       key: 'lob_id',
@@ -6217,7 +6346,8 @@ const breedingLineSetup: MasterDataConfig = {
       entityValueKey: 'lob_id',
       entityLabelKeys: ['lob_code', 'lob_name'],
       dependsOn: 'nob_id',
-      helpText: 'Leave blank if this setup is shared across all LOBs under the selected NOB.',
+      helpText:
+        'Leave blank if this setup is shared across all LOBs under the selected NOB.',
     },
     { key: 'company_id', label: 'Company', type: 'text', hideInForm: true },
     {
@@ -6268,7 +6398,9 @@ const breedingLineSetup: MasterDataConfig = {
       entityLabelKeys: ['weekday_code', 'weekday_name'],
       emptyMultipleLabel: 'None selected',
       visibleWhen: { anyOf: [{ key: 'collection_mode', equals: 'SCHEDULED' }] },
-      requiredWhen: { anyOf: [{ key: 'collection_mode', equals: 'SCHEDULED' }] },
+      requiredWhen: {
+        anyOf: [{ key: 'collection_mode', equals: 'SCHEDULED' }],
+      },
       section: 'Collection',
     },
     {
@@ -6277,7 +6409,8 @@ const breedingLineSetup: MasterDataConfig = {
       type: 'number',
       min: 1,
       step: '1',
-      helpText: 'How many boars of this line are tapped each collection day. Blank = no limit.',
+      helpText:
+        'How many boars of this line are tapped each collection day. Blank = no limit.',
       section: 'Collection',
     },
     {
@@ -6309,7 +6442,8 @@ const breedingLineSetup: MasterDataConfig = {
       label: 'Colorant',
       type: 'text',
       maxLength: 50,
-      helpText: 'The colour added to the semen before it is packed (for example Green). Blank = none.',
+      helpText:
+        'The colour added to the semen before it is packed (for example Green). Blank = none.',
       section: 'Colorant & Label',
     },
     {
@@ -6362,7 +6496,12 @@ const breedingLineSetup: MasterDataConfig = {
       visibleWhen: { anyOf: [{ key: 'destination_rule', notEquals: 'ANY' }] },
       section: 'Destination',
     },
-    { key: 'reference_required', label: 'An outside reference is required', type: 'boolean', section: 'Destination' },
+    {
+      key: 'reference_required',
+      label: 'An outside reference is required',
+      type: 'boolean',
+      section: 'Destination',
+    },
     {
       key: 'reference_label',
       label: 'Reference Label',
@@ -6388,7 +6527,8 @@ const breedingLineSetup: MasterDataConfig = {
       type: 'number',
       min: 0,
       step: '0.01',
-      helpText: "How much the rank of the boar's last morphology counts in his overall grading. Blank or 0 = not used.",
+      helpText:
+        "How much the rank of the boar's last morphology counts in his overall grading. Blank or 0 = not used.",
       section: 'Overall Grading',
     },
     {
@@ -6397,14 +6537,16 @@ const breedingLineSetup: MasterDataConfig = {
       type: 'number',
       min: 1,
       step: '1',
-      helpText: "How often a boar's body condition is scored (SOP 21: monthly). A boar is due on the day and overdue the day after. Blank = no schedule, so no boar is ever due or overdue.",
+      helpText:
+        "How often a boar's body condition is scored (SOP 21: monthly). A boar is due on the day and overdue the day after. Blank = no schedule, so no boar is ever due or overdue.",
       section: 'Body Condition',
     },
     {
       key: 'bcs_allow_feed_override',
       label: "Feed level may differ from the scale's",
       type: 'boolean',
-      helpText: 'Off: the feed level is always the scale\'s for the score. On: whoever assesses a boar may set another level.',
+      helpText:
+        "Off: the feed level is always the scale's for the score. On: whoever assesses a boar may set another level.",
       section: 'Body Condition',
     },
     {
@@ -6412,7 +6554,9 @@ const breedingLineSetup: MasterDataConfig = {
       label: 'A different feed level needs a reason',
       type: 'boolean',
       defaultValue: 'true',
-      visibleWhen: { anyOf: [{ key: 'bcs_allow_feed_override', equals: true }] },
+      visibleWhen: {
+        anyOf: [{ key: 'bcs_allow_feed_override', equals: true }],
+      },
       section: 'Body Condition',
     },
   ],
@@ -6446,7 +6590,8 @@ const geneticLevelBand: MasterDataConfig = {
       entityEndpoint: '/setup/wizard/nobs',
       entityValueKey: 'nob_id',
       entityLabelKeys: ['nob_code', 'nob_name'],
-      helpText: 'Leave blank if this band is shared across all business verticals.',
+      helpText:
+        'Leave blank if this band is shared across all business verticals.',
     },
     {
       key: 'lob_id',
@@ -6456,7 +6601,8 @@ const geneticLevelBand: MasterDataConfig = {
       entityValueKey: 'lob_id',
       entityLabelKeys: ['lob_code', 'lob_name'],
       dependsOn: 'nob_id',
-      helpText: 'Leave blank if this band is shared across all LOBs under the selected NOB.',
+      helpText:
+        'Leave blank if this band is shared across all LOBs under the selected NOB.',
     },
     { key: 'company_id', label: 'Company', type: 'text', hideInForm: true },
     {
@@ -6468,12 +6614,39 @@ const geneticLevelBand: MasterDataConfig = {
       entityEndpoint: '/breed',
       entityValueKey: 'breed_id',
       entityLabelKeys: ['breed_code', 'breed_name'],
-      helpText: 'The line this level is for. Fixed after create. Leave blank for the company default.',
+      helpText:
+        'The line this level is for. Fixed after create. Leave blank for the company default.',
     },
-    { key: 'level_name', label: 'Level', type: 'text', required: true, maxLength: 50, placeholder: 'Average' },
-    { key: 'tsi_from', label: 'TSI From', type: 'number', step: '0.01', helpText: 'Inclusive. Blank = no lower end.' },
-    { key: 'tsi_to', label: 'TSI To', type: 'number', step: '0.01', helpText: 'Inclusive. Blank = no upper end.' },
-    { key: 'sort_order', label: 'Order', type: 'number', min: 0, step: '1', helpText: 'The order levels are listed in.' },
+    {
+      key: 'level_name',
+      label: 'Level',
+      type: 'text',
+      required: true,
+      maxLength: 50,
+      placeholder: 'Average',
+    },
+    {
+      key: 'tsi_from',
+      label: 'TSI From',
+      type: 'number',
+      step: '0.01',
+      helpText: 'Inclusive. Blank = no lower end.',
+    },
+    {
+      key: 'tsi_to',
+      label: 'TSI To',
+      type: 'number',
+      step: '0.01',
+      helpText: 'Inclusive. Blank = no upper end.',
+    },
+    {
+      key: 'sort_order',
+      label: 'Order',
+      type: 'number',
+      min: 0,
+      step: '1',
+      helpText: 'The order levels are listed in.',
+    },
   ],
 };
 
@@ -6503,7 +6676,8 @@ const giltClassRule: MasterDataConfig = {
       entityEndpoint: '/setup/wizard/nobs',
       entityValueKey: 'nob_id',
       entityLabelKeys: ['nob_code', 'nob_name'],
-      helpText: 'Leave blank if this rule is shared across all business verticals.',
+      helpText:
+        'Leave blank if this rule is shared across all business verticals.',
     },
     {
       key: 'lob_id',
@@ -6513,7 +6687,8 @@ const giltClassRule: MasterDataConfig = {
       entityValueKey: 'lob_id',
       entityLabelKeys: ['lob_code', 'lob_name'],
       dependsOn: 'nob_id',
-      helpText: 'Leave blank if this rule is shared across all LOBs under the selected NOB.',
+      helpText:
+        'Leave blank if this rule is shared across all LOBs under the selected NOB.',
     },
     { key: 'company_id', label: 'Company', type: 'text', hideInForm: true },
     {
@@ -6526,7 +6701,8 @@ const giltClassRule: MasterDataConfig = {
       entityEndpoint: '/breed',
       entityValueKey: 'breed_id',
       entityLabelKeys: ['breed_code', 'breed_name'],
-      helpText: "The breeding line of the gilt's dam (the sow). Fixed after create.",
+      helpText:
+        "The breeding line of the gilt's dam (the sow). Fixed after create.",
     },
     {
       key: 'sire_breed_id',
@@ -6538,7 +6714,8 @@ const giltClassRule: MasterDataConfig = {
       entityEndpoint: '/breed',
       entityValueKey: 'breed_id',
       entityLabelKeys: ['breed_code', 'breed_name'],
-      helpText: "The breeding line of the gilt's sire (the boar). Fixed after create.",
+      helpText:
+        "The breeding line of the gilt's sire (the boar). Fixed after create.",
     },
     {
       key: 'gilt_item_id',
@@ -6549,7 +6726,8 @@ const giltClassRule: MasterDataConfig = {
       entityEndpoint: '/item?itemType=LIVING_ASSET',
       entityValueKey: 'item_id',
       entityLabelKeys: ['item_code', 'item_name'],
-      helpText: 'The female breeding item a gilt of these parents is registered as, for example the Local GP or Local Parent female item.',
+      helpText:
+        'The female breeding item a gilt of these parents is registered as, for example the Local GP or Local Parent female item.',
     },
   ],
 };
@@ -6583,7 +6761,8 @@ const bcsScale: MasterDataConfig = {
       entityEndpoint: '/setup/wizard/nobs',
       entityValueKey: 'nob_id',
       entityLabelKeys: ['nob_code', 'nob_name'],
-      helpText: 'Leave blank if this scale is shared across all business verticals.',
+      helpText:
+        'Leave blank if this scale is shared across all business verticals.',
     },
     {
       key: 'lob_id',
@@ -6593,7 +6772,8 @@ const bcsScale: MasterDataConfig = {
       entityValueKey: 'lob_id',
       entityLabelKeys: ['lob_code', 'lob_name'],
       dependsOn: 'nob_id',
-      helpText: 'Leave blank if this scale is shared across all LOBs under the selected NOB.',
+      helpText:
+        'Leave blank if this scale is shared across all LOBs under the selected NOB.',
     },
     { key: 'company_id', label: 'Company', type: 'text', hideInForm: true },
     {
@@ -6605,22 +6785,60 @@ const bcsScale: MasterDataConfig = {
       entityEndpoint: '/breed',
       entityValueKey: 'breed_id',
       entityLabelKeys: ['breed_code', 'breed_name'],
-      helpText: 'The line this scale row is for. Fixed after create. Leave blank for the company default scale.',
+      helpText:
+        'The line this scale row is for. Fixed after create. Leave blank for the company default scale.',
     },
-    { key: 'score', label: 'Score', type: 'number', required: true, createOnly: true, min: 0, max: 100, step: '1', helpText: 'Fixed after create.' },
-    { key: 'score_name', label: 'Name', type: 'text', maxLength: 50, placeholder: 'Normal / ideal' },
-    { key: 'indicators', label: 'Condition Indicators', type: 'textarea', maxLength: 300, helpText: 'What a boar at this score looks like.' },
-    { key: 'required_action', label: 'Required Action', type: 'textarea', maxLength: 300, helpText: 'What is to be done for a boar at this score.' },
+    {
+      key: 'score',
+      label: 'Score',
+      type: 'number',
+      required: true,
+      createOnly: true,
+      min: 0,
+      max: 100,
+      step: '1',
+      helpText: 'Fixed after create.',
+    },
+    {
+      key: 'score_name',
+      label: 'Name',
+      type: 'text',
+      maxLength: 50,
+      placeholder: 'Normal / ideal',
+    },
+    {
+      key: 'indicators',
+      label: 'Condition Indicators',
+      type: 'textarea',
+      maxLength: 300,
+      helpText: 'What a boar at this score looks like.',
+    },
+    {
+      key: 'required_action',
+      label: 'Required Action',
+      type: 'textarea',
+      maxLength: 300,
+      helpText: 'What is to be done for a boar at this score.',
+    },
     {
       key: 'feed_kg_per_day',
       label: 'Feed Level (kg per day)',
       type: 'number',
       min: 0,
       step: '0.01',
-      helpText: 'The feed level this score sets. Blank = this score leaves the feed as it is.',
+      helpText:
+        'The feed level this score sets. Blank = this score leaves the feed as it is.',
     },
-    { key: 'health_assessment_required', label: 'Flag for a health assessment', type: 'boolean' },
-    { key: 'medication_review', label: 'Flag for a medication review', type: 'boolean' },
+    {
+      key: 'health_assessment_required',
+      label: 'Flag for a health assessment',
+      type: 'boolean',
+    },
+    {
+      key: 'medication_review',
+      label: 'Flag for a medication review',
+      type: 'boolean',
+    },
   ],
 };
 
@@ -6693,7 +6911,10 @@ export const MASTER_DATA_GROUPS = [
  * Reporting Periods, Accounting Periods, Alert Rules) is kept inside each category.
  */
 export const MASTER_DATA_NAV_GROUPS: { label: string; keys: string[] }[] = [
-  { label: 'General Setup', keys: ['location', 'number-series', 'currency', 'reason', 'resource'] },
+  {
+    label: 'General Setup',
+    keys: ['location', 'number-series', 'currency', 'reason', 'resource'],
+  },
   // QC Parameters is not a config-driven master; the layout inserts it right after Items.
   { label: 'Items & Purchasing', keys: ['item', 'uom', 'supplier'] },
   {
@@ -6711,21 +6932,44 @@ export const MASTER_DATA_NAV_GROUPS: { label: string; keys: string[] }[] = [
   },
   {
     label: 'Finance & Accounting',
-    keys: ['accounting-period', 'gl-account', 'gl-posting-group', 'gl-mapping', 'cost-center', 'budget'],
+    keys: [
+      'accounting-period',
+      'gl-account',
+      'gl-posting-group',
+      'gl-mapping',
+      'cost-center',
+      'budget',
+    ],
   },
-  { label: 'Reporting & Alerts', keys: ['reporting-period', 'kpi-metric', 'alert-rule'] },
+  {
+    label: 'Reporting & Alerts',
+    keys: ['reporting-period', 'kpi-metric', 'alert-rule'],
+  },
   {
     label: 'Logistics',
-    keys: ['vehicle', 'driver', 'delivery-zone', 'route', 'freight-rate', 'service-plan', 'logistics-setting'],
+    keys: [
+      'vehicle',
+      'driver',
+      'delivery-zone',
+      'route',
+      'freight-rate',
+      'service-plan',
+      'logistics-setting',
+    ],
   },
 ];
 
 export const MASTER_DATA_NAV_OTHER_GROUP = 'Other';
 
-export const MASTER_DATA_NAV_ORDER: string[] = MASTER_DATA_NAV_GROUPS.flatMap((g) => g.keys);
+export const MASTER_DATA_NAV_ORDER: string[] = MASTER_DATA_NAV_GROUPS.flatMap(
+  (g) => g.keys,
+);
 
 export function masterNavGroup(key: string): string {
-  return MASTER_DATA_NAV_GROUPS.find((g) => g.keys.includes(key))?.label ?? MASTER_DATA_NAV_OTHER_GROUP;
+  return (
+    MASTER_DATA_NAV_GROUPS.find((g) => g.keys.includes(key))?.label ??
+    MASTER_DATA_NAV_OTHER_GROUP
+  );
 }
 
 export function getConfig(key: string): MasterDataConfig | undefined {
@@ -6741,7 +6985,9 @@ export function getConfig(key: string): MasterDataConfig | undefined {
  * Master flyout unhighlighted, so it could not say which master you were inside.
  */
 export function masterTabRoutes(parentKey: string): string[] {
-  return MASTER_DATA_CONFIGS.filter((c) => c.tabOf === parentKey).map((c) => `/master-data/${c.key}`);
+  return MASTER_DATA_CONFIGS.filter((c) => c.tabOf === parentKey).map(
+    (c) => `/master-data/${c.key}`,
+  );
 }
 
 export { STATUS_OPTIONS };

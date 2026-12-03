@@ -38,7 +38,10 @@ import {
 import { useLanguage } from '@/hooks/useLanguage';
 import { formatAmount } from '@/lib/utils';
 import { JournalSourceDialog } from './journal-source-dialog';
-import { JournalEntryDetails, JOURNAL_STATUS_VARIANT } from './journal-entry-details';
+import {
+  JournalEntryDetails,
+  JOURNAL_STATUS_VARIANT,
+} from './journal-entry-details';
 import { buildJournalCsv, journalCsvFileName } from './journal-export';
 import { downloadCsvFile } from '@/modules/master-data/utils/master-csv';
 
@@ -101,16 +104,26 @@ function SortHead({
   return (
     <TableHead
       className={`whitespace-nowrap ${right ? 'text-right' : ''}`}
-      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      aria-sort={
+        active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+      }
     >
       <button
         type="button"
-        onClick={() => onSort({ key: field, dir: active && sort.dir === 'desc' ? 'asc' : 'desc' })}
+        onClick={() =>
+          onSort({
+            key: field,
+            dir: active && sort.dir === 'desc' ? 'asc' : 'desc',
+          })
+        }
         className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[var(--text-primary)] ${right ? 'flex-row-reverse' : ''}`}
         style={active ? { color: 'var(--accent)' } : undefined}
       >
         {children}
-        <Icon className="h-3 w-3" style={active ? undefined : { opacity: 0.5 }} />
+        <Icon
+          className="h-3 w-3"
+          style={active ? undefined : { opacity: 0.5 }}
+        />
       </button>
     </TableHead>
   );
@@ -137,7 +150,10 @@ export default function JournalPanel() {
   const [dateFrom, setDateFrom] = useState(drill.from);
   const [dateTo, setDateTo] = useState(drill.to);
   // Newest first until a column is chosen: the list is cut at 200, so the order is the API's, not the browser's.
-  const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' }>({ key: 'posting_date', dir: 'desc' });
+  const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' }>({
+    key: 'posting_date',
+    dir: 'desc',
+  });
   const [sourceOf, setSourceOf] = useState<Row | null>(null);
 
   const [glAccounts, setGlAccounts] = useState<Row[]>([]);
@@ -199,7 +215,16 @@ export default function JournalPanel() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, accountCodes, farmId, dateFrom, dateTo, pageSize, sort]);
+  }, [
+    search,
+    statusFilter,
+    accountCodes,
+    farmId,
+    dateFrom,
+    dateTo,
+    pageSize,
+    sort,
+  ]);
   const openedByNo = useRef(false);
   useEffect(() => {
     if (!openNo || openedByNo.current) return;
@@ -298,8 +323,12 @@ export default function JournalPanel() {
     try {
       const res = await api.get(`/journal/export?${filterParams().toString()}`);
       const result = unwrap<Row>(res) || {};
-      downloadCsvFile(journalCsvFileName(dateFrom, dateTo), buildJournalCsv(result.rows || []));
-      if (result.truncated) setNotice(t('jpExportTruncated', { count: result.limit }));
+      downloadCsvFile(
+        journalCsvFileName(dateFrom, dateTo),
+        buildJournalCsv(result.rows || []),
+      );
+      if (result.truncated)
+        setNotice(t('jpExportTruncated', { count: result.limit }));
     } catch (err: any) {
       setError(err?.message || t('jpExportFailed'));
     } finally {
@@ -424,7 +453,11 @@ export default function JournalPanel() {
             onClick={handleExport}
             disabled={exporting || loading || rows.length === 0}
           >
-            {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}{' '}
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}{' '}
             {exporting ? t('jpExporting') : t('jpExportCsv')}
           </Button>
           <Button onClick={openCreate} size="sm" className="shrink-0">
@@ -456,10 +489,20 @@ export default function JournalPanel() {
                 <SortHead field="source" sort={sort} onSort={setSort}>
                   {t('jpSource')}
                 </SortHead>
-                <SortHead field="total_debit" sort={sort} onSort={setSort} right>
+                <SortHead
+                  field="total_debit"
+                  sort={sort}
+                  onSort={setSort}
+                  right
+                >
                   {t('jpDebit')}
                 </SortHead>
-                <SortHead field="total_credit" sort={sort} onSort={setSort} right>
+                <SortHead
+                  field="total_credit"
+                  sort={sort}
+                  onSort={setSort}
+                  right
+                >
                   {t('jpCredit')}
                 </SortHead>
                 <SortHead field="status" sort={sort} onSort={setSort} right>
@@ -513,7 +556,9 @@ export default function JournalPanel() {
                           onClick={() => setSourceOf(row)}
                           className="font-medium hover:underline"
                           style={S.accent}
-                          title={t('jsdOpenSource', { no: row.source_document_no })}
+                          title={t('jsdOpenSource', {
+                            no: row.source_document_no,
+                          })}
                         >
                           {row.source_document_no}
                         </button>
@@ -781,7 +826,11 @@ export default function JournalPanel() {
         {viewing && (
           <JournalEntryDetails
             entry={viewing}
-            onOpenSource={viewing.source_document_no ? () => setSourceOf(viewing) : undefined}
+            onOpenSource={
+              viewing.source_document_no
+                ? () => setSourceOf(viewing)
+                : undefined
+            }
           />
         )}
       </Dialog>

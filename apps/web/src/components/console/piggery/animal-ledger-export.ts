@@ -3,8 +3,27 @@ import { escapeCsvCell } from '@/modules/master-data/utils/master-csv';
 type Row = Record<string, any>;
 
 export const LEDGER_CSV_HEADERS = [
-  'Animal', 'Posting date', 'Parity', 'Stage', 'Transaction type', 'Treatment', 'Item', 'Document', 'Reference', 'Quantity', 'UOM', 'Unit cost / rate', 'Amount',
-  'Journal entry', 'Debit GL code', 'Debit GL name', 'Debit', 'Credit GL code', 'Credit GL name', 'Credit', 'Journal total',
+  'Animal',
+  'Posting date',
+  'Parity',
+  'Stage',
+  'Transaction type',
+  'Treatment',
+  'Item',
+  'Document',
+  'Reference',
+  'Quantity',
+  'UOM',
+  'Unit cost / rate',
+  'Amount',
+  'Journal entry',
+  'Debit GL code',
+  'Debit GL name',
+  'Debit',
+  'Credit GL code',
+  'Credit GL name',
+  'Credit',
+  'Journal total',
 ] as const;
 
 /** Every figure in the file to four places, as the ledger stores amounts: the expensed rows came as 0.500000 and 1.25 beside 0.5000 and 1.2500. Blank stays blank. */
@@ -15,7 +34,10 @@ const fixed4 = (value: unknown): string => {
 };
 
 /** A posting's amount as the GL carries it: unsigned, on the debit of one account and the credit of the other. Blank where it has no journal. */
-const glAmount = (e: Row) => (e.journal_no ? fixed4(Math.abs(Number(e.cost_amount ?? e.amount ?? 0) || 0)) : '');
+const glAmount = (e: Row) =>
+  e.journal_no
+    ? fixed4(Math.abs(Number(e.cost_amount ?? e.amount ?? 0) || 0))
+    : '';
 
 /**
  * An animal's postings as a flat file for reconciliation: one row per posting, the capitalised ones and the expensed ones, each with its journal number so Finance can
@@ -35,9 +57,16 @@ const glAmount = (e: Row) => (e.journal_no ? fixed4(Math.abs(Number(e.cost_amoun
  * file has a Treatment column for that, so the type reads plain "Consumption" (or "Overhead") and filters the same as the capitalised rows. */
 const csvEntryType = (text: string) => text.replace(/\s*\(expensed\)\s*$/i, '');
 
-const parityCell = (e: Row) => (e.parity_number === null || e.parity_number === undefined ? '' : `P${e.parity_number}`);
+const parityCell = (e: Row) =>
+  e.parity_number === null || e.parity_number === undefined
+    ? ''
+    : `P${e.parity_number}`;
 
-export function buildLedgerCsv(entries: Row[], label: (entry: Row) => string, animalCode: string): string {
+export function buildLedgerCsv(
+  entries: Row[],
+  label: (entry: Row) => string,
+  animalCode: string,
+): string {
   const out: string[] = [LEDGER_CSV_HEADERS.join(',')];
   for (const e of entries) {
     const cells = [
@@ -47,7 +76,9 @@ export function buildLedgerCsv(entries: Row[], label: (entry: Row) => string, an
       e.stage_name ?? '',
       csvEntryType(label(e)),
       e.expensed ? 'Expensed' : 'In book value',
-      e.item_code ? `${e.item_code}${e.item_name ? ` ${e.item_name}` : ''}` : '',
+      e.item_code
+        ? `${e.item_code}${e.item_name ? ` ${e.item_name}` : ''}`
+        : '',
       e.document_type,
       e.document_no,
       fixed4(e.quantity),

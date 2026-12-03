@@ -290,31 +290,32 @@ export function AnimalLedgerPostings({
                   <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                     Parity
                   </span>
-                  {[['ALL', entries.length] as [string, number], ...parities].map(
-                    ([label, count]) => (
-                      <button
-                        key={label}
-                        type="button"
-                        onClick={() => pickParity(label)}
-                        aria-pressed={parity === label}
-                        title={
-                          label === 'P0'
-                            ? 'P0: the gilt, from her registration to the day before her first service'
-                            : label === 'ALL'
-                              ? undefined
-                              : `${label}: from the day after the previous weaning to this parity's weaning day`
-                        }
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
-                          parity === label
-                            ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]'
-                            : 'border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-raised)]'
-                        }`}
-                      >
-                        {label === 'ALL' ? 'All' : label}{' '}
-                        <span className="font-mono opacity-70">{count}</span>
-                      </button>
-                    ),
-                  )}
+                  {[
+                    ['ALL', entries.length] as [string, number],
+                    ...parities,
+                  ].map(([label, count]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => pickParity(label)}
+                      aria-pressed={parity === label}
+                      title={
+                        label === 'P0'
+                          ? 'P0: the gilt, from her registration to the day before her first service'
+                          : label === 'ALL'
+                            ? undefined
+                            : `${label}: from the day after the previous weaning to this parity's weaning day`
+                      }
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        parity === label
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]'
+                          : 'border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-raised)]'
+                      }`}
+                    >
+                      {label === 'ALL' ? 'All' : label}{' '}
+                      <span className="font-mono opacity-70">{count}</span>
+                    </button>
+                  ))}
                 </div>
               )}
 

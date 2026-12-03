@@ -1,10 +1,26 @@
 import { Injectable } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../../core/database/schema';
 import { AnimalService } from './animal.service';
-import { amortisationEndDate, ConsumptionRow, groupConsumption, Reading, summariseWeights } from './animal-activity';
+import {
+  amortisationEndDate,
+  ConsumptionRow,
+  groupConsumption,
+  Reading,
+  summariseWeights,
+} from './animal-activity';
 import { buildParityExpense, type ExpenseEvent } from './animal-parity-expense';
 import { loadParityHistories } from './animal-posting-context';
 import { bioEventCondition } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
@@ -28,7 +44,8 @@ export class AnimalActivityService {
 
   private get db(): MySql2Database<typeof schema> {
     const tenantDb = this.cls.get<MySql2Database<typeof schema>>('tenantDb');
-    if (!tenantDb) throw new Error('Tenant database connection context not established.');
+    if (!tenantDb)
+      throw new Error('Tenant database connection context not established.');
     return tenantDb;
   }
 
@@ -47,17 +64,38 @@ export class AnimalActivityService {
     costing_start_date: string | null;
   }) {
     const [item] = await this.db
-      .select({ bio_costing_method: schema.itemMaster.bio_costing_method, bio_useful_life_months: schema.itemMaster.bio_useful_life_months })
+      .select({
+        bio_costing_method: schema.itemMaster.bio_costing_method,
+        bio_useful_life_months: schema.itemMaster.bio_useful_life_months,
+      })
       .from(schema.itemMaster)
       .where(eq(schema.itemMaster.item_id, animal.item_id))
       .limit(1);
 
     const [gilt] = await this.db
-      .select({ lot_no: schema.giltSelectionLine.lot_no, colour_code: schema.giltSelectionLine.colour_code, farrow_id: schema.giltSelectionLine.farrow_id })
+      .select({
+        lot_no: schema.giltSelectionLine.lot_no,
+        colour_code: schema.giltSelectionLine.colour_code,
+        farrow_id: schema.giltSelectionLine.farrow_id,
+      })
       .from(schema.giltSelectionGilt)
-      .innerJoin(schema.giltSelectionLine, eq(schema.giltSelectionLine.line_id, schema.giltSelectionGilt.line_id))
-      .innerJoin(schema.giltSelection, eq(schema.giltSelection.selection_id, schema.giltSelectionGilt.selection_id))
-      .where(and(eq(schema.giltSelectionGilt.animal_id, animal.animal_id), sql`${schema.giltSelection.status} <> 'CANCELLED'`))
+      .innerJoin(
+        schema.giltSelectionLine,
+        eq(schema.giltSelectionLine.line_id, schema.giltSelectionGilt.line_id),
+      )
+      .innerJoin(
+        schema.giltSelection,
+        eq(
+          schema.giltSelection.selection_id,
+          schema.giltSelectionGilt.selection_id,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.giltSelectionGilt.animal_id, animal.animal_id),
+          sql`${schema.giltSelection.status} <> 'CANCELLED'`,
+        ),
+      )
       .orderBy(desc(schema.giltSelection.selection_date))
       .limit(1);
 
@@ -69,16 +107,25 @@ export class AnimalActivityService {
         : null;
     const [litter] = litterWhere
       ? await this.db
-          .select({ piglet_lot_no: schema.farrowingRecord.piglet_lot_no, avg_birth_weight_kg: schema.farrowingRecord.avg_birth_weight_kg })
+          .select({
+            piglet_lot_no: schema.farrowingRecord.piglet_lot_no,
+            avg_birth_weight_kg: schema.farrowingRecord.avg_birth_weight_kg,
+          })
           .from(schema.farrowingRecord)
           .where(litterWhere)
           .limit(1)
       : [];
 
     const weights = await this.db
-      .select({ date: schema.batchDailyData.entry_date, value: schema.batchDailyData.entered_value })
+      .select({
+        date: schema.batchDailyData.entry_date,
+        value: schema.batchDailyData.entered_value,
+      })
       .from(schema.batchDailyData)
-      .innerJoin(schema.schedulerLine, eq(schema.batchDailyData.line_id, schema.schedulerLine.line_id))
+      .innerJoin(
+        schema.schedulerLine,
+        eq(schema.batchDailyData.line_id, schema.schedulerLine.line_id),
+      )
       .where(
         and(
           eq(schema.batchDailyData.animal_id, animal.animal_id),
@@ -89,18 +136,30 @@ export class AnimalActivityService {
       )
       .orderBy(asc(schema.batchDailyData.entry_date));
     const { current_weight_kg, current_weight_date } = summariseWeights(
-      weights.map((r) => ({ date: String(r.date).slice(0, 10), value: Number(r.value) })),
+      weights.map((r) => ({
+        date: String(r.date).slice(0, 10),
+        value: Number(r.value),
+      })),
     );
 
     return {
-      amortization_start_date: animal.costing_start_date ? String(animal.costing_start_date).slice(0, 10) : null,
+      amortization_start_date: animal.costing_start_date
+        ? String(animal.costing_start_date).slice(0, 10)
+        : null,
       amortization_end_date: amortisationEndDate(
-        { dob: animal.dob ? String(animal.dob).slice(0, 10) : null, entry_date: String(animal.entry_date).slice(0, 10), age_at_entry_weeks: animal.age_at_entry_weeks },
+        {
+          dob: animal.dob ? String(animal.dob).slice(0, 10) : null,
+          entry_date: String(animal.entry_date).slice(0, 10),
+          age_at_entry_weeks: animal.age_at_entry_weeks,
+        },
         item,
       ),
       lot_no: gilt?.lot_no ?? litter?.piglet_lot_no ?? null,
       colour_code: gilt?.colour_code ?? null,
-      birth_weight_kg: litter?.avg_birth_weight_kg != null ? Number(litter.avg_birth_weight_kg) : null,
+      birth_weight_kg:
+        litter?.avg_birth_weight_kg != null
+          ? Number(litter.avg_birth_weight_kg)
+          : null,
       current_weight_kg,
       current_weight_date,
     };
@@ -117,18 +176,29 @@ export class AnimalActivityService {
         metric: schema.schedulerLine.kpi_metric,
       })
       .from(schema.batchDailyData)
-      .innerJoin(schema.schedulerLine, eq(schema.batchDailyData.line_id, schema.schedulerLine.line_id))
+      .innerJoin(
+        schema.schedulerLine,
+        eq(schema.batchDailyData.line_id, schema.schedulerLine.line_id),
+      )
       .where(
         and(
           eq(schema.batchDailyData.animal_id, animalId),
           eq(schema.batchDailyData.posted, true),
           isNotNull(schema.batchDailyData.entered_value),
-          inArray(schema.schedulerLine.kpi_metric, ['BODY_WEIGHT', 'BCS_SCORE']),
+          inArray(schema.schedulerLine.kpi_metric, [
+            'BODY_WEIGHT',
+            'BCS_SCORE',
+          ]),
         ),
       )
       .orderBy(asc(schema.batchDailyData.entry_date));
     const of = (metric: string): Reading[] =>
-      readings.filter((r) => r.metric === metric).map((r) => ({ date: String(r.date).slice(0, 10), value: Number(r.value) }));
+      readings
+        .filter((r) => r.metric === metric)
+        .map((r) => ({
+          date: String(r.date).slice(0, 10),
+          value: Number(r.value),
+        }));
     const weights = of('BODY_WEIGHT');
     const scores = of('BCS_SCORE');
 
@@ -144,8 +214,17 @@ export class AnimalActivityService {
         date: schema.batchTransaction.transaction_date,
       })
       .from(schema.batchTransaction)
-      .leftJoin(schema.itemMaster, eq(schema.batchTransaction.item_id, schema.itemMaster.item_id))
-      .where(and(eq(schema.batchTransaction.animal_id, animalId), isNull(schema.batchTransaction.reversed_at), eq(schema.batchTransaction.transaction_type, 'CONSUMPTION')))
+      .leftJoin(
+        schema.itemMaster,
+        eq(schema.batchTransaction.item_id, schema.itemMaster.item_id),
+      )
+      .where(
+        and(
+          eq(schema.batchTransaction.animal_id, animalId),
+          isNull(schema.batchTransaction.reversed_at),
+          eq(schema.batchTransaction.transaction_type, 'CONSUMPTION'),
+        ),
+      )
       .orderBy(desc(schema.batchTransaction.transaction_date));
     const consumption: ConsumptionRow[] = consumptionRows.map((r) => ({
       ...r,
@@ -166,16 +245,37 @@ export class AnimalActivityService {
         pen_name: schema.locationMaster.location_name,
       })
       .from(schema.batchTransaction)
-      .leftJoin(schema.batchMortalityDetail, eq(schema.batchMortalityDetail.transaction_id, schema.batchTransaction.transaction_id))
-      .leftJoin(schema.locationMaster, eq(schema.batchMortalityDetail.location_id, schema.locationMaster.location_id))
-      .where(and(eq(schema.batchTransaction.animal_id, animalId), isNull(schema.batchTransaction.reversed_at), eq(schema.batchTransaction.transaction_type, 'MORTALITY')))
+      .leftJoin(
+        schema.batchMortalityDetail,
+        eq(
+          schema.batchMortalityDetail.transaction_id,
+          schema.batchTransaction.transaction_id,
+        ),
+      )
+      .leftJoin(
+        schema.locationMaster,
+        eq(
+          schema.batchMortalityDetail.location_id,
+          schema.locationMaster.location_id,
+        ),
+      )
+      .where(
+        and(
+          eq(schema.batchTransaction.animal_id, animalId),
+          isNull(schema.batchTransaction.reversed_at),
+          eq(schema.batchTransaction.transaction_type, 'MORTALITY'),
+        ),
+      )
       .orderBy(desc(schema.batchTransaction.transaction_date))
       .limit(1);
     let mortality: Record<string, unknown> | null = null;
     if (death || animal.disposal_type === 'DIED') {
       const [reason] = animal.disposal_reason_id
         ? await this.db
-            .select({ reason_code: schema.reasonMaster.reason_code, reason_name: schema.reasonMaster.reason_name })
+            .select({
+              reason_code: schema.reasonMaster.reason_code,
+              reason_name: schema.reasonMaster.reason_name,
+            })
             .from(schema.reasonMaster)
             .where(eq(schema.reasonMaster.reason_id, animal.disposal_reason_id))
             .limit(1)
@@ -187,9 +287,14 @@ export class AnimalActivityService {
         cause_of_death: death?.cause_of_death ?? null,
         post_mortem_notes: death?.post_mortem_notes ?? null,
         // Where the body went: the death record's, else what the register keeps for every exit.
-        disposal_method: death?.disposal_method ?? animal.disposal_destination ?? null,
-        weight_kg: animal.exit_weight_kg != null ? Number(animal.exit_weight_kg) : null,
-        book_value_at_death: animal.book_value_at_death != null ? Number(animal.book_value_at_death) : null,
+        disposal_method:
+          death?.disposal_method ?? animal.disposal_destination ?? null,
+        weight_kg:
+          animal.exit_weight_kg != null ? Number(animal.exit_weight_kg) : null,
+        book_value_at_death:
+          animal.book_value_at_death != null
+            ? Number(animal.book_value_at_death)
+            : null,
         pen: death?.pen_name ?? null,
         remarks: death?.remarks ?? null,
       };
@@ -227,14 +332,30 @@ export class AnimalActivityService {
     // A pooled lot is the mix of several boars: name them, so his card says whose semen it is mixed with.
     const poolRows = semenLots.length
       ? await this.db
-          .select({ semen_batch_id: schema.semenBatchBoar.semen_batch_id, code: schema.animalRegister.animal_code })
+          .select({
+            semen_batch_id: schema.semenBatchBoar.semen_batch_id,
+            code: schema.animalRegister.animal_code,
+          })
           .from(schema.semenBatchBoar)
-          .innerJoin(schema.animalRegister, eq(schema.animalRegister.animal_id, schema.semenBatchBoar.boar_animal_id))
-          .where(inArray(schema.semenBatchBoar.semen_batch_id, semenLots.map((l) => l.semen_batch_id)))
+          .innerJoin(
+            schema.animalRegister,
+            eq(
+              schema.animalRegister.animal_id,
+              schema.semenBatchBoar.boar_animal_id,
+            ),
+          )
+          .where(
+            inArray(
+              schema.semenBatchBoar.semen_batch_id,
+              semenLots.map((l) => l.semen_batch_id),
+            ),
+          )
           .orderBy(schema.semenBatchBoar.sort_order)
       : [];
     const semenLotsOut = semenLots.map((l) => {
-      const boars = poolRows.filter((p) => p.semen_batch_id === l.semen_batch_id).map((p) => p.code);
+      const boars = poolRows
+        .filter((p) => p.semen_batch_id === l.semen_batch_id)
+        .map((p) => p.code);
       return { ...l, pooled: boars.length > 0, pool_boars: boars };
     });
 
@@ -242,7 +363,9 @@ export class AnimalActivityService {
       weights,
       condition_scores: scores,
       ...summariseWeights(weights),
-      latest_condition_score: scores.length ? scores[scores.length - 1].value : null,
+      latest_condition_score: scores.length
+        ? scores[scores.length - 1].value
+        : null,
       consumption: {
         by_item: groupConsumption(consumption),
         recent: consumption.slice(0, RECENT_CONSUMPTION),
@@ -268,41 +391,73 @@ export class AnimalActivityService {
         item_type: schema.itemMaster.item_type,
       })
       .from(schema.batchTransaction)
-      .leftJoin(schema.itemMaster, eq(schema.batchTransaction.item_id, schema.itemMaster.item_id))
-      .where(and(
-        eq(schema.batchTransaction.animal_id, animalId),
-        isNull(schema.batchTransaction.reversed_at),
-        inArray(schema.batchTransaction.transaction_type, ['CONSUMPTION', 'OVERHEAD']),
-      ));
+      .leftJoin(
+        schema.itemMaster,
+        eq(schema.batchTransaction.item_id, schema.itemMaster.item_id),
+      )
+      .where(
+        and(
+          eq(schema.batchTransaction.animal_id, animalId),
+          isNull(schema.batchTransaction.reversed_at),
+          inArray(schema.batchTransaction.transaction_type, [
+            'CONSUMPTION',
+            'OVERHEAD',
+          ]),
+        ),
+      );
     const events: ExpenseEvent[] = spent.map((r) => ({
       date: String(r.date).slice(0, 10),
-      kind: r.type === 'OVERHEAD' ? 'OVERHEAD' : r.item_type === 'FEED' ? 'FEED' : 'OTHER_CONSUMPTION',
+      kind:
+        r.type === 'OVERHEAD'
+          ? 'OVERHEAD'
+          : r.item_type === 'FEED'
+            ? 'FEED'
+            : 'OTHER_CONSUMPTION',
       // A consumption or overhead is stored as a negative amount; the table shows what it cost.
       amount: Math.abs(Number(r.amount ?? 0)),
     }));
 
     // Amortisation is a charge on her ledger (negative) and a reversal puts it back (positive), so the net charge is the sum, negated.
     const charged = await this.db
-      .select({ date: schema.bioAssetLedger.posting_date, amount: sql<string>`SUM(${schema.bioAssetLedger.cost_amount})` })
+      .select({
+        date: schema.bioAssetLedger.posting_date,
+        amount: sql<string>`SUM(${schema.bioAssetLedger.cost_amount})`,
+      })
       .from(schema.bioAssetLedger)
-      .where(and(eq(schema.bioAssetLedger.animal_id, animalId), bioEventCondition(schema.bioAssetLedger, 'AMORTIZATION')))
+      .where(
+        and(
+          eq(schema.bioAssetLedger.animal_id, animalId),
+          bioEventCondition(schema.bioAssetLedger, 'AMORTIZATION'),
+        ),
+      )
       .groupBy(schema.bioAssetLedger.posting_date);
     for (const c of charged) {
       const net = -Number(c.amount ?? 0);
-      if (net) events.push({ date: String(c.date).slice(0, 10), kind: 'AMORTISATION', amount: net });
+      if (net)
+        events.push({
+          date: String(c.date).slice(0, 10),
+          kind: 'AMORTISATION',
+          amount: net,
+        });
     }
 
     // Her parities from every service on her, taken or not (the rule is in animal-parity-expense.ts).
-    const history = (await loadParityHistories(this.db, [animalId])).get(animalId) ?? {
+    const history = (await loadParityHistories(this.db, [animalId])).get(
+      animalId,
+    ) ?? {
       services: [],
       priorParities: Number(animal.parity_count ?? 0),
-      registeredOn: animal.entry_date ? String(animal.entry_date).slice(0, 10) : null,
+      registeredOn: animal.entry_date
+        ? String(animal.entry_date).slice(0, 10)
+        : null,
     };
 
     return buildParityExpense({
       history,
       events,
-      costingStartDate: animal.costing_start_date ? String(animal.costing_start_date).slice(0, 10) : null,
+      costingStartDate: animal.costing_start_date
+        ? String(animal.costing_start_date).slice(0, 10)
+        : null,
       asOf: today(),
     });
   }

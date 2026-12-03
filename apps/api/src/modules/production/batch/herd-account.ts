@@ -23,11 +23,18 @@ export async function herdClassAccount(
   const rows = await db
     .select({ animal_id: schema.animalRegister.animal_id })
     .from(schema.animalRegister)
-    .where(and(eq(schema.animalRegister.current_batch_id, batchId), eq(schema.animalRegister.is_active, true)));
+    .where(
+      and(
+        eq(schema.animalRegister.current_batch_id, batchId),
+        eq(schema.animalRegister.is_active, true),
+      ),
+    );
   if (!rows.length) return undefined;
   const accounts = await gl.animalAssetAccountIds(rows.map((r) => r.animal_id));
   const distinct = new Set(rows.map((r) => accounts.get(r.animal_id) ?? ''));
-  return distinct.size === 1 && !distinct.has('') ? [...distinct][0] : undefined;
+  return distinct.size === 1 && !distinct.has('')
+    ? [...distinct][0]
+    : undefined;
 }
 
 type Herd = {
@@ -55,10 +62,16 @@ export async function pigletLotAccount(
     .where(eq(schema.farrowingRecord.piglet_batch_id, batch.batch_id))
     .limit(1);
   if (!lot) return undefined;
-  return gl.mappedAccount(tenantId, batch.company_id, 'BIO_LITTER_BIRTH', 'debit', {
-    nobId: batch.nob_id,
-    lobId: batch.lob_id,
-  });
+  return gl.mappedAccount(
+    tenantId,
+    batch.company_id,
+    'BIO_LITTER_BIRTH',
+    'debit',
+    {
+      nobId: batch.nob_id,
+      lobId: batch.lob_id,
+    },
+  );
 }
 
 /**
@@ -75,10 +88,16 @@ export async function herdCarryingAccount(
   const lot = await pigletLotAccount(db, gl, batch, tenantId);
   if (lot) return lot;
   if (stage !== 'PREMATURE') return undefined;
-  return gl.mappedAccount(tenantId, batch.company_id, 'BIO_MORTALITY_PREMATURE', 'credit', {
-    nobId: batch.nob_id,
-    lobId: batch.lob_id,
-  });
+  return gl.mappedAccount(
+    tenantId,
+    batch.company_id,
+    'BIO_MORTALITY_PREMATURE',
+    'credit',
+    {
+      nobId: batch.nob_id,
+      lobId: batch.lob_id,
+    },
+  );
 }
 
 /** The transaction type whose mapping names a weaner or grower lot's WIP account (debit) and the inventory it is recognised into (credit). Opt-in. */
@@ -89,7 +108,15 @@ export const LOT_WIP_TYPE = 'BIO_LOT_WIP';
  * centre"): the BIO_LOT_WIP mapping's debit, resolved by the lot's stage so a Grower stage can name its own WIP account. Undefined for any other batch, or
  * when the company has no such mapping (then the cost goes to the lot's own account, as before 13 Nov). The month-end run recognises it as inventory.
  */
-export async function lotWipAccount(gl: Gl, batch: Herd, tenantId: string): Promise<string | undefined> {
+export async function lotWipAccount(
+  gl: Gl,
+  batch: Herd,
+  tenantId: string,
+): Promise<string | undefined> {
   if (!isCurrentBioLot(batch)) return undefined;
-  return gl.mappedAccount(tenantId, batch.company_id, LOT_WIP_TYPE, 'debit', { nobId: batch.nob_id, lobId: batch.lob_id, stageId: batch.stage_id });
+  return gl.mappedAccount(tenantId, batch.company_id, LOT_WIP_TYPE, 'debit', {
+    nobId: batch.nob_id,
+    lobId: batch.lob_id,
+    stageId: batch.stage_id,
+  });
 }

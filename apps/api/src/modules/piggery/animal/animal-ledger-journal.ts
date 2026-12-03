@@ -46,24 +46,53 @@ export function linkLedgerJournals(
     // A death is journalled against the batch she died in ("Mortality - BATCH-000001"), and only a mortality journal is hers: the batch's feed
     // journals of that day are not.
     if (row.event === 'MORTALITY') {
-      const death = journals.find((j) => j.source_document_no === row.batch_no && day(j.posting_date) === day(row.posting_date) && /^mortality/i.test(j.description ?? ''));
-      if (death) links.set(row.entry_id, { journal_id: death.journal_id, journal_no: death.journal_no });
+      const death = journals.find(
+        (j) =>
+          j.source_document_no === row.batch_no &&
+          day(j.posting_date) === day(row.posting_date) &&
+          /^mortality/i.test(j.description ?? ''),
+      );
+      if (death)
+        links.set(row.entry_id, {
+          journal_id: death.journal_id,
+          journal_no: death.journal_no,
+        });
       continue;
     }
     const document = row.run_id ? runNos.get(row.run_id) : row.document_no;
     if (!document) continue;
-    const sameDocument = journals.filter((j) => j.source_document_no === document);
-    const sameDay = row.run_id ? sameDocument : sameDocument.filter((j) => day(j.posting_date) === day(row.posting_date));
+    const sameDocument = journals.filter(
+      (j) => j.source_document_no === document,
+    );
+    const sameDay = row.run_id
+      ? sameDocument
+      : sameDocument.filter(
+          (j) => day(j.posting_date) === day(row.posting_date),
+        );
     if (sameDay.length === 0) continue;
     let pick = sameDay[0];
     if (sameDay.length > 1) {
       const share = Math.abs(Number(row.cost_amount ?? 0)) - 0.005;
       const account = acquisitionAccountOf.get(row.bio_asset_item_id);
-      const capitalised = account ? sameDay.find((j) => j.debits.some((d) => d.gl_account_id === account && d.amount >= share)) : undefined;
-      const expensed = sameDay.find((j) => j.debits.some((d) => d.gl_account_id !== account && d.amount >= share));
-      pick = (row.expensed ? expensed ?? capitalised : capitalised ?? expensed) ?? sameDay[0];
+      const capitalised = account
+        ? sameDay.find((j) =>
+            j.debits.some(
+              (d) => d.gl_account_id === account && d.amount >= share,
+            ),
+          )
+        : undefined;
+      const expensed = sameDay.find((j) =>
+        j.debits.some((d) => d.gl_account_id !== account && d.amount >= share),
+      );
+      pick =
+        (row.expensed
+          ? (expensed ?? capitalised)
+          : (capitalised ?? expensed)) ?? sameDay[0];
     }
-    links.set(row.entry_id, { journal_id: pick.journal_id, journal_no: pick.journal_no });
+    links.set(row.entry_id, {
+      journal_id: pick.journal_id,
+      journal_no: pick.journal_no,
+    });
   }
   return links;
 }
@@ -97,7 +126,14 @@ export function postingAccounts(
   lines: JournalLineFacts[],
   ownAccount: string | null | undefined,
 ): PostingAccounts {
-  if (!lines.length) return { gl_debit_code: null, gl_debit_name: null, gl_credit_code: null, gl_credit_name: null, journal_total: null };
+  if (!lines.length)
+    return {
+      gl_debit_code: null,
+      gl_debit_name: null,
+      gl_credit_code: null,
+      gl_credit_name: null,
+      journal_total: null,
+    };
   const share = Math.abs(Number(row.cost_amount ?? 0)) || 0;
   const pick = (side: 'debit' | 'credit') => {
     const on = lines.filter((l) => Number(l[side]) > 0);
@@ -121,6 +157,8 @@ export function postingAccounts(
     gl_debit_name: debit?.account_name ?? null,
     gl_credit_code: credit?.account_code ?? null,
     gl_credit_name: credit?.account_name ?? null,
-    journal_total: Math.round(lines.reduce((n, l) => n + Number(l.debit || 0), 0) * 1e4) / 1e4,
+    journal_total:
+      Math.round(lines.reduce((n, l) => n + Number(l.debit || 0), 0) * 1e4) /
+      1e4,
   };
 }

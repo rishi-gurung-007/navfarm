@@ -12,7 +12,8 @@
  * The windows leave no gap, so every cost is in exactly one parity and the rows add up to her whole cost.
  */
 
-export type ExpenseKind = 'FEED' | 'OTHER_CONSUMPTION' | 'OVERHEAD' | 'AMORTISATION';
+export type ExpenseKind =
+  'FEED' | 'OTHER_CONSUMPTION' | 'OVERHEAD' | 'AMORTISATION';
 
 /** One cost on one day. `amount` is what it cost, positive. */
 export interface ExpenseEvent {
@@ -86,26 +87,44 @@ export interface ParityExpense {
 const DAY_MS = 86_400_000;
 const utc = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const day = (v: string) => String(v).slice(0, 10);
-const addDays = (iso: string, n: number) => new Date(utc(iso).getTime() + n * DAY_MS).toISOString().slice(0, 10);
-const daysInclusive = (a: string, b: string) => Math.round((utc(b).getTime() - utc(a).getTime()) / DAY_MS) + 1;
+const addDays = (iso: string, n: number) =>
+  new Date(utc(iso).getTime() + n * DAY_MS).toISOString().slice(0, 10);
+const daysInclusive = (a: string, b: string) =>
+  Math.round((utc(b).getTime() - utc(a).getTime()) / DAY_MS) + 1;
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 /** How a parity reads on screen and in the files: P0, P1, ... */
-export const parityLabel = (n: number | null | undefined): string | null => (n === null || n === undefined ? null : `P${n}`);
+export const parityLabel = (n: number | null | undefined): string | null =>
+  n === null || n === undefined ? null : `P${n}`;
 
 /** Her parities in order, each from its first day to its weaning day, with no gap between them. */
-export function parityWindows(history: ParityHistory, asOf: string): ParityWindow[] {
+export function parityWindows(
+  history: ParityHistory,
+  asOf: string,
+): ParityWindow[] {
   const registered = history.registeredOn ? day(history.registeredOn) : null;
   const services = [...history.services]
     .filter((s) => s.mating_date)
-    .sort((a, b) => day(a.mating_date).localeCompare(day(b.mating_date)) || Number(a.parity_number) - Number(b.parity_number));
-  const window = (parity_number: number, start: string | null, end: string | null, litter?: ParityFacts): ParityWindow => ({
+    .sort(
+      (a, b) =>
+        day(a.mating_date).localeCompare(day(b.mating_date)) ||
+        Number(a.parity_number) - Number(b.parity_number),
+    );
+  const window = (
+    parity_number: number,
+    start: string | null,
+    end: string | null,
+    litter?: ParityFacts,
+  ): ParityWindow => ({
     parity_number,
     start,
     end,
     farrowing_date: litter?.farrowing_date ? day(litter.farrowing_date) : null,
-    piglets_born_live: litter?.farrowing_date ? Number(litter.piglets_born_live ?? 0) : null,
-    piglets_weaned: litter?.farrowing_date && end ? Number(litter.piglets_weaned ?? 0) : null,
+    piglets_born_live: litter?.farrowing_date
+      ? Number(litter.piglets_born_live ?? 0)
+      : null,
+    piglets_weaned:
+      litter?.farrowing_date && end ? Number(litter.piglets_weaned ?? 0) : null,
   });
 
   if (services.length === 0) {
@@ -120,7 +139,8 @@ export function parityWindows(history: ParityHistory, asOf: string): ParityWindo
   if (firstNumber === 1) {
     // The gilt's days, unless she was registered on or after her first service (bought in pig): then there are none.
     const giltEnd = addDays(firstService, -1);
-    if (!registered || registered <= giltEnd) windows.push(window(0, registered, giltEnd));
+    if (!registered || registered <= giltEnd)
+      windows.push(window(0, registered, giltEnd));
     start = firstService;
   } else {
     // A sow who came with litters: the days before her first service here are already her next parity.
@@ -129,7 +149,12 @@ export function parityWindows(history: ParityHistory, asOf: string): ParityWindo
 
   const asOfDay = day(asOf);
   const weanings = services
-    .filter((s) => s.weaning_date && day(s.weaning_date) <= asOfDay && day(s.weaning_date) >= firstService)
+    .filter(
+      (s) =>
+        s.weaning_date &&
+        day(s.weaning_date) <= asOfDay &&
+        day(s.weaning_date) >= firstService,
+    )
     .sort((a, b) => day(a.weaning_date!).localeCompare(day(b.weaning_date!)));
   let number = firstNumber;
   for (const w of weanings) {
@@ -139,7 +164,9 @@ export function parityWindows(history: ParityHistory, asOf: string): ParityWindo
     start = addDays(end, 1);
     number = Number(w.parity_number) + 1;
   }
-  const litter = services.find((s) => Number(s.parity_number) === number && s.farrowing_date);
+  const litter = services.find(
+    (s) => Number(s.parity_number) === number && s.farrowing_date,
+  );
   windows.push(window(number, start, null, litter));
   return windows;
 }
@@ -162,9 +189,23 @@ export function parityOn(windows: ParityWindow[], date: string): number | null {
 }
 
 const blank = (row_type: ParityExpenseRow['row_type']): ParityExpenseRow => ({
-  row_type, parity_number: null, window_start: null, window_end: null, status: null, days: null,
-  feed: 0, other_consumption: 0, overhead: 0, amortisation: 0, total: 0, capitalised: 0, expensed: 0, per_day: null,
-  piglets_born_live: null, piglets_weaned: null, cost_per_piglet_weaned: null,
+  row_type,
+  parity_number: null,
+  window_start: null,
+  window_end: null,
+  status: null,
+  days: null,
+  feed: 0,
+  other_consumption: 0,
+  overhead: 0,
+  amortisation: 0,
+  total: 0,
+  capitalised: 0,
+  expensed: 0,
+  per_day: null,
+  piglets_born_live: null,
+  piglets_weaned: null,
+  cost_per_piglet_weaned: null,
 });
 
 /**
@@ -176,7 +217,11 @@ function isCapitalised(e: ExpenseEvent, costingStart: string | null): boolean {
   return !costingStart || day(e.date) < day(costingStart);
 }
 
-function add(row: ParityExpenseRow, e: ExpenseEvent, costingStart: string | null) {
+function add(
+  row: ParityExpenseRow,
+  e: ExpenseEvent,
+  costingStart: string | null,
+) {
   if (e.kind === 'FEED') row.feed += e.amount;
   else if (e.kind === 'OTHER_CONSUMPTION') row.other_consumption += e.amount;
   else if (e.kind === 'OVERHEAD') row.overhead += e.amount;
@@ -190,11 +235,16 @@ function settle(row: ParityExpenseRow): ParityExpenseRow {
   row.other_consumption = r4(row.other_consumption);
   row.overhead = r4(row.overhead);
   row.amortisation = r4(row.amortisation);
-  row.total = r4(row.feed + row.other_consumption + row.overhead + row.amortisation);
+  row.total = r4(
+    row.feed + row.other_consumption + row.overhead + row.amortisation,
+  );
   row.capitalised = r4(row.capitalised);
   row.expensed = r4(row.expensed);
   row.per_day = row.days && row.days > 0 ? r4(row.total / row.days) : null;
-  row.cost_per_piglet_weaned = row.piglets_weaned && row.piglets_weaned > 0 ? r4(row.total / row.piglets_weaned) : null;
+  row.cost_per_piglet_weaned =
+    row.piglets_weaned && row.piglets_weaned > 0
+      ? r4(row.total / row.piglets_weaned)
+      : null;
   return row;
 }
 
@@ -204,22 +254,37 @@ export function buildParityExpense(input: {
   costingStartDate: string | null;
   asOf: string;
 }): ParityExpense {
-  const costingStart = input.costingStartDate ? day(input.costingStartDate) : null;
+  const costingStart = input.costingStartDate
+    ? day(input.costingStartDate)
+    : null;
   const asOf = day(input.asOf);
   const windows = parityWindows(input.history, asOf);
-  const events = input.events.filter((e) => e.amount !== 0 && Number.isFinite(e.amount));
+  const events = input.events.filter(
+    (e) => e.amount !== 0 && Number.isFinite(e.amount),
+  );
   const at = events.map((e) => windowIndexOn(windows, e.date));
 
   const rows = windows.map((w, i) => {
     const r = blank('PARITY');
     // A cost posted before her registration date still belongs to her first parity, so the window opens on it.
-    const earliest = events.filter((_, j) => at[j] === i).reduce<string | null>((min, e) => (min === null || day(e.date) < min ? day(e.date) : min), null);
-    const start = w.start && earliest && earliest < w.start ? earliest : (w.start ?? earliest);
+    const earliest = events
+      .filter((_, j) => at[j] === i)
+      .reduce<string | null>(
+        (min, e) => (min === null || day(e.date) < min ? day(e.date) : min),
+        null,
+      );
+    const start =
+      w.start && earliest && earliest < w.start
+        ? earliest
+        : (w.start ?? earliest);
     r.parity_number = w.parity_number;
     r.window_start = start;
     r.window_end = w.end ?? asOf;
     r.status = w.end ? 'COMPLETE' : 'IN_PROGRESS';
-    r.days = start && r.window_end >= start ? daysInclusive(start, r.window_end) : null;
+    r.days =
+      start && r.window_end >= start
+        ? daysInclusive(start, r.window_end)
+        : null;
     r.piglets_born_live = w.piglets_born_live;
     r.piglets_weaned = w.piglets_weaned;
     return r;

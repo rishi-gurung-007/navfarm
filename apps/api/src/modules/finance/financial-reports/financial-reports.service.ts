@@ -1,10 +1,32 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { eq, and, lte, between, isNull, isNotNull, sql, inArray, or } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  lte,
+  between,
+  isNull,
+  isNotNull,
+  sql,
+  inArray,
+  or,
+} from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../../core/database/schema';
-import { animalOnFarm, animalScopeConditions, batchOnFarm, batchScopeConditions, farmScope, FarmScope } from '../../../common/farm-scope';
-import { rollForwardByProfile, tieOutRow, type LedgerFact, type TieOutRow } from '../bio-costing/bio-costing-report.rules';
+import {
+  animalOnFarm,
+  animalScopeConditions,
+  batchOnFarm,
+  batchScopeConditions,
+  farmScope,
+  FarmScope,
+} from '../../../common/farm-scope';
+import {
+  rollForwardByProfile,
+  tieOutRow,
+  type LedgerFact,
+  type TieOutRow,
+} from '../bio-costing/bio-costing-report.rules';
 import { bioEventOf } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
 import { loadFairValueSplit } from './fair-value-split.loader';
 
@@ -25,7 +47,9 @@ interface AccountBalanceRow {
 const DEBIT_NORMAL_TYPES = new Set(['ASSET', 'EXPENSE']);
 
 function netBalance(row: AccountBalanceRow): number {
-  return DEBIT_NORMAL_TYPES.has(row.account_type) ? row.total_debit - row.total_credit : row.total_credit - row.total_debit;
+  return DEBIT_NORMAL_TYPES.has(row.account_type)
+    ? row.total_debit - row.total_credit
+    : row.total_credit - row.total_debit;
 }
 
 @Injectable()
@@ -51,7 +75,9 @@ export class FinancialReportsService {
   private resolveCompanyId(scope: FarmScope, queryCompanyId: string): string {
     if (scope.companyId) {
       if (queryCompanyId && queryCompanyId !== scope.companyId) {
-        throw new ForbiddenException('Report company must match the workspace.');
+        throw new ForbiddenException(
+          'Report company must match the workspace.',
+        );
       }
       return scope.companyId;
     }
@@ -73,7 +99,9 @@ export class FinancialReportsService {
       dateCondition,
     ];
     if (accountTypes && accountTypes.length > 0) {
-      conditions.push(inArray(schema.glAccountMaster.account_type, accountTypes));
+      conditions.push(
+        inArray(schema.glAccountMaster.account_type, accountTypes),
+      );
     }
     if (lobId) {
       conditions.push(eq(schema.journalLine.lob_id, lobId));
@@ -90,26 +118,50 @@ export class FinancialReportsService {
         total_credit: sql<string>`COALESCE(SUM(${schema.journalLine.credit_amount}), 0)`,
       })
       .from(schema.journalLine)
-      .innerJoin(schema.journalHeader, eq(schema.journalLine.journal_id, schema.journalHeader.journal_id))
-      .innerJoin(schema.glAccountMaster, eq(schema.journalLine.gl_account_id, schema.glAccountMaster.gl_account_id))
+      .innerJoin(
+        schema.journalHeader,
+        eq(schema.journalLine.journal_id, schema.journalHeader.journal_id),
+      )
+      .innerJoin(
+        schema.glAccountMaster,
+        eq(
+          schema.journalLine.gl_account_id,
+          schema.glAccountMaster.gl_account_id,
+        ),
+      )
       .where(and(...conditions))
       .groupBy(
         schema.journalLine.gl_account_id,
         schema.glAccountMaster.account_code,
         schema.glAccountMaster.account_name,
         schema.glAccountMaster.account_type,
-        schema.glAccountMaster.parent_account_id
+        schema.glAccountMaster.parent_account_id,
       );
 
-    return rows.map((r) => ({ ...r, total_debit: Number(r.total_debit), total_credit: Number(r.total_credit) }));
+    return rows.map((r) => ({
+      ...r,
+      total_debit: Number(r.total_debit),
+      total_credit: Number(r.total_credit),
+    }));
   }
 
-  async getTrialBalance(tenantId: string, queryCompanyId: string, asOfDate: string) {
+  async getTrialBalance(
+    tenantId: string,
+    queryCompanyId: string,
+    asOfDate: string,
+  ) {
     // Finance statements are company-level, not farm-scoped (decided
     // 2026-09-14) — but the company itself must still come from scope, not
     // an unchecked client-supplied id.
-    const companyId = this.resolveCompanyId(farmScope(this.cls), queryCompanyId);
-    const rows = await this.getAccountBalances(tenantId, companyId, lte(schema.journalHeader.posting_date, asOfDate));
+    const companyId = this.resolveCompanyId(
+      farmScope(this.cls),
+      queryCompanyId,
+    );
+    const rows = await this.getAccountBalances(
+      tenantId,
+      companyId,
+      lte(schema.journalHeader.posting_date, asOfDate),
+    );
 
     const accounts = rows
       .map((r) => ({
@@ -125,16 +177,30 @@ export class FinancialReportsService {
     const totalDebit = accounts.reduce((sum, a) => sum + a.total_debit, 0);
     const totalCredit = accounts.reduce((sum, a) => sum + a.total_credit, 0);
 
-    return { asOfDate, accounts, totalDebit, totalCredit, isBalanced: Math.abs(totalDebit - totalCredit) < 0.0001 };
+    return {
+      asOfDate,
+      accounts,
+      totalDebit,
+      totalCredit,
+      isBalanced: Math.abs(totalDebit - totalCredit) < 0.0001,
+    };
   }
 
-  async getBalanceSheet(tenantId: string, queryCompanyId: string, asOfDate: string) {
-    const companyId = this.resolveCompanyId(farmScope(this.cls), queryCompanyId);
-    const rows = await this.getAccountBalances(tenantId, companyId, lte(schema.journalHeader.posting_date, asOfDate), [
-      'ASSET',
-      'LIABILITY',
-      'EQUITY',
-    ]);
+  async getBalanceSheet(
+    tenantId: string,
+    queryCompanyId: string,
+    asOfDate: string,
+  ) {
+    const companyId = this.resolveCompanyId(
+      farmScope(this.cls),
+      queryCompanyId,
+    );
+    const rows = await this.getAccountBalances(
+      tenantId,
+      companyId,
+      lte(schema.journalHeader.posting_date, asOfDate),
+      ['ASSET', 'LIABILITY', 'EQUITY'],
+    );
 
     const toLine = (r: AccountBalanceRow) => ({
       gl_account_id: r.gl_account_id,
@@ -143,9 +209,18 @@ export class FinancialReportsService {
       balance: netBalance(r),
     });
 
-    const assets = rows.filter((r) => r.account_type === 'ASSET').map(toLine).sort((a, b) => a.account_code.localeCompare(b.account_code));
-    const liabilities = rows.filter((r) => r.account_type === 'LIABILITY').map(toLine).sort((a, b) => a.account_code.localeCompare(b.account_code));
-    const equity = rows.filter((r) => r.account_type === 'EQUITY').map(toLine).sort((a, b) => a.account_code.localeCompare(b.account_code));
+    const assets = rows
+      .filter((r) => r.account_type === 'ASSET')
+      .map(toLine)
+      .sort((a, b) => a.account_code.localeCompare(b.account_code));
+    const liabilities = rows
+      .filter((r) => r.account_type === 'LIABILITY')
+      .map(toLine)
+      .sort((a, b) => a.account_code.localeCompare(b.account_code));
+    const equity = rows
+      .filter((r) => r.account_type === 'EQUITY')
+      .map(toLine)
+      .sort((a, b) => a.account_code.localeCompare(b.account_code));
 
     // There's no period-close step anywhere in this system (no journal entry
     // ever zeroes Income/Expense into a retained-earnings GL account), so an
@@ -155,12 +230,18 @@ export class FinancialReportsService {
     // Income/Expense activity from inception through asOfDate, same
     // convention as the Asset/Liability/Equity pull above) and shown as one
     // synthetic Equity line, rather than requiring a formal closing entry.
-    const plRows = await this.getAccountBalances(tenantId, companyId, lte(schema.journalHeader.posting_date, asOfDate), [
-      'INCOME',
-      'EXPENSE',
-    ]);
-    const totalIncome = plRows.filter((r) => r.account_type === 'INCOME').reduce((sum, r) => sum + netBalance(r), 0);
-    const totalExpense = plRows.filter((r) => r.account_type === 'EXPENSE').reduce((sum, r) => sum + netBalance(r), 0);
+    const plRows = await this.getAccountBalances(
+      tenantId,
+      companyId,
+      lte(schema.journalHeader.posting_date, asOfDate),
+      ['INCOME', 'EXPENSE'],
+    );
+    const totalIncome = plRows
+      .filter((r) => r.account_type === 'INCOME')
+      .reduce((sum, r) => sum + netBalance(r), 0);
+    const totalExpense = plRows
+      .filter((r) => r.account_type === 'EXPENSE')
+      .reduce((sum, r) => sum + netBalance(r), 0);
     const retainedEarnings = totalIncome - totalExpense;
 
     if (Math.abs(retainedEarnings) > 0.0001) {
@@ -185,17 +266,26 @@ export class FinancialReportsService {
       totalLiabilities,
       totalEquity,
       totalLiabilitiesAndEquity: totalLiabilities + totalEquity,
-      isBalanced: Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.0001,
+      isBalanced:
+        Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.0001,
     };
   }
 
-  async getProfitLoss(tenantId: string, queryCompanyId: string, dateFrom: string, dateTo: string) {
-    const companyId = this.resolveCompanyId(farmScope(this.cls), queryCompanyId);
+  async getProfitLoss(
+    tenantId: string,
+    queryCompanyId: string,
+    dateFrom: string,
+    dateTo: string,
+  ) {
+    const companyId = this.resolveCompanyId(
+      farmScope(this.cls),
+      queryCompanyId,
+    );
     const rows = await this.getAccountBalances(
       tenantId,
       companyId,
       between(schema.journalHeader.posting_date, dateFrom, dateTo),
-      ['INCOME', 'EXPENSE']
+      ['INCOME', 'EXPENSE'],
     );
 
     const toLine = (r: AccountBalanceRow) => ({
@@ -205,16 +295,35 @@ export class FinancialReportsService {
       balance: netBalance(r),
     });
 
-    const income = rows.filter((r) => r.account_type === 'INCOME').map(toLine).sort((a, b) => a.account_code.localeCompare(b.account_code));
-    const expense = rows.filter((r) => r.account_type === 'EXPENSE').map(toLine).sort((a, b) => a.account_code.localeCompare(b.account_code));
+    const income = rows
+      .filter((r) => r.account_type === 'INCOME')
+      .map(toLine)
+      .sort((a, b) => a.account_code.localeCompare(b.account_code));
+    const expense = rows
+      .filter((r) => r.account_type === 'EXPENSE')
+      .map(toLine)
+      .sort((a, b) => a.account_code.localeCompare(b.account_code));
 
     const totalIncome = income.reduce((sum, a) => sum + a.balance, 0);
     const totalExpense = expense.reduce((sum, a) => sum + a.balance, 0);
 
-    return { dateFrom, dateTo, income, expense, totalIncome, totalExpense, netIncome: totalIncome - totalExpense };
+    return {
+      dateFrom,
+      dateTo,
+      income,
+      expense,
+      totalIncome,
+      totalExpense,
+      netIncome: totalIncome - totalExpense,
+    };
   }
 
-  async getBiologicalAssetRollForward(tenantId: string, queryCompanyId: string, dateFrom: string, dateTo: string) {
+  async getBiologicalAssetRollForward(
+    tenantId: string,
+    queryCompanyId: string,
+    dateFrom: string,
+    dateTo: string,
+  ) {
     const scope = farmScope(this.cls);
     const companyId = this.resolveCompanyId(scope, queryCompanyId);
 
@@ -279,7 +388,11 @@ export class FinancialReportsService {
       // ACQUISITION row at the same price and reduces the receipt's remaining quantity. Only the part not yet registered is still the receipt's:
       // counting both would carry every registered animal twice.
       const event = bioEventOf(e);
-      if (event === 'PURCHASE' && e.remaining_quantity != null && Number(e.quantity) > 0) {
+      if (
+        event === 'PURCHASE' &&
+        e.remaining_quantity != null &&
+        Number(e.quantity) > 0
+      ) {
         amount = (amount * Number(e.remaining_quantity)) / Number(e.quantity);
       }
       const isPrior = e.posting_date < dateFrom;
@@ -329,7 +442,9 @@ export class FinancialReportsService {
     // Built from the same rows as fairValueAdjustments above, so its parts add up to that line.
     const fairValueSplit = await loadFairValueSplit(
       this.db,
-      periodTransactions.filter((e) => bioEventOf(e) === 'FAIR_VALUE_ADJMT').map((e) => e.entry_id as string),
+      periodTransactions
+        .filter((e) => bioEventOf(e) === 'FAIR_VALUE_ADJMT')
+        .map((e) => e.entry_id as string),
       dateTo,
     );
 
@@ -363,20 +478,36 @@ export class FinancialReportsService {
       // movement are posted there, so leaving them out reads as a variance as large as the herd. Its own accumulated amortisation account too (V1.3 names
       // one per amortised item): the amortisation the ledger deducts is credited there.
       const itemAcquisitionIds = new Set(
-        (await this.db.select({ id: schema.itemMaster.bio_acquisition_gl_id, accum: schema.itemMaster.bio_accum_amort_gl_id }).from(schema.itemMaster)
-          .where(and(eq(schema.itemMaster.company_id, companyId), eq(schema.itemMaster.is_biological_asset, true), isNotNull(schema.itemMaster.bio_acquisition_gl_id))))
-          .flatMap((r) => [r.id, r.accum].filter((x): x is string => !!x)),
+        (
+          await this.db
+            .select({
+              id: schema.itemMaster.bio_acquisition_gl_id,
+              accum: schema.itemMaster.bio_accum_amort_gl_id,
+            })
+            .from(schema.itemMaster)
+            .where(
+              and(
+                eq(schema.itemMaster.company_id, companyId),
+                eq(schema.itemMaster.is_biological_asset, true),
+                isNotNull(schema.itemMaster.bio_acquisition_gl_id),
+              ),
+            )
+        ).flatMap((r) => [r.id, r.accum].filter((x): x is string => !!x)),
       );
       // The asset accounts and the accumulated amortisation deducted from them: the ledger's carrying value is net of the amortisation.
-      const bioGlAccounts = glRows.filter((r) =>
-        itemAcquisitionIds.has(r.gl_account_id) ||
-        r.account_code.startsWith('1050') ||
-        r.account_code.startsWith('1060') ||
-        r.account_code.startsWith('1065') ||
-        r.account_name.toLowerCase().includes('biological asset')
+      const bioGlAccounts = glRows.filter(
+        (r) =>
+          itemAcquisitionIds.has(r.gl_account_id) ||
+          r.account_code.startsWith('1050') ||
+          r.account_code.startsWith('1060') ||
+          r.account_code.startsWith('1065') ||
+          r.account_name.toLowerCase().includes('biological asset'),
       );
 
-      const totalGlBalance = bioGlAccounts.reduce((sum, r) => sum + netBalance(r), 0);
+      const totalGlBalance = bioGlAccounts.reduce(
+        (sum, r) => sum + netBalance(r),
+        0,
+      );
       const variance = closingCarryingValue - totalGlBalance;
       glReconciliation = {
         available: true,
@@ -395,7 +526,14 @@ export class FinancialReportsService {
 
     // Bio-asset costing, Phase 6: the same ledger split by costed item, and each item's amortisation and fair-value movement
     // tied to the GL accounts it posts to (the journal lines the trial balance reads).
-    const { byProfile, costingTieOut } = await this.bioCostingBreakdown(tenantId, companyId, conditions, dateFrom, dateTo, scope);
+    const { byProfile, costingTieOut } = await this.bioCostingBreakdown(
+      tenantId,
+      companyId,
+      conditions,
+      dateFrom,
+      dateTo,
+      scope,
+    );
 
     return {
       dateFrom,
@@ -429,12 +567,32 @@ export class FinancialReportsService {
    * They are independent, so a difference means something real: a death whose amortisation was never cleared, a run journal reversed on one side only,
    * a posting from elsewhere that landed in the accumulated account.
    */
-  private async bioCostingBreakdown(tenantId: string, companyId: string, conditions: any[], dateFrom: string, dateTo: string, scope: FarmScope) {
-    const L = schema.bioAssetLedger, A = schema.animalRegister, I = schema.itemMaster;
+  private async bioCostingBreakdown(
+    tenantId: string,
+    companyId: string,
+    conditions: any[],
+    dateFrom: string,
+    dateTo: string,
+    scope: FarmScope,
+  ) {
+    const L = schema.bioAssetLedger,
+      A = schema.animalRegister,
+      I = schema.itemMaster;
     const ledgerRows = await this.db
       .select({
-        entry_type: L.entry_type, transaction_type: L.transaction_type, document_type: L.document_type, posting_date: L.posting_date, amount: L.cost_amount, run_id: L.run_id, animal_id: L.animal_id,
-        item_method: I.bio_costing_method, item_code: I.item_code, expense_gl: I.bio_amort_expense_gl_id, accum_gl: I.bio_accum_amort_gl_id, fv_gl: I.bio_fv_gain_loss_gl_id, fv_loss_gl: I.bio_fv_loss_gl_id,
+        entry_type: L.entry_type,
+        transaction_type: L.transaction_type,
+        document_type: L.document_type,
+        posting_date: L.posting_date,
+        amount: L.cost_amount,
+        run_id: L.run_id,
+        animal_id: L.animal_id,
+        item_method: I.bio_costing_method,
+        item_code: I.item_code,
+        expense_gl: I.bio_amort_expense_gl_id,
+        accum_gl: I.bio_accum_amort_gl_id,
+        fv_gl: I.bio_fv_gain_loss_gl_id,
+        fv_loss_gl: I.bio_fv_loss_gl_id,
         died: sql<number>`(${A.is_active} = 0 AND ${A.disposal_type} = 'DIED' AND ${A.disposal_date} <= ${dateTo})`,
       })
       .from(L)
@@ -457,70 +615,179 @@ export class FinancialReportsService {
     });
 
     const facts: LedgerFact[] = rows.map((r) => ({
-      profile_code: r.profile_code, has_animal: !!r.animal_id, event: r.event, posting_date: r.posting_date, amount: Number(r.amount) || 0,
+      profile_code: r.profile_code,
+      has_animal: !!r.animal_id,
+      event: r.event,
+      posting_date: r.posting_date,
+      amount: Number(r.amount) || 0,
     }));
     const byProfile = rollForwardByProfile(facts, dateFrom, dateTo);
 
     // Farm-filtered ledger: journal lines carry no farm, so there is no GL figure to set beside it.
     if (scope.farmId) {
-      return { byProfile, costingTieOut: { available: false, reason: 'GL journal lines do not carry a farm dimension.', rows: [] as TieOutRow[] } };
+      return {
+        byProfile,
+        costingTieOut: {
+          available: false,
+          reason: 'GL journal lines do not carry a farm dimension.',
+          rows: [] as TieOutRow[],
+        },
+      };
     }
 
     const runRows = rows.filter((r) => r.run_id && r.posting_date <= dateTo);
     const accountIds = new Set<string>();
-    for (const r of runRows) for (const id of [r.expense_gl, r.accum_gl, r.fv_gl, r.fv_loss_gl]) if (id) accountIds.add(id);
-    if (!accountIds.size) return { byProfile, costingTieOut: { available: true, reason: null, rows: [] as TieOutRow[] } };
+    for (const r of runRows)
+      for (const id of [r.expense_gl, r.accum_gl, r.fv_gl, r.fv_loss_gl])
+        if (id) accountIds.add(id);
+    if (!accountIds.size)
+      return {
+        byProfile,
+        costingTieOut: {
+          available: true,
+          reason: null,
+          rows: [] as TieOutRow[],
+        },
+      };
 
-    const JL = schema.journalLine, JH = schema.journalHeader, GA = schema.glAccountMaster;
+    const JL = schema.journalLine,
+      JH = schema.journalHeader,
+      GA = schema.glAccountMaster;
     const gl = await this.db
-      .select({ account_id: JL.gl_account_id, code: GA.account_code, name: GA.account_name, source: JH.source_document_type, posting_date: JH.posting_date, debit: JL.debit_amount, credit: JL.credit_amount })
+      .select({
+        account_id: JL.gl_account_id,
+        code: GA.account_code,
+        name: GA.account_name,
+        source: JH.source_document_type,
+        posting_date: JH.posting_date,
+        debit: JL.debit_amount,
+        credit: JL.credit_amount,
+      })
       .from(JL)
       .innerJoin(JH, eq(JL.journal_id, JH.journal_id))
       .innerJoin(GA, eq(JL.gl_account_id, GA.gl_account_id))
-      .where(and(
-        eq(JH.tenant_id, tenantId), eq(JH.company_id, companyId), eq(JH.status, 'POSTED'), isNull(JH.deleted_at),
-        // Every posting to these accounts, whatever made it: the period rows below read only the runs' journals, but the accumulated account is compared to
-        // date as a whole, so anything else that reached it (a goods receipt posted to it, JE-000154) shows as a difference instead of hiding behind the runs.
-        inArray(JL.gl_account_id, [...accountIds]), lte(JH.posting_date, dateTo),
-        ...(scope.lobId ? [eq(JL.lob_id, scope.lobId)] : []),
-      ));
+      .where(
+        and(
+          eq(JH.tenant_id, tenantId),
+          eq(JH.company_id, companyId),
+          eq(JH.status, 'POSTED'),
+          isNull(JH.deleted_at),
+          // Every posting to these accounts, whatever made it: the period rows below read only the runs' journals, but the accumulated account is compared to
+          // date as a whole, so anything else that reached it (a goods receipt posted to it, JE-000154) shows as a difference instead of hiding behind the runs.
+          inArray(JL.gl_account_id, [...accountIds]),
+          lte(JH.posting_date, dateTo),
+          ...(scope.lobId ? [eq(JL.lob_id, scope.lobId)] : []),
+        ),
+      );
     const named = new Map<string, { code: string; name: string }>();
     for (const g of gl) named.set(g.account_id, { code: g.code, name: g.name });
     const nameOf = async (id: string) => {
       if (named.has(id)) return named.get(id)!;
-      const [a] = await this.db.select({ code: GA.account_code, name: GA.account_name }).from(GA).where(eq(GA.gl_account_id, id)).limit(1);
+      const [a] = await this.db
+        .select({ code: GA.account_code, name: GA.account_name })
+        .from(GA)
+        .where(eq(GA.gl_account_id, id))
+        .limit(1);
       return a ?? { code: id, name: '' };
     };
     const inPeriod = (d: string) => d >= dateFrom && d <= dateTo;
-    const sum = (id: string, fn: (g: (typeof gl)[number]) => number) => gl.filter((g) => g.account_id === id).reduce((n, g) => n + fn(g), 0);
+    const sum = (id: string, fn: (g: (typeof gl)[number]) => number) =>
+      gl.filter((g) => g.account_id === id).reduce((n, g) => n + fn(g), 0);
 
     const tie: TieOutRow[] = [];
-    for (const id of new Set(runRows.map((r) => r.expense_gl).filter((x): x is string => !!x))) {
-      const ledger = runRows.filter((r) => r.expense_gl === id && r.event === 'AMORTIZATION' && inPeriod(r.posting_date)).reduce((n, r) => n - (Number(r.amount) || 0), 0);
-      const glAmount = sum(id, (g) => (g.source === 'BIO_COSTING_RUN' && inPeriod(g.posting_date) ? Number(g.debit) - Number(g.credit) : 0));
-      tie.push(tieOutRow('AMORTISATION_EXPENSE', await nameOf(id), 'PERIOD', ledger, glAmount));
+    for (const id of new Set(
+      runRows.map((r) => r.expense_gl).filter((x): x is string => !!x),
+    )) {
+      const ledger = runRows
+        .filter(
+          (r) =>
+            r.expense_gl === id &&
+            r.event === 'AMORTIZATION' &&
+            inPeriod(r.posting_date),
+        )
+        .reduce((n, r) => n - (Number(r.amount) || 0), 0);
+      const glAmount = sum(id, (g) =>
+        g.source === 'BIO_COSTING_RUN' && inPeriod(g.posting_date)
+          ? Number(g.debit) - Number(g.credit)
+          : 0,
+      );
+      tie.push(
+        tieOutRow(
+          'AMORTISATION_EXPENSE',
+          await nameOf(id),
+          'PERIOD',
+          ledger,
+          glAmount,
+        ),
+      );
     }
-    for (const id of new Set(runRows.map((r) => r.accum_gl).filter((x): x is string => !!x))) {
+    for (const id of new Set(
+      runRows.map((r) => r.accum_gl).filter((x): x is string => !!x),
+    )) {
       // What the accumulated account should hold: everything the runs have amortised, except for animals that have died (their amortisation is cleared at death).
-      const ledger = runRows.filter((r) => r.accum_gl === id && r.event === 'AMORTIZATION' && !Number(r.died)).reduce((n, r) => n - (Number(r.amount) || 0), 0);
+      const ledger = runRows
+        .filter(
+          (r) =>
+            r.accum_gl === id && r.event === 'AMORTIZATION' && !Number(r.died),
+        )
+        .reduce((n, r) => n - (Number(r.amount) || 0), 0);
       const glAmount = sum(id, (g) => Number(g.credit) - Number(g.debit));
-      tie.push(tieOutRow('ACCUMULATED_AMORTISATION', await nameOf(id), 'TO_DATE', ledger, glAmount));
+      tie.push(
+        tieOutRow(
+          'ACCUMULATED_AMORTISATION',
+          await nameOf(id),
+          'TO_DATE',
+          ledger,
+          glAmount,
+        ),
+      );
     }
     // An item that splits gain from loss (COA: FV Gain / FV Loss) ties out over the pair: gains are credited to one, losses debited to the other.
     const fvPairs = new Map<string, { gain: string; loss: string | null }>();
-    for (const r of runRows) if (r.fv_gl) fvPairs.set(`${r.fv_gl}|${r.fv_loss_gl ?? ''}`, { gain: r.fv_gl, loss: r.fv_loss_gl && r.fv_loss_gl !== r.fv_gl ? r.fv_loss_gl : null });
+    for (const r of runRows)
+      if (r.fv_gl)
+        fvPairs.set(`${r.fv_gl}|${r.fv_loss_gl ?? ''}`, {
+          gain: r.fv_gl,
+          loss: r.fv_loss_gl && r.fv_loss_gl !== r.fv_gl ? r.fv_loss_gl : null,
+        });
     for (const [key, pair] of fvPairs) {
-      const ledger = runRows.filter((r) => `${r.fv_gl}|${r.fv_loss_gl ?? ''}` === key && r.event === 'FAIR_VALUE_ADJMT' && inPeriod(r.posting_date)).reduce((n, r) => n + (Number(r.amount) || 0), 0);
-      const net = (id: string) => sum(id, (g) => (g.source === 'BIO_COSTING_RUN' && inPeriod(g.posting_date) ? Number(g.credit) - Number(g.debit) : 0));
+      const ledger = runRows
+        .filter(
+          (r) =>
+            `${r.fv_gl}|${r.fv_loss_gl ?? ''}` === key &&
+            r.event === 'FAIR_VALUE_ADJMT' &&
+            inPeriod(r.posting_date),
+        )
+        .reduce((n, r) => n + (Number(r.amount) || 0), 0);
+      const net = (id: string) =>
+        sum(id, (g) =>
+          g.source === 'BIO_COSTING_RUN' && inPeriod(g.posting_date)
+            ? Number(g.credit) - Number(g.debit)
+            : 0,
+        );
       const glAmount = net(pair.gain) + (pair.loss ? net(pair.loss) : 0);
       const gainName = await nameOf(pair.gain);
-      const name = pair.loss ? { code: `${gainName.code} / ${(await nameOf(pair.loss)).code}`, name: `${gainName.name} / ${(await nameOf(pair.loss)).name}` } : gainName;
-      tie.push(tieOutRow('FAIR_VALUE_GAIN_LOSS', name, 'PERIOD', ledger, glAmount));
+      const name = pair.loss
+        ? {
+            code: `${gainName.code} / ${(await nameOf(pair.loss)).code}`,
+            name: `${gainName.name} / ${(await nameOf(pair.loss)).name}`,
+          }
+        : gainName;
+      tie.push(
+        tieOutRow('FAIR_VALUE_GAIN_LOSS', name, 'PERIOD', ledger, glAmount),
+      );
     }
-    return { byProfile, costingTieOut: { available: true, reason: null, rows: tie } };
+    return {
+      byProfile,
+      costingTieOut: { available: true, reason: null, rows: tie },
+    };
   }
 
-  async getPiggeryHerdAnalytics(tenantId: string, queryCompanyId: string, batchId?: string) {
+  async getPiggeryHerdAnalytics(
+    tenantId: string,
+    queryCompanyId: string,
+    batchId?: string,
+  ) {
     const scope = farmScope(this.cls);
     const companyId = this.resolveCompanyId(scope, queryCompanyId);
 
@@ -533,7 +800,8 @@ export class FinancialReportsService {
       eq(schema.animalRegister.company_id, companyId),
       ...animalScopeConditions(scope),
     ];
-    if (batchId) conditions.push(eq(schema.animalRegister.current_batch_id, batchId));
+    if (batchId)
+      conditions.push(eq(schema.animalRegister.current_batch_id, batchId));
 
     const animals = await this.db
       .select({
@@ -542,8 +810,14 @@ export class FinancialReportsService {
         stage: schema.stageMaster,
       })
       .from(schema.animalRegister)
-      .leftJoin(schema.breedMaster, eq(schema.animalRegister.breed_id, schema.breedMaster.breed_id))
-      .leftJoin(schema.stageMaster, eq(schema.animalRegister.current_stage_id, schema.stageMaster.stage_id))
+      .leftJoin(
+        schema.breedMaster,
+        eq(schema.animalRegister.breed_id, schema.breedMaster.breed_id),
+      )
+      .leftJoin(
+        schema.stageMaster,
+        eq(schema.animalRegister.current_stage_id, schema.stageMaster.stage_id),
+      )
       .where(and(...conditions));
 
     const activeAnimals = animals.filter((a) => a.animal.is_active);
@@ -551,8 +825,12 @@ export class FinancialReportsService {
 
     const totalHeadcount = activeAnimals.length;
     const totalBookValue = activeAnimals.reduce(
-      (sum, a) => sum + (Number(a.animal.book_value) || Number(a.animal.total_opening_asset_value) || 0),
-      0
+      (sum, a) =>
+        sum +
+        (Number(a.animal.book_value) ||
+          Number(a.animal.total_opening_asset_value) ||
+          0),
+      0,
     );
 
     const genderCounts: Record<string, number> = { Female: 0, Male: 0 };
@@ -567,17 +845,20 @@ export class FinancialReportsService {
       typeCounts[type] = (typeCounts[type] || 0) + 1;
     }
 
-    const stageCounts: Record<string, { stage_name: string; count: number }> = {};
+    const stageCounts: Record<string, { stage_name: string; count: number }> =
+      {};
     for (const a of activeAnimals) {
       const stageKey = a.animal.current_stage_id || 'UNASSIGNED';
-      const stageName = a.stage?.stage_name || a.animal.current_stage_id || 'Unassigned';
+      const stageName =
+        a.stage?.stage_name || a.animal.current_stage_id || 'Unassigned';
       if (!stageCounts[stageKey]) {
         stageCounts[stageKey] = { stage_name: stageName, count: 0 };
       }
       stageCounts[stageKey].count++;
     }
 
-    const breedCounts: Record<string, { breed_name: string; count: number }> = {};
+    const breedCounts: Record<string, { breed_name: string; count: number }> =
+      {};
     for (const a of activeAnimals) {
       const breedKey = a.animal.breed_id;
       const breedName = a.breed?.breed_name || 'Unknown Breed';
@@ -610,9 +891,18 @@ export class FinancialReportsService {
       }
     }
 
-    const totalPigletsBornLive = animals.reduce((sum, a) => sum + (a.animal.total_piglets_born_live || 0), 0);
-    const totalPigletsWeaned = animals.reduce((sum, a) => sum + (a.animal.total_piglets_weaned || 0), 0);
-    const weaningRate = totalPigletsBornLive > 0 ? (totalPigletsWeaned / totalPigletsBornLive) * 100 : 0;
+    const totalPigletsBornLive = animals.reduce(
+      (sum, a) => sum + (a.animal.total_piglets_born_live || 0),
+      0,
+    );
+    const totalPigletsWeaned = animals.reduce(
+      (sum, a) => sum + (a.animal.total_piglets_weaned || 0),
+      0,
+    );
+    const weaningRate =
+      totalPigletsBornLive > 0
+        ? (totalPigletsWeaned / totalPigletsBornLive) * 100
+        : 0;
 
     const disposalBreakdown: Record<string, number> = {};
     let totalGainLoss = 0;
@@ -643,7 +933,11 @@ export class FinancialReportsService {
     };
   }
 
-  async getBatchCostVarianceReport(tenantId: string, queryCompanyId: string, batchId?: string) {
+  async getBatchCostVarianceReport(
+    tenantId: string,
+    queryCompanyId: string,
+    batchId?: string,
+  ) {
     const scope = farmScope(this.cls);
     const companyId = this.resolveCompanyId(scope, queryCompanyId);
 
@@ -669,19 +963,25 @@ export class FinancialReportsService {
         batch: schema.batchHeader,
       })
       .from(schema.batchCostVariance)
-      .innerJoin(schema.batchHeader, eq(schema.batchCostVariance.batch_id, schema.batchHeader.batch_id))
+      .innerJoin(
+        schema.batchHeader,
+        eq(schema.batchCostVariance.batch_id, schema.batchHeader.batch_id),
+      )
       .where(and(...conditions))
       .orderBy(schema.batchCostVariance.created_at);
 
-    const byBatch = new Map<string, {
-      batch: typeof schema.batchHeader.$inferSelect;
-      priceVariance: number;
-      usageVariance: number;
-      outputVariance: number;
-      overheadVariance: number;
-      totalVariance: number;
-      lastRecordedAt: string;
-    }>();
+    const byBatch = new Map<
+      string,
+      {
+        batch: typeof schema.batchHeader.$inferSelect;
+        priceVariance: number;
+        usageVariance: number;
+        outputVariance: number;
+        overheadVariance: number;
+        totalVariance: number;
+        lastRecordedAt: string;
+      }
+    >();
 
     for (const { variance, batch } of rows) {
       let entry = byBatch.get(batch.batch_id);
@@ -705,13 +1005,22 @@ export class FinancialReportsService {
       // from these mixed units.
       const amount = Number(variance.variance_amount) || 0;
       entry.totalVariance += amount;
-      if (variance.created_at > entry.lastRecordedAt) entry.lastRecordedAt = variance.created_at;
+      if (variance.created_at > entry.lastRecordedAt)
+        entry.lastRecordedAt = variance.created_at;
 
       switch (variance.variance_type) {
-        case 'PRICE': entry.priceVariance += amount; break;
-        case 'USAGE': entry.usageVariance += amount; break;
-        case 'OUTPUT': entry.outputVariance += amount; break;
-        case 'OVERHEAD': entry.overheadVariance += amount; break;
+        case 'PRICE':
+          entry.priceVariance += amount;
+          break;
+        case 'USAGE':
+          entry.usageVariance += amount;
+          break;
+        case 'OUTPUT':
+          entry.outputVariance += amount;
+          break;
+        case 'OVERHEAD':
+          entry.overheadVariance += amount;
+          break;
       }
     }
 
@@ -720,7 +1029,8 @@ export class FinancialReportsService {
       // the standard cost is the actual cost net of what the variances explain.
       const actualCost = Number(entry.batch.total_cost) || 0;
       const standardCost = actualCost - entry.totalVariance;
-      const pct = standardCost > 0 ? (entry.totalVariance / standardCost) * 100 : 0;
+      const pct =
+        standardCost > 0 ? (entry.totalVariance / standardCost) * 100 : 0;
 
       return {
         batch_id: entry.batch.batch_id,

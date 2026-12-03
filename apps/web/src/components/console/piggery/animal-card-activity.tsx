@@ -148,7 +148,10 @@ export function DeathRecord({ activity }: { activity: Row | null }) {
     ['Cause of death', dash(m.cause_of_death)],
     ['Post-mortem findings', dash(m.post_mortem_notes)],
     ['Weight at death', m.weight_kg != null ? `${m.weight_kg} kg` : NA],
-    ['Book value at death', m.book_value_at_death != null ? money(m.book_value_at_death) : NA],
+    [
+      'Book value at death',
+      m.book_value_at_death != null ? money(m.book_value_at_death) : NA,
+    ],
     ['Disposal destination', dash(m.disposal_method)],
     ['Pen', dash(m.pen)],
     ['Remarks', dash(m.remarks)],
@@ -303,8 +306,7 @@ export function ParityExpense({
             {data?.costing_start_date
               ? `Feed and overhead before ${day(data.costing_start_date)} (her costing start date) went into her book value; from it, and every amortisation charge, they are expensed.`
               : 'She has no costing start date, so her feed and overhead went into her book value.'}
-            {onlyGilt &&
-              ' She has not been served yet, so all of it is in P0.'}
+            {onlyGilt && ' She has not been served yet, so all of it is in P0.'}
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -314,7 +316,9 @@ export function ParityExpense({
                   <th className={th}>Window</th>
                   <th className={`${th} text-right`}>Days</th>
                   <th className={`${th} text-right`}>Feed</th>
-                  <th className={`${th} text-right`}>Medicine, Semen & Other</th>
+                  <th className={`${th} text-right`}>
+                    Medicine, Semen & Other
+                  </th>
                   <th className={`${th} text-right`}>Overhead</th>
                   <th className={`${th} text-right`}>Amortisation</th>
                   <th className={`${th} text-right`}>Total</th>
@@ -351,7 +355,9 @@ export function ParityExpense({
                     <td className={cell}>{money(r.other_consumption)}</td>
                     <td className={cell}>{money(r.overhead)}</td>
                     <td className={cell}>{money(r.amortisation)}</td>
-                    <td className={`${cell} font-bold text-[var(--text-primary)]`}>
+                    <td
+                      className={`${cell} font-bold text-[var(--text-primary)]`}
+                    >
                       {money(r.total)}
                     </td>
                     <td className={cell}>{money(r.capitalised)}</td>

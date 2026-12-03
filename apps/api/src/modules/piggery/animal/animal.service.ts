@@ -1,6 +1,9 @@
 import { withTenantTransaction } from '../../../common/tenant-transaction';
 import { masterScopeConditions } from '../../../common/master-data-scope';
-import { assertDeathNotes, assertDeathWeight } from '../../production/batch/mortality.rules';
+import {
+  assertDeathNotes,
+  assertDeathWeight,
+} from '../../production/batch/mortality.rules';
 import {
   farmScope,
   animalScopeConditions,
@@ -21,7 +24,17 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { eq, and, or, like, desc, sql, isNull, inArray, gte } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  or,
+  like,
+  desc,
+  sql,
+  isNull,
+  inArray,
+  gte,
+} from 'drizzle-orm';
 import { aliasedTable } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { ClsService } from 'nestjs-cls';
@@ -1217,7 +1230,10 @@ export class AnimalService {
         schema.batchHeader,
         eq(schema.animalRegister.current_batch_id, schema.batchHeader.batch_id),
       )
-      .leftJoin(pen, eq(schema.animalRegister.current_location_id, pen.location_id))
+      .leftJoin(
+        pen,
+        eq(schema.animalRegister.current_location_id, pen.location_id),
+      )
       .leftJoin(farm, eq(pen.farm_id, farm.location_id))
       .where(
         and(
@@ -1683,7 +1699,9 @@ export class AnimalService {
       // TDD row 11: "Culled breeding animal: FA to Inventory conversion in NAVFarm first. Finance approval required." A conversion is the only way a
       // costed breeding animal is culled, and the only caller of CONVERTED (FaConversionService, after Finance has approved).
       if (dto.disposal_type === 'CONVERTED' && !opts?.conversion) {
-        throw new BadRequestException('An animal becomes inventory only through an approved FA to Inventory Conversion.');
+        throw new BadRequestException(
+          'An animal becomes inventory only through an approved FA to Inventory Conversion.',
+        );
       }
       if (dto.disposal_type === 'CULLED' && animal.costing_start_date) {
         throw new BadRequestException(
@@ -1766,7 +1784,8 @@ export class AnimalService {
       }
 
       // TDD row 10: the weight at death is mandatory for a costed breeding asset, whichever way the death is posted.
-      if (dto.disposal_type === 'DIED') assertDeathWeight(animal, dto.exit_weight_kg);
+      if (dto.disposal_type === 'DIED')
+        assertDeathWeight(animal, dto.exit_weight_kg);
 
       // A death inside an ACTIVE batch is the batch's mortality posting — the same
       // one data entry and the Mortality panel use — so the batch count, cost
@@ -1789,7 +1808,10 @@ export class AnimalService {
               uom: 'HEAD',
               animal_id: id,
               remarks: dto.notes,
-              mortality_detail: { reason_id: dto.disposal_reason_id, weight_kg: dto.exit_weight_kg },
+              mortality_detail: {
+                reason_id: dto.disposal_reason_id,
+                weight_kg: dto.exit_weight_kg,
+              },
             } as any,
             tenantId,
             userPayload,
@@ -1877,7 +1899,9 @@ export class AnimalService {
         exit_weight_kg:
           dto.exit_weight_kg != null ? String(dto.exit_weight_kg) : null,
         disposal_destination: dto.disposal_destination?.trim() || null,
-        ...(dto.disposal_type === 'DIED' && bookValue != null ? { book_value_at_death: String(bookValue) } : {}),
+        ...(dto.disposal_type === 'DIED' && bookValue != null
+          ? { book_value_at_death: String(bookValue) }
+          : {}),
         ...(dto.disposal_type === 'CULLED'
           ? {
               out_of_production_date: outOfProductionDate,
@@ -2043,9 +2067,14 @@ export class AnimalService {
     userPayload?: { userId?: string },
   ) {
     const how = dto.disposal_type;
-    const sells = how === 'SOLD' || how === 'CULLED' || how === 'SLAUGHTERED' || how === 'CONVERTED';
+    const sells =
+      how === 'SOLD' ||
+      how === 'CULLED' ||
+      how === 'SLAUGHTERED' ||
+      how === 'CONVERTED';
     // What comes in against the asset: for a sale, a receivable; for a conversion, the animal as inventory at her market value.
-    const proceedsType = how === 'CONVERTED' ? 'BIO_FA_CONVERSION' : 'BIO_SALE_PROCEEDS';
+    const proceedsType =
+      how === 'CONVERTED' ? 'BIO_FA_CONVERSION' : 'BIO_SALE_PROCEEDS';
     if (!sells && how !== 'DIED') return;
     const book = Math.max(0, bookValue ?? 0);
     const proceeds = sells ? Math.max(0, Number(dto.disposal_value ?? 0)) : 0;
@@ -2057,10 +2086,7 @@ export class AnimalService {
         ? 'BIO_MORTALITY_MATURE'
         : 'BIO_MORTALITY_PREMATURE';
     const needed = sells
-      ? [
-          'BIO_DISPOSAL_SOLD',
-          ...(proceeds >= 0.005 ? [proceedsType] : []),
-        ]
+      ? ['BIO_DISPOSAL_SOLD', ...(proceeds >= 0.005 ? [proceedsType] : [])]
       : [mortalityType];
     for (const type of needed) {
       if (
@@ -2125,7 +2151,9 @@ export class AnimalService {
       await post(
         proceedsType,
         proceeds,
-        how === 'CONVERTED' ? 'Converted to inventory at market value' : `Sale proceeds (${how.toLowerCase()})`,
+        how === 'CONVERTED'
+          ? 'Converted to inventory at market value'
+          : `Sale proceeds (${how.toLowerCase()})`,
         false,
         'CREDIT',
       );
@@ -2723,7 +2751,13 @@ export class AnimalService {
 
     const withJournals = await this.withPostingContext(
       animal,
-      await this.withConsumedItems(animal, await this.withJournals([...entries, ...(await this.expensedPostings(animal))])),
+      await this.withConsumedItems(
+        animal,
+        await this.withJournals([
+          ...entries,
+          ...(await this.expensedPostings(animal)),
+        ]),
+      ),
     );
     if (!animal.disposal_reason_id) return withJournals;
 
@@ -2753,33 +2787,67 @@ export class AnimalService {
    * Each posting with her parity and the stage she was in on its date (`parity_number`, `stage_code`, `stage_name`), so the ledger and its file say
    * which litter and which stage a cost belongs to. The rule is in animal-parity-expense.ts; a male has no parity.
    */
-  private async withPostingContext<T extends { posting_date: unknown }>(animal: { animal_id: string }, entries: T[]) {
-    const context = await loadPostingContext(this.db, [animal.animal_id], new Date().toISOString().slice(0, 10));
-    return entries.map((entry) => ({ ...entry, ...context.tag(animal.animal_id, entry.posting_date) }));
+  private async withPostingContext<T extends { posting_date: unknown }>(
+    animal: { animal_id: string },
+    entries: T[],
+  ) {
+    const context = await loadPostingContext(
+      this.db,
+      [animal.animal_id],
+      new Date().toISOString().slice(0, 10),
+    );
+    return entries.map((entry) => ({
+      ...entry,
+      ...context.tag(animal.animal_id, entry.posting_date),
+    }));
   }
 
   /**
    * The item a capitalised feed row consumed, as the expensed rows carry it from their batch transaction. Such a row stores the consumed item in
    * `bio_asset_item_id` and no unit, so the file left Item and UOM blank on every capitalised feed row; they are read from the item here.
    */
-  private async withConsumedItems<T extends { bio_asset_item_id: string; item_code?: string | null; uom?: string | null; transaction_type?: string | null; expensed?: boolean }>(
-    animal: { item_id: string },
-    entries: T[],
-  ) {
-    const consumed = (e: T) => !e.expensed && e.transaction_type === 'CONSUMPTION' && !e.item_code && e.bio_asset_item_id && e.bio_asset_item_id !== animal.item_id;
-    const itemIds = [...new Set(entries.filter(consumed).map((e) => e.bio_asset_item_id))];
+  private async withConsumedItems<
+    T extends {
+      bio_asset_item_id: string;
+      item_code?: string | null;
+      uom?: string | null;
+      transaction_type?: string | null;
+      expensed?: boolean;
+    },
+  >(animal: { item_id: string }, entries: T[]) {
+    const consumed = (e: T) =>
+      !e.expensed &&
+      e.transaction_type === 'CONSUMPTION' &&
+      !e.item_code &&
+      e.bio_asset_item_id &&
+      e.bio_asset_item_id !== animal.item_id;
+    const itemIds = [
+      ...new Set(entries.filter(consumed).map((e) => e.bio_asset_item_id)),
+    ];
     if (itemIds.length === 0) return entries;
     const items = new Map(
       (
         await this.db
-          .select({ item_id: schema.itemMaster.item_id, item_code: schema.itemMaster.item_code, item_name: schema.itemMaster.item_name, uom: schema.itemMaster.uom_primary })
+          .select({
+            item_id: schema.itemMaster.item_id,
+            item_code: schema.itemMaster.item_code,
+            item_name: schema.itemMaster.item_name,
+            uom: schema.itemMaster.uom_primary,
+          })
           .from(schema.itemMaster)
           .where(inArray(schema.itemMaster.item_id, itemIds))
       ).map((i) => [i.item_id, i]),
     );
     return entries.map((e) => {
       const item = consumed(e) ? items.get(e.bio_asset_item_id) : undefined;
-      return item ? { ...e, item_code: item.item_code, item_name: item.item_name, uom: e.uom || item.uom } : e;
+      return item
+        ? {
+            ...e,
+            item_code: item.item_code,
+            item_name: item.item_name,
+            uom: e.uom || item.uom,
+          }
+        : e;
     });
   }
 
@@ -2788,7 +2856,11 @@ export class AnimalService {
    * postings on her all the same, each with its journal. Shown beside the ledger rows, marked `expensed`, and left out of her net. Read from the batch's transactions,
    * reversed ones left out.
    */
-  private async expensedPostings(animal: { animal_id: string; item_id: string; costing_start_date?: unknown }) {
+  private async expensedPostings(animal: {
+    animal_id: string;
+    item_id: string;
+    costing_start_date?: unknown;
+  }) {
     if (!animal.costing_start_date) return [];
     const T = schema.batchTransaction;
     const rows = await this.db
@@ -2805,14 +2877,20 @@ export class AnimalService {
         batch_no: schema.batchHeader.batch_no,
       })
       .from(T)
-      .innerJoin(schema.batchHeader, eq(schema.batchHeader.batch_id, T.batch_id))
+      .innerJoin(
+        schema.batchHeader,
+        eq(schema.batchHeader.batch_id, T.batch_id),
+      )
       .leftJoin(schema.itemMaster, eq(schema.itemMaster.item_id, T.item_id))
       .where(
         and(
           eq(T.animal_id, animal.animal_id),
           isNull(T.reversed_at),
           inArray(T.transaction_type, ['CONSUMPTION', 'OVERHEAD']),
-          gte(T.transaction_date, String(animal.costing_start_date).slice(0, 10)),
+          gte(
+            T.transaction_date,
+            String(animal.costing_start_date).slice(0, 10),
+          ),
         ),
       )
       .orderBy(T.transaction_date);
@@ -2824,7 +2902,8 @@ export class AnimalService {
       document_no: r.batch_no,
       run_id: null as string | null,
       bio_asset_item_id: animal.item_id,
-      event: r.type === 'OVERHEAD' ? 'EXPENSED_OVERHEAD' : 'EXPENSED_CONSUMPTION',
+      event:
+        r.type === 'OVERHEAD' ? 'EXPENSED_OVERHEAD' : 'EXPENSED_CONSUMPTION',
       expensed: true,
       quantity: r.quantity,
       uom: r.uom,
@@ -2836,27 +2915,53 @@ export class AnimalService {
   }
 
   /** Each ledger row with the journal it was posted with (`journal_id`, `journal_no`), or nulls where no journal was written. */
-  private async withJournals<T extends { entry_id: string; document_no: string | null; run_id: string | null; posting_date: unknown; cost_amount: unknown; bio_asset_item_id: string; event?: string | null; batch_no?: string | null }>(
-    entries: T[],
-  ) {
-    const runIds = [...new Set(entries.map((e) => e.run_id).filter((v): v is string => !!v))];
+  private async withJournals<
+    T extends {
+      entry_id: string;
+      document_no: string | null;
+      run_id: string | null;
+      posting_date: unknown;
+      cost_amount: unknown;
+      bio_asset_item_id: string;
+      event?: string | null;
+      batch_no?: string | null;
+    },
+  >(entries: T[]) {
+    const runIds = [
+      ...new Set(entries.map((e) => e.run_id).filter((v): v is string => !!v)),
+    ];
     const runNos = new Map<string, string>(
       runIds.length
         ? (
             await this.db
-              .select({ run_id: schema.bioCostingRun.run_id, run_no: schema.bioCostingRun.run_no })
+              .select({
+                run_id: schema.bioCostingRun.run_id,
+                run_no: schema.bioCostingRun.run_no,
+              })
               .from(schema.bioCostingRun)
               .where(inArray(schema.bioCostingRun.run_id, runIds))
           ).map((r) => [r.run_id, r.run_no] as [string, string])
         : [],
     );
     // A death row names the animal; its journal names the batch, so the batch is looked up too.
-    const documents = [...new Set([
-      ...entries.filter((e) => !e.run_id).map((e) => e.document_no),
-      ...entries.filter((e) => e.event === 'MORTALITY').map((e) => e.batch_no),
-      ...runNos.values(),
-    ].filter((v): v is string => !!v))];
-    if (documents.length === 0) return entries.map((e) => ({ ...e, journal_id: null as string | null, journal_no: null as string | null, ...postingAccounts(e, [], null) }));
+    const documents = [
+      ...new Set(
+        [
+          ...entries.filter((e) => !e.run_id).map((e) => e.document_no),
+          ...entries
+            .filter((e) => e.event === 'MORTALITY')
+            .map((e) => e.batch_no),
+          ...runNos.values(),
+        ].filter((v): v is string => !!v),
+      ),
+    ];
+    if (documents.length === 0)
+      return entries.map((e) => ({
+        ...e,
+        journal_id: null as string | null,
+        journal_no: null as string | null,
+        ...postingAccounts(e, [], null),
+      }));
 
     const journals = await this.db
       .select({
@@ -2867,7 +2972,12 @@ export class AnimalService {
         description: schema.journalHeader.description,
       })
       .from(schema.journalHeader)
-      .where(and(inArray(schema.journalHeader.source_document_no, documents), isNull(schema.journalHeader.deleted_at)));
+      .where(
+        and(
+          inArray(schema.journalHeader.source_document_no, documents),
+          isNull(schema.journalHeader.deleted_at),
+        ),
+      );
     const lines = journals.length
       ? await this.db
           .select({
@@ -2879,13 +2989,27 @@ export class AnimalService {
             account_name: schema.glAccountMaster.account_name,
           })
           .from(schema.journalLine)
-          .leftJoin(schema.glAccountMaster, eq(schema.glAccountMaster.gl_account_id, schema.journalLine.gl_account_id))
-          .where(inArray(schema.journalLine.journal_id, journals.map((j) => j.journal_id)))
+          .leftJoin(
+            schema.glAccountMaster,
+            eq(
+              schema.glAccountMaster.gl_account_id,
+              schema.journalLine.gl_account_id,
+            ),
+          )
+          .where(
+            inArray(
+              schema.journalLine.journal_id,
+              journals.map((j) => j.journal_id),
+            ),
+          )
       : [];
     const itemIds = [...new Set(entries.map((e) => e.bio_asset_item_id))];
     const accounts = itemIds.length
       ? await this.db
-          .select({ item_id: schema.itemMaster.item_id, gl_id: schema.itemMaster.bio_acquisition_gl_id })
+          .select({
+            item_id: schema.itemMaster.item_id,
+            gl_id: schema.itemMaster.bio_acquisition_gl_id,
+          })
           .from(schema.itemMaster)
           .where(inArray(schema.itemMaster.item_id, itemIds))
       : [];
@@ -2893,7 +3017,12 @@ export class AnimalService {
       entries,
       journals.map((j) => ({
         ...j,
-        debits: lines.filter((l) => l.journal_id === j.journal_id && Number(l.debit) > 0).map((l) => ({ gl_account_id: l.gl_account_id, amount: Number(l.debit) })),
+        debits: lines
+          .filter((l) => l.journal_id === j.journal_id && Number(l.debit) > 0)
+          .map((l) => ({
+            gl_account_id: l.gl_account_id,
+            amount: Number(l.debit),
+          })),
       })),
       runNos,
       new Map(accounts.map((a) => [a.item_id, a.gl_id])),
@@ -2905,9 +3034,24 @@ export class AnimalService {
       const journalLines = link
         ? lines
             .filter((l) => l.journal_id === link.journal_id)
-            .map((l) => ({ gl_account_id: l.gl_account_id, account_code: l.account_code, account_name: l.account_name, debit: Number(l.debit) || 0, credit: Number(l.credit) || 0 }))
+            .map((l) => ({
+              gl_account_id: l.gl_account_id,
+              account_code: l.account_code,
+              account_name: l.account_name,
+              debit: Number(l.debit) || 0,
+              credit: Number(l.credit) || 0,
+            }))
         : [];
-      return { ...e, journal_id: link?.journal_id ?? null, journal_no: link?.journal_no ?? null, ...postingAccounts(e, journalLines, ownAccount.get(e.bio_asset_item_id)) };
+      return {
+        ...e,
+        journal_id: link?.journal_id ?? null,
+        journal_no: link?.journal_no ?? null,
+        ...postingAccounts(
+          e,
+          journalLines,
+          ownAccount.get(e.bio_asset_item_id),
+        ),
+      };
     });
   }
 
@@ -2960,10 +3104,17 @@ export class AnimalService {
    * Before 10 Nov 2026 there was no way to do this: the stage route, an edit of the animal and a batch transfer to the
    * same batch all refused a location change.
    */
-  async moveLocation(dto: MoveAnimalLocationDto, tenantId: string, userPayload?: any) {
+  async moveLocation(
+    dto: MoveAnimalLocationDto,
+    tenantId: string,
+    userPayload?: any,
+  ) {
     const today = toMysqlTimestamp().slice(0, 10);
     const moveDate = dto.move_date?.slice(0, 10) ?? today;
-    if (moveDate > today) throw new BadRequestException(`A move cannot be dated in the future (${moveDate}).`);
+    if (moveDate > today)
+      throw new BadRequestException(
+        `A move cannot be dated in the future (${moveDate}).`,
+      );
     const ids = [...new Set(dto.animal_ids)];
 
     return withTenantTransaction(this.cls, async () => {
@@ -2971,22 +3122,56 @@ export class AnimalService {
       const animals = await this.db
         .select()
         .from(A)
-        .where(and(eq(A.tenant_id, tenantId), inArray(A.animal_id, ids), ...animalScopeConditions(farmScope(this.cls))))
+        .where(
+          and(
+            eq(A.tenant_id, tenantId),
+            inArray(A.animal_id, ids),
+            ...animalScopeConditions(farmScope(this.cls)),
+          ),
+        )
         .for('update');
-      if (animals.length !== ids.length) throw new NotFoundException(`${ids.length - animals.length} of the animals were not found.`);
-      const gone = animals.filter((a) => !a.is_active || ['DEAD', 'SOLD', 'CULLED', 'SLAUGHTERED', 'CONVERTED_INV'].includes(a.status));
-      if (gone.length) throw new BadRequestException(`${gone.map((a) => a.animal_code).join(', ')} ${gone.length === 1 ? 'has' : 'have'} left the herd and cannot be moved.`);
+      if (animals.length !== ids.length)
+        throw new NotFoundException(
+          `${ids.length - animals.length} of the animals were not found.`,
+        );
+      const gone = animals.filter(
+        (a) =>
+          !a.is_active ||
+          ['DEAD', 'SOLD', 'CULLED', 'SLAUGHTERED', 'CONVERTED_INV'].includes(
+            a.status,
+          ),
+      );
+      if (gone.length)
+        throw new BadRequestException(
+          `${gone.map((a) => a.animal_code).join(', ')} ${gone.length === 1 ? 'has' : 'have'} left the herd and cannot be moved.`,
+        );
       // A restricted user moves animals only to a location of the farm in scope.
-      await assertLocationOnActiveFarm(this.db, farmScope(this.cls), dto.to_location_id, 'Location');
+      await assertLocationOnActiveFarm(
+        this.db,
+        farmScope(this.cls),
+        dto.to_location_id,
+        'Location',
+      );
 
-      const batchIds = [...new Set(animals.map((a) => a.current_batch_id).filter((id): id is string => !!id))];
+      const batchIds = [
+        ...new Set(
+          animals
+            .map((a) => a.current_batch_id)
+            .filter((id): id is string => !!id),
+        ),
+      ];
       const batches = batchIds.length
         ? await this.db
-            .select({ batch_id: schema.batchHeader.batch_id, farm_id: schema.batchHeader.farm_id })
+            .select({
+              batch_id: schema.batchHeader.batch_id,
+              farm_id: schema.batchHeader.farm_id,
+            })
             .from(schema.batchHeader)
             .where(inArray(schema.batchHeader.batch_id, batchIds))
         : [];
-      const farmOfBatch = new Map(batches.map((b) => [b.batch_id, b.farm_id] as const));
+      const farmOfBatch = new Map(
+        batches.map((b) => [b.batch_id, b.farm_id] as const),
+      );
       const places = await loadPlaces(this.db, [
         dto.to_location_id,
         ...animals.map((a) => a.current_location_id),
@@ -2995,23 +3180,37 @@ export class AnimalService {
       const target = places.get(dto.to_location_id) ?? null;
       const problems = animals
         .map((a) => {
-          const batchFarmId = a.current_batch_id ? (farmOfBatch.get(a.current_batch_id) ?? null) : null;
+          const batchFarmId = a.current_batch_id
+            ? (farmOfBatch.get(a.current_batch_id) ?? null)
+            : null;
           return checkLocationMove({
             animal_code: a.animal_code,
             company_id: a.company_id,
-            current: a.current_location_id ? (places.get(a.current_location_id) ?? null) : null,
-            batchFarm: batchFarmId ? { farm_id: batchFarmId, farm_code: places.get(batchFarmId)?.location_code ?? null } : null,
+            current: a.current_location_id
+              ? (places.get(a.current_location_id) ?? null)
+              : null,
+            batchFarm: batchFarmId
+              ? {
+                  farm_id: batchFarmId,
+                  farm_code: places.get(batchFarmId)?.location_code ?? null,
+                }
+              : null,
             target,
           });
         })
         .filter((p): p is string => !!p);
-      if (problems.length) throw new BadRequestException([...new Set(problems)].join(' '));
+      if (problems.length)
+        throw new BadRequestException([...new Set(problems)].join(' '));
 
       const stamp = toMysqlTimestamp();
       for (const a of animals) {
         await this.db
           .update(A)
-          .set({ current_location_id: dto.to_location_id, updated_by: userPayload?.userId ?? null, updated_at: stamp })
+          .set({
+            current_location_id: dto.to_location_id,
+            updated_by: userPayload?.userId ?? null,
+            updated_at: stamp,
+          })
           .where(eq(A.animal_id, a.animal_id));
         await this.movementLog.record({
           tenantId,
@@ -3037,10 +3236,19 @@ export class AnimalService {
           entityName: 'animal_register',
           entityId: a.animal_id,
           oldValues: { current_location_id: a.current_location_id },
-          newValues: { current_location_id: dto.to_location_id, move_date: moveDate, reason: dto.reason ?? null },
+          newValues: {
+            current_location_id: dto.to_location_id,
+            move_date: moveDate,
+            reason: dto.reason ?? null,
+          },
         });
       }
-      return { moved: animals.length, to_location_id: dto.to_location_id, to_location_code: target?.location_code ?? null, move_date: moveDate };
+      return {
+        moved: animals.length,
+        to_location_id: dto.to_location_id,
+        to_location_code: target?.location_code ?? null,
+        move_date: moveDate,
+      };
     });
   }
 

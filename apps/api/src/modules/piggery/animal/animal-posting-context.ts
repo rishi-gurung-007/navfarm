@@ -1,7 +1,14 @@
 import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import * as schema from '../../../core/database/schema';
-import { parityLabel, parityOn, parityWindows, type ParityFacts, type ParityHistory, type ParityWindow } from './animal-parity-expense';
+import {
+  parityLabel,
+  parityOn,
+  parityWindows,
+  type ParityFacts,
+  type ParityHistory,
+  type ParityWindow,
+} from './animal-parity-expense';
 
 /**
  * What a posting on an animal says about her on its date: her parity (see animal-parity-expense.ts for the rule) and the stage she was in. Read
@@ -27,7 +34,8 @@ const CHUNK = 500;
 
 function chunks<T>(items: T[]): T[][] {
   const out: T[][] = [];
-  for (let i = 0; i < items.length; i += CHUNK) out.push(items.slice(i, i + CHUNK));
+  for (let i = 0; i < items.length; i += CHUNK)
+    out.push(items.slice(i, i + CHUNK));
   return out;
 }
 
@@ -59,7 +67,8 @@ export class PostingContext {
   ) {}
 
   tag(animalId: string | null | undefined, date: unknown): PostingTag {
-    if (!animalId) return { parity_number: null, stage_code: null, stage_name: null };
+    if (!animalId)
+      return { parity_number: null, stage_code: null, stage_name: null };
     const w = this.windows.get(animalId);
     const stage = stageOn(this.moves.get(animalId) ?? [], day(date));
     return {
@@ -70,7 +79,10 @@ export class PostingContext {
   }
 
   /** The parity and stage shared by every animal of an entry on its date (see sharedLabel). */
-  shared(animalIds: string[], date: unknown): { parity: string | null; stage: string | null } {
+  shared(
+    animalIds: string[],
+    date: unknown,
+  ): { parity: string | null; stage: string | null } {
     const tags = animalIds.map((id) => this.tag(id, date));
     return {
       parity: sharedLabel(tags.map((t) => parityLabel(t.parity_number))),
@@ -83,7 +95,10 @@ export class PostingContext {
  * Each female's parity history: every service on her (taken or not) with the farrowing it led to, the litters she came with and her registration
  * date. A farrowing with no service record has no mating date to start a parity from and is not read (none exist on 2 Dec 2026).
  */
-export async function loadParityHistories(db: MySql2Database<typeof schema>, animalIds: string[]): Promise<Map<string, ParityHistory>> {
+export async function loadParityHistories(
+  db: MySql2Database<typeof schema>,
+  animalIds: string[],
+): Promise<Map<string, ParityHistory>> {
   const out = new Map<string, ParityHistory>();
   const ids = [...new Set(animalIds.filter(Boolean))];
   for (const part of chunks(ids)) {
@@ -94,9 +109,19 @@ export async function loadParityHistories(db: MySql2Database<typeof schema>, ani
         entry_date: schema.animalRegister.entry_date,
       })
       .from(schema.animalRegister)
-      .where(and(inArray(schema.animalRegister.animal_id, part), eq(schema.animalRegister.gender, 'F')));
+      .where(
+        and(
+          inArray(schema.animalRegister.animal_id, part),
+          eq(schema.animalRegister.gender, 'F'),
+        ),
+      );
     if (females.length === 0) continue;
-    for (const f of females) out.set(f.animal_id, { services: [], priorParities: Number(f.parity_count ?? 0), registeredOn: f.entry_date ? day(f.entry_date) : null });
+    for (const f of females)
+      out.set(f.animal_id, {
+        services: [],
+        priorParities: Number(f.parity_count ?? 0),
+        registeredOn: f.entry_date ? day(f.entry_date) : null,
+      });
 
     const services = await db
       .select({
@@ -110,8 +135,19 @@ export async function loadParityHistories(db: MySql2Database<typeof schema>, ani
         piglets_weaned: schema.farrowingRecord.piglets_weaned,
       })
       .from(schema.breedingRecord)
-      .leftJoin(schema.farrowingRecord, eq(schema.farrowingRecord.breeding_id, schema.breedingRecord.breeding_id))
-      .where(inArray(schema.breedingRecord.sow_animal_id, females.map((f) => f.animal_id)))
+      .leftJoin(
+        schema.farrowingRecord,
+        eq(
+          schema.farrowingRecord.breeding_id,
+          schema.breedingRecord.breeding_id,
+        ),
+      )
+      .where(
+        inArray(
+          schema.breedingRecord.sow_animal_id,
+          females.map((f) => f.animal_id),
+        ),
+      )
       .orderBy(asc(schema.breedingRecord.mating_date));
     for (const s of services) {
       const fact: ParityFacts = {
@@ -119,7 +155,9 @@ export async function loadParityHistories(db: MySql2Database<typeof schema>, ani
         mating_date: day(s.mating_date),
         farrowing_date: s.farrowing_date ? day(s.farrowing_date) : null,
         weaning_date: s.weaning_date ? day(s.weaning_date) : null,
-        piglets_born_live: s.farrowing_date ? Number(s.piglets_born_live ?? 0) : null,
+        piglets_born_live: s.farrowing_date
+          ? Number(s.piglets_born_live ?? 0)
+          : null,
         piglets_weaned: s.weaning_date ? Number(s.piglets_weaned ?? 0) : null,
       };
       out.get(s.sow_animal_id)?.services.push(fact);
@@ -129,7 +167,10 @@ export async function loadParityHistories(db: MySql2Database<typeof schema>, ani
 }
 
 /** Each animal's moves into a stage, in date order (and the order they were recorded on one day). */
-export async function loadStageMoves(db: MySql2Database<typeof schema>, animalIds: string[]): Promise<Map<string, StageMove[]>> {
+export async function loadStageMoves(
+  db: MySql2Database<typeof schema>,
+  animalIds: string[],
+): Promise<Map<string, StageMove[]>> {
   const out = new Map<string, StageMove[]>();
   const ids = [...new Set(animalIds.filter(Boolean))];
   for (const part of chunks(ids)) {
@@ -141,12 +182,27 @@ export async function loadStageMoves(db: MySql2Database<typeof schema>, animalId
         stage_name: schema.stageMaster.stage_name,
       })
       .from(schema.animalMovementLog)
-      .innerJoin(schema.stageMaster, eq(schema.stageMaster.stage_id, schema.animalMovementLog.to_stage_id))
-      .where(and(inArray(schema.animalMovementLog.animal_id, part), isNotNull(schema.animalMovementLog.to_stage_id)))
-      .orderBy(asc(schema.animalMovementLog.event_date), asc(schema.animalMovementLog.created_at));
+      .innerJoin(
+        schema.stageMaster,
+        eq(schema.stageMaster.stage_id, schema.animalMovementLog.to_stage_id),
+      )
+      .where(
+        and(
+          inArray(schema.animalMovementLog.animal_id, part),
+          isNotNull(schema.animalMovementLog.to_stage_id),
+        ),
+      )
+      .orderBy(
+        asc(schema.animalMovementLog.event_date),
+        asc(schema.animalMovementLog.created_at),
+      );
     for (const r of rows) {
       const list = out.get(r.animal_id) ?? [];
-      list.push({ event_date: day(r.event_date), stage_code: r.stage_code, stage_name: r.stage_name });
+      list.push({
+        event_date: day(r.event_date),
+        stage_code: r.stage_code,
+        stage_name: r.stage_name,
+      });
       out.set(r.animal_id, list);
     }
   }
@@ -154,9 +210,17 @@ export async function loadStageMoves(db: MySql2Database<typeof schema>, animalId
 }
 
 /** Parity windows and stage history for a set of animals, as of a day (a weaning after it has not happened yet). */
-export async function loadPostingContext(db: MySql2Database<typeof schema>, animalIds: string[], asOf: string): Promise<PostingContext> {
-  const [histories, moves] = await Promise.all([loadParityHistories(db, animalIds), loadStageMoves(db, animalIds)]);
+export async function loadPostingContext(
+  db: MySql2Database<typeof schema>,
+  animalIds: string[],
+  asOf: string,
+): Promise<PostingContext> {
+  const [histories, moves] = await Promise.all([
+    loadParityHistories(db, animalIds),
+    loadStageMoves(db, animalIds),
+  ]);
   const windows = new Map<string, ParityWindow[]>();
-  for (const [id, history] of histories) windows.set(id, parityWindows(history, asOf));
+  for (const [id, history] of histories)
+    windows.set(id, parityWindows(history, asOf));
   return new PostingContext(windows, moves);
 }

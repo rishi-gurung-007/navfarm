@@ -1752,7 +1752,11 @@ describe('AnimalService', () => {
         'BIO_SALE_PROCEEDS:1000',
         'BIO_DISPOSAL_SOLD:100',
       ]);
-      expect(glPosting.postBatchCostEntry.mock.calls.map(([p]: any) => p.sourceDocumentType)).toEqual(['ANIMAL_EXIT', 'ANIMAL_EXIT']);
+      expect(
+        glPosting.postBatchCostEntry.mock.calls.map(
+          ([p]: any) => p.sourceDocumentType,
+        ),
+      ).toEqual(['ANIMAL_EXIT', 'ANIMAL_EXIT']);
     });
 
     it('a sale below her book value books the loss in the opposite direction', async () => {
@@ -1772,7 +1776,10 @@ describe('AnimalService', () => {
       await exit({ disposal_type: 'DIED' }, 640);
       expect(posted()).toEqual(['BIO_MORTALITY_MATURE:640']);
       // Against her animal code as an animal exit, not as a batch (a batch PIG-2025-0002 does not exist, so the journal's source could not be opened).
-      expect(glPosting.postBatchCostEntry.mock.calls[0][0]).toMatchObject({ sourceDocumentType: 'ANIMAL_EXIT', documentNo: 'PIG-2025-0002' });
+      expect(glPosting.postBatchCostEntry.mock.calls[0][0]).toMatchObject({
+        sourceDocumentType: 'ANIMAL_EXIT',
+        documentNo: 'PIG-2025-0002',
+      });
       glPosting.postBatchCostEntry.mockClear();
       await (service as any).postExitJournals(
         { ...animal, costing_start_date: '2027-01-01' },
@@ -2146,12 +2153,25 @@ describe('AnimalService', () => {
         }) // batch lock
         .mockReturnValueOnce(
           found({
-            animal_id: 'a-1', company_id: 'comp-1', is_active: true, current_batch_id: 'batch-1',
-            animal_code: 'PF-SOW-01', costing_start_date: '2025-04-07',
+            animal_id: 'a-1',
+            company_id: 'comp-1',
+            is_active: true,
+            current_batch_id: 'batch-1',
+            animal_code: 'PF-SOW-01',
+            costing_start_date: '2025-04-07',
           }),
         );
       await expect(
-        service.dispose('a-1', { disposal_type: 'DIED', disposal_date: '2026-06-01', notes: 'found dead' } as any, 'tenant-123', { userId: 'user-1' }),
+        service.dispose(
+          'a-1',
+          {
+            disposal_type: 'DIED',
+            disposal_date: '2026-06-01',
+            notes: 'found dead',
+          } as any,
+          'tenant-123',
+          { userId: 'user-1' },
+        ),
       ).rejects.toThrow(/weight at death/);
     });
 
@@ -2452,7 +2472,9 @@ describe('AnimalService', () => {
         })
         // Her parity history: not a female on the register here, so no services are read.
         .mockReturnValueOnce({
-          from: jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue([]) }),
+          from: jest
+            .fn()
+            .mockReturnValue({ where: jest.fn().mockResolvedValue([]) }),
         })
         // Her stage history: one move into Quarantine on 1 Jan.
         .mockReturnValueOnce({
@@ -2460,7 +2482,12 @@ describe('AnimalService', () => {
             innerJoin: jest.fn().mockReturnValue({
               where: jest.fn().mockReturnValue({
                 orderBy: jest.fn().mockResolvedValue([
-                  { animal_id: 'a-1', event_date: '2026-01-01', stage_code: 'QUARANTINE', stage_name: 'Quarantine' },
+                  {
+                    animal_id: 'a-1',
+                    event_date: '2026-01-01',
+                    stage_code: 'QUARANTINE',
+                    stage_name: 'Quarantine',
+                  },
                 ]),
               }),
             }),
@@ -2469,10 +2496,22 @@ describe('AnimalService', () => {
 
       const entries = await service.getBioAssetLedger('a-1');
       expect(entries).toHaveLength(2);
-      expect((entries[0] as { entry_type?: string }).entry_type).toBe('ACQUISITION');
-      expect((entries[1] as { entry_type?: string }).entry_type).toBe('DISPOSAL');
+      expect((entries[0] as { entry_type?: string }).entry_type).toBe(
+        'ACQUISITION',
+      );
+      expect((entries[1] as { entry_type?: string }).entry_type).toBe(
+        'DISPOSAL',
+      );
       // Each posting says the stage she was in on its date; no parity for an animal that is not a female.
-      expect(entries.map((e) => [(e as { parity_number?: number | null }).parity_number, (e as { stage_name?: string }).stage_name])).toEqual([[null, 'Quarantine'], [null, 'Quarantine']]);
+      expect(
+        entries.map((e) => [
+          (e as { parity_number?: number | null }).parity_number,
+          (e as { stage_name?: string }).stage_name,
+        ]),
+      ).toEqual([
+        [null, 'Quarantine'],
+        [null, 'Quarantine'],
+      ]);
     });
   });
 
@@ -2554,7 +2593,11 @@ describe('AnimalService', () => {
 
       const res = await service.lookupByTag('PIG-2026-0002', 'tenant-123');
 
-      expect(res).toMatchObject({ location_code: null, location_name: null, farm_name: null });
+      expect(res).toMatchObject({
+        location_code: null,
+        location_name: null,
+        farm_name: null,
+      });
     });
 
     it('refuses a code that matches no animal in scope with a 404', async () => {
@@ -2972,12 +3015,11 @@ describe('AnimalService', () => {
       expect(res.current_stage_id).toBe('st-flush');
       expect(res.current_location_id).toBe('loc-1');
       // The stage moved to gets the batch's scheduler, or it has no data entry and is missing from the strip.
-      expect(module.get(BatchService).openSchedulerForAnimalStage).toHaveBeenCalledWith(
-        'batch-1',
-        'st-flush',
-        'tenant-123',
-        { userId: 'user-1' },
-      );
+      expect(
+        module.get(BatchService).openSchedulerForAnimalStage,
+      ).toHaveBeenCalledWith('batch-1', 'st-flush', 'tenant-123', {
+        userId: 'user-1',
+      });
     });
 
     it('refuses a stage that is set to the other sex', async () => {

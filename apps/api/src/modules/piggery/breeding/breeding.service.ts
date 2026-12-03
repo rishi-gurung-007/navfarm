@@ -59,7 +59,11 @@ import {
   MatingType,
   MatingDefaultsQueryDto,
 } from './dto/breeding.dto';
-import { assertCollectors as assertCollectorList, collectorCodeSql, listCollectors } from './semen-collectors';
+import {
+  assertCollectors as assertCollectorList,
+  collectorCodeSql,
+  listCollectors,
+} from './semen-collectors';
 import { bioEventCondition } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
 
 /** The stage a sow goes to when her litter is weaned (Stage Master seed code). */
@@ -668,9 +672,14 @@ export class BreedingService {
     // The lot is for the farms its line's setup (or its plan) names: using it on a sow standing on another is refused or warned
     // about, as the line says. A sow whose farm cannot be told is not judged.
     const useCheck = lot
-      ? await this.semenDestination.check(lot, await this.farmOfAnimal(sow), tenantId)
+      ? await this.semenDestination.check(
+          lot,
+          await this.farmOfAnimal(sow),
+          tenantId,
+        )
       : null;
-    if (useCheck?.verdict === 'BLOCK') throw new BadRequestException(useCheck.message!);
+    if (useCheck?.verdict === 'BLOCK')
+      throw new BadRequestException(useCheck.message!);
 
     const defaults = await this.matingDefaults(
       sow,
@@ -1012,7 +1021,10 @@ export class BreedingService {
         'A farrowing needs at least one piglet born — live, stillborn or mummified.',
       );
     }
-    if (dto.piglets_total_born != null && dto.piglets_total_born !== totalBorn) {
+    if (
+      dto.piglets_total_born != null &&
+      dto.piglets_total_born !== totalBorn
+    ) {
       throw new BadRequestException(
         `Total born (${dto.piglets_total_born}) must equal born alive ${live} + born dead ${stillborn} + mummified ${mummified} = ${totalBorn}.`,
       );
@@ -2051,7 +2063,10 @@ export class BreedingService {
         tenantId,
       );
       const codeOfBoar = new Map(
-        [...allBoars, ...rejectedBoars].map((b) => [b.animal_id, b.animal_code]),
+        [...allBoars, ...rejectedBoars].map((b) => [
+          b.animal_id,
+          b.animal_code,
+        ]),
       );
       const issues = boarResultIssues(
         resultInputs,
@@ -2119,7 +2134,11 @@ export class BreedingService {
       : null;
     // A scheduled line is collected only on its weekdays; a collection from a plan for that day passes (16 Nov: refused, was a
     // warning on the form only).
-    const offDay = offDayIssue(lineRules as any, dto.collection_date, planCheck?.plan.collection_date);
+    const offDay = offDayIssue(
+      lineRules as any,
+      dto.collection_date,
+      planCheck?.plan.collection_date,
+    );
     if (offDay) throw new BadRequestException(offDay);
 
     // The period costs: as typed (for the lot as a whole), else worked out from what was posted for each boar over his own
@@ -2144,7 +2163,11 @@ export class BreedingService {
         () => (amort + feed + drug + overhead) / allBoars.length,
       );
     } else {
-      const perBoar: { from: string | null; to: string | null; costs: PeriodCosts }[] = [];
+      const perBoar: {
+        from: string | null;
+        to: string | null;
+        costs: PeriodCosts;
+      }[] = [];
       for (const b of allBoars) {
         const p = await this.semenCostPeriod(b, dto, tenantId);
         perBoar.push(
@@ -2160,7 +2183,11 @@ export class BreedingService {
                 ),
               }
             : // His costs to this date were charged to his lot of the same day (or a later one): nothing is charged again.
-              { from: null, to: null, costs: { feed: 0, drug: 0, overhead: 0, amortisation: 0 } },
+              {
+                from: null,
+                to: null,
+                costs: { feed: 0, drug: 0, overhead: 0, amortisation: 0 },
+              },
         );
       }
       const sum = (pick: (c: PeriodCosts) => number) =>
@@ -2175,8 +2202,14 @@ export class BreedingService {
           x.costs.feed + x.costs.drug + x.costs.overhead + x.costs.amortisation,
       );
       // The lot's period spans the boars that had one; a lot none of whose boars had one covers no period.
-      const froms = perBoar.map((x) => x.from).filter((d): d is string => !!d).sort();
-      const tos = perBoar.map((x) => x.to).filter((d): d is string => !!d).sort();
+      const froms = perBoar
+        .map((x) => x.from)
+        .filter((d): d is string => !!d)
+        .sort();
+      const tos = perBoar
+        .map((x) => x.to)
+        .filter((d): d is string => !!d)
+        .sort();
       period = { from: froms[0] ?? null, to: tos.slice(-1)[0] ?? null };
     }
     const runningCost = amort + feed + drug + overhead;
@@ -2189,34 +2222,48 @@ export class BreedingService {
     // farm it is for (the plan's, or the line's one destination). A line with no setup puts nothing on it.
     const week = isoWeekOf(dto.collection_date);
     const [lineBreed] = boar.breed_id
-      ? await this.db.select({ code: schema.breedMaster.breed_code }).from(schema.breedMaster).where(eq(schema.breedMaster.breed_id, boar.breed_id)).limit(1)
+      ? await this.db
+          .select({ code: schema.breedMaster.breed_code })
+          .from(schema.breedMaster)
+          .where(eq(schema.breedMaster.breed_id, boar.breed_id))
+          .limit(1)
       : [];
     let label: string | null = null;
     if (lineRules?.label_template?.trim()) {
       // {SEQ}: the lots of this line already carrying this week, plus one.
       const seq = lineRules.label_template.includes('{SEQ}')
         ? Number(
-            (await this.db
-              .select({ n: sql<number>`count(*)`.mapWith(Number) })
-              .from(schema.semenBatch)
-              .where(and(eq(schema.semenBatch.tenant_id, tenantId), boar.breed_id ? eq(schema.semenBatch.breed_id, boar.breed_id) : isNull(schema.semenBatch.breed_id), eq(schema.semenBatch.week_year, week.year), eq(schema.semenBatch.week_no, week.week))))[0]?.n ?? 0,
+            (
+              await this.db
+                .select({ n: sql<number>`count(*)`.mapWith(Number) })
+                .from(schema.semenBatch)
+                .where(
+                  and(
+                    eq(schema.semenBatch.tenant_id, tenantId),
+                    boar.breed_id
+                      ? eq(schema.semenBatch.breed_id, boar.breed_id)
+                      : isNull(schema.semenBatch.breed_id),
+                    eq(schema.semenBatch.week_year, week.year),
+                    eq(schema.semenBatch.week_no, week.week),
+                  ),
+                )
+            )[0]?.n ?? 0,
           ) + 1
         : 1;
-      label = renderLotLabel(
-        lineRules.label_template,
-        {
-          line: lineBreed?.code ?? '',
-          boarTags: allBoars.map((b) => b.rfid_tag || b.animal_code),
-          boarCodes: allBoars.map((b) => b.animal_code),
-          week: week.week,
-          year: week.year,
-          date: dto.collection_date,
-          seq,
-        },
-      );
+      label = renderLotLabel(lineRules.label_template, {
+        line: lineBreed?.code ?? '',
+        boarTags: allBoars.map((b) => b.rfid_tag || b.animal_code),
+        boarCodes: allBoars.map((b) => b.animal_code),
+        week: week.week,
+        year: week.year,
+        date: dto.collection_date,
+        seq,
+      });
     }
     const lineFarms = (lineRules?.destination_farm_ids ?? []) as string[];
-    const destinationFarmId = planCheck?.plan.destination_farm_id ?? (lineRules?.destination_rule === 'ONE' ? (lineFarms[0] ?? null) : null);
+    const destinationFarmId =
+      planCheck?.plan.destination_farm_id ??
+      (lineRules?.destination_rule === 'ONE' ? (lineFarms[0] ?? null) : null);
     const colorantName = lineRules?.colorant_name?.trim() || null;
 
     // Naming an item posts the collection to inventory as a lot of it, with its QR (any item the farm uses for semen).
@@ -2246,7 +2293,8 @@ export class BreedingService {
         )
       : null;
     const lotRunningCost = runningCost;
-    const lotUnitCost = dosesCollected > 0 ? lotRunningCost / dosesCollected : 0;
+    const lotUnitCost =
+      dosesCollected > 0 ? lotRunningCost / dosesCollected : 0;
     const newRecord = {
       semen_batch_id: semenBatchId,
       tenant_id: tenantId,
@@ -2313,10 +2361,13 @@ export class BreedingService {
           collector_id: r.collector_id ?? null,
           volume_ml: r.volume_ml != null ? String(r.volume_ml) : null,
           doses: r.accepted === false ? null : (r.doses ?? null),
-          morphology_pct: r.morphology_pct != null ? String(r.morphology_pct) : null,
+          morphology_pct:
+            r.morphology_pct != null ? String(r.morphology_pct) : null,
           motility_pct: r.motility_pct != null ? String(r.motility_pct) : null,
           concentration_m_per_ml:
-            r.concentration_m_per_ml != null ? String(r.concentration_m_per_ml) : null,
+            r.concentration_m_per_ml != null
+              ? String(r.concentration_m_per_ml)
+              : null,
           accepted: r.accepted !== false,
           reject_reason:
             r.accepted === false ? (r.reject_reason?.trim() ?? null) : null,
@@ -2332,9 +2383,12 @@ export class BreedingService {
               volume_ml: lotVolume != null ? String(lotVolume) : null,
               doses: dosesCollected,
               morphology_pct: null,
-              motility_pct: dto.motility_pct != null ? String(dto.motility_pct) : null,
+              motility_pct:
+                dto.motility_pct != null ? String(dto.motility_pct) : null,
               concentration_m_per_ml:
-                dto.concentration_m_per_ml != null ? String(dto.concentration_m_per_ml) : null,
+                dto.concentration_m_per_ml != null
+                  ? String(dto.concentration_m_per_ml)
+                  : null,
               accepted: true,
               reject_reason: null,
               sort_order: 0,
@@ -2371,8 +2425,8 @@ export class BreedingService {
         (posted?.qc_inspection_no
           ? ` The item is QC required: lot ${posted.lot_no} goes into stock when QC inspection ${posted.qc_inspection_no} is completed and accepted, and cannot be used in a mating before.`
           : posted
-          ? ` Posted to inventory as lot ${posted.lot_no}${posted.expiry_date ? ` (expires ${posted.expiry_date})` : ''}${posted.pack_no ? `, QR ${posted.pack_no}` : ', no QR — the boar is in no batch'}.`
-          : ' Not posted to inventory — choose the semen item to hold the doses as stock.'),
+            ? ` Posted to inventory as lot ${posted.lot_no}${posted.expiry_date ? ` (expires ${posted.expiry_date})` : ''}${posted.pack_no ? `, QR ${posted.pack_no}` : ', no QR — the boar is in no batch'}.`
+            : ' Not posted to inventory — choose the semen item to hold the doses as stock.'),
     };
   }
 
@@ -2626,26 +2680,53 @@ export class BreedingService {
             ledger_entry_id: schema.qcInspection.ledger_entry_id,
           })
           .from(schema.qcInspection)
-          .where(and(eq(schema.qcInspection.source_doc_type, 'SEMEN_COLLECTION'), inArray(schema.qcInspection.source_line_id, lotIds)))
+          .where(
+            and(
+              eq(schema.qcInspection.source_doc_type, 'SEMEN_COLLECTION'),
+              inArray(schema.qcInspection.source_line_id, lotIds),
+            ),
+          )
       : [];
     // The day each lot's doses first reached a store. It is not the collection date when QC accepted the lot later: stock is
     // posted on the day QC closes, and a mating dated before that draws on nothing (the inventory refuses it as a shortage).
-    const lotNos = [...new Set(lots.map((l) => l.lot_no).filter((n): n is string => !!n))];
+    const lotNos = [
+      ...new Set(lots.map((l) => l.lot_no).filter((n): n is string => !!n)),
+    ];
     const L = schema.inventoryLedger;
     const stockedRows = lotNos.length
       ? await this.db
-          .select({ item_id: L.item_id, lot_no: L.lot_no, stocked_on: sql<string>`MIN(${L.posting_date})` })
+          .select({
+            item_id: L.item_id,
+            lot_no: L.lot_no,
+            stocked_on: sql<string>`MIN(${L.posting_date})`,
+          })
           .from(L)
-          .where(and(eq(L.tenant_id, tenantId), inArray(L.lot_no, lotNos), inArray(L.entry_type, ['POSITIVE', 'TRANSFER']), sql`${L.quantity} > 0`))
+          .where(
+            and(
+              eq(L.tenant_id, tenantId),
+              inArray(L.lot_no, lotNos),
+              inArray(L.entry_type, ['POSITIVE', 'TRANSFER']),
+              sql`${L.quantity} > 0`,
+            ),
+          )
           .groupBy(L.item_id, L.lot_no)
       : [];
-    const stockedOn = new Map(stockedRows.map((r) => [`${r.item_id}|${r.lot_no}`, String(r.stocked_on).slice(0, 10)]));
+    const stockedOn = new Map(
+      stockedRows.map((r) => [
+        `${r.item_id}|${r.lot_no}`,
+        String(r.stocked_on).slice(0, 10),
+      ]),
+    );
     return lots.map((l) => {
       const boars = pooled.filter((p) => p.semen_batch_id === l.semen_batch_id);
       const qc = inspections.find((i) => i.source_line_id === l.semen_batch_id);
       return {
         ...l,
-        stocked_on: (l.output_item_id && l.lot_no && stockedOn.get(`${l.output_item_id}|${l.lot_no}`)) || null,
+        stocked_on:
+          (l.output_item_id &&
+            l.lot_no &&
+            stockedOn.get(`${l.output_item_id}|${l.lot_no}`)) ||
+          null,
         qc_inspection: qc
           ? {
               inspection_id: qc.inspection_id,
@@ -2653,7 +2734,12 @@ export class BreedingService {
               status: qc.status,
               result: qc.result,
               // Waiting, accepted into stock, or rejected: what the list shows.
-              qc_state: qc.status !== 'CLOSED' ? 'PENDING' : qc.ledger_entry_id ? 'ACCEPTED' : 'REJECTED',
+              qc_state:
+                qc.status !== 'CLOSED'
+                  ? 'PENDING'
+                  : qc.ledger_entry_id
+                    ? 'ACCEPTED'
+                    : 'REJECTED',
             }
           : null,
         results: results.filter((r) => r.semen_batch_id === l.semen_batch_id),
@@ -2679,7 +2765,10 @@ export class BreedingService {
       .from(schema.semenBatchBoar)
       .innerJoin(
         schema.animalRegister,
-        eq(schema.animalRegister.animal_id, schema.semenBatchBoar.boar_animal_id),
+        eq(
+          schema.animalRegister.animal_id,
+          schema.semenBatchBoar.boar_animal_id,
+        ),
       )
       .where(inArray(schema.semenBatchBoar.semen_batch_id, lotIds))
       .orderBy(schema.semenBatchBoar.sort_order);
@@ -2707,7 +2796,10 @@ export class BreedingService {
       .from(schema.semenBoarResult)
       .innerJoin(
         schema.animalRegister,
-        eq(schema.animalRegister.animal_id, schema.semenBoarResult.boar_animal_id),
+        eq(
+          schema.animalRegister.animal_id,
+          schema.semenBoarResult.boar_animal_id,
+        ),
       )
       .leftJoin(
         schema.userMaster,
@@ -2753,7 +2845,10 @@ export class BreedingService {
     const place = async (locationId: string | null) => {
       if (!locationId) return null;
       const [l] = await this.db
-        .select({ code: schema.locationMaster.location_code, name: schema.locationMaster.location_name })
+        .select({
+          code: schema.locationMaster.location_code,
+          name: schema.locationMaster.location_name,
+        })
         .from(schema.locationMaster)
         .where(eq(schema.locationMaster.location_id, locationId))
         .limit(1);
@@ -2762,7 +2857,10 @@ export class BreedingService {
     const itemOf = async (itemId: string | null) => {
       if (!itemId) return null;
       const [i] = await this.db
-        .select({ code: schema.itemMaster.item_code, name: schema.itemMaster.item_name })
+        .select({
+          code: schema.itemMaster.item_code,
+          name: schema.itemMaster.item_name,
+        })
         .from(schema.itemMaster)
         .where(eq(schema.itemMaster.item_id, itemId))
         .limit(1);
@@ -2771,7 +2869,10 @@ export class BreedingService {
 
     const [breed] = lot.breed_id
       ? await this.db
-          .select({ code: schema.breedMaster.breed_code, name: schema.breedMaster.breed_name })
+          .select({
+            code: schema.breedMaster.breed_code,
+            name: schema.breedMaster.breed_name,
+          })
           .from(schema.breedMaster)
           .where(eq(schema.breedMaster.breed_id, lot.breed_id))
           .limit(1)
@@ -2817,7 +2918,10 @@ export class BreedingService {
       .from(schema.breedingRecord)
       .innerJoin(
         schema.animalRegister,
-        eq(schema.animalRegister.animal_id, schema.breedingRecord.sow_animal_id),
+        eq(
+          schema.animalRegister.animal_id,
+          schema.breedingRecord.sow_animal_id,
+        ),
       )
       .where(
         and(
@@ -2828,7 +2932,8 @@ export class BreedingService {
       .orderBy(desc(schema.breedingRecord.mating_date));
 
     const collected = Number(lot.doses_collected) || 0;
-    const used = (Number(lot.doses_used_internal) || 0) + (Number(lot.doses_sold) || 0);
+    const used =
+      (Number(lot.doses_used_internal) || 0) + (Number(lot.doses_sold) || 0);
     return {
       ...lot,
       boar_id: lot.boar_animal_id,
@@ -2846,7 +2951,10 @@ export class BreedingService {
       results,
       services,
       // Destroyed doses (0264, semen_dose_disposal) are no longer there either.
-      doses_remaining: Math.max(0, collected - used - Number(lot.doses_destroyed ?? 0)),
+      doses_remaining: Math.max(
+        0,
+        collected - used - Number(lot.doses_destroyed ?? 0),
+      ),
     };
   }
 }

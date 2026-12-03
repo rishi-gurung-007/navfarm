@@ -35,22 +35,41 @@ import { bootApp, buildDemoContext, inTenant } from './demo/harness';
 import type { DemoContext } from './demo/chapter';
 
 const args = process.argv.slice(2);
-const opt = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const opt = (name: string) =>
+  args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
 const APPLY = args.includes('--apply');
 const VERIFY = args.includes('--verify');
 const KEEP = opt('--keep');
 const CATEGORY = opt('--category') ?? 'ICAT-004';
 const DATE = opt('--date') ?? new Date().toISOString().slice(0, 10);
-const known = new Set(['--apply', '--verify', '--keep', '--category', '--date']);
+const known = new Set([
+  '--apply',
+  '--verify',
+  '--keep',
+  '--category',
+  '--date',
+]);
 const unknown = args.filter((a) => a.startsWith('--') && !known.has(a));
-if (unknown.length || (KEEP !== '170100' && KEEP !== '170110') || !/^\d{4}-\d{2}-\d{2}$/.test(DATE)) {
-  console.error(unknown.length ? `Unknown option(s): ${unknown.join(' ')}` : 'Usage: --keep 170100|170110 [--category ICAT-004] [--date YYYY-MM-DD] [--verify | --apply]');
+if (
+  unknown.length ||
+  (KEEP !== '170100' && KEEP !== '170110') ||
+  !/^\d{4}-\d{2}-\d{2}$/.test(DATE)
+) {
+  console.error(
+    unknown.length
+      ? `Unknown option(s): ${unknown.join(' ')}`
+      : 'Usage: --keep 170100|170110 [--category ICAT-004] [--date YYYY-MM-DD] [--verify | --apply]',
+  );
   process.exit(2);
 }
 const OTHER = KEEP === '170100' ? '170110' : '170100';
 
 /** The types that move a stock item's inventory value, and the side the inventory account is on. */
-const STOCK_TYPES: Array<{ type: string; side: 'debit' | 'credit'; entryType?: string }> = [
+const STOCK_TYPES: Array<{
+  type: string;
+  side: 'debit' | 'credit';
+  entryType?: string;
+}> = [
   { type: 'PURCHASE', side: 'debit', entryType: 'POSITIVE' },
   { type: 'CONSUMPTION', side: 'credit', entryType: 'NEGATIVE' },
   { type: 'BIO_CONSUMPTION_PREMATURE', side: 'credit', entryType: 'NEGATIVE' },
@@ -69,7 +88,9 @@ let readOnly = false;
 const check = (label: string, actual: unknown, expected: unknown) => {
   const ok = JSON.stringify(actual) === JSON.stringify(expected);
   if (!ok) failures += 1;
-  console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `\n          expected ${JSON.stringify(expected)}\n          actual   ${JSON.stringify(actual)}`}`);
+  console.log(
+    `  ${ok ? 'PASS' : 'FAIL'}  ${label}${ok ? '' : `\n          expected ${JSON.stringify(expected)}\n          actual   ${JSON.stringify(actual)}`}`,
+  );
 };
 
 async function scenario(ctx: DemoContext) {
@@ -84,92 +105,230 @@ async function scenario(ctx: DemoContext) {
   const JL = schema.journalLine;
   const IL = schema.inventoryLedger;
 
-  const [category] = await db().select().from(schema.itemCategoryMaster).where(and(eq(schema.itemCategoryMaster.category_code, CATEGORY), isNull(schema.itemCategoryMaster.deleted_at))).limit(1);
+  const [category] = await db()
+    .select()
+    .from(schema.itemCategoryMaster)
+    .where(
+      and(
+        eq(schema.itemCategoryMaster.category_code, CATEGORY),
+        isNull(schema.itemCategoryMaster.deleted_at),
+      ),
+    )
+    .limit(1);
   if (!category) throw new Error(`No item category ${CATEGORY}.`);
-  const accounts = await db().select().from(G).where(and(inArray(G.account_code, [KEEP!, OTHER]), isNull(G.deleted_at)));
+  const accounts = await db()
+    .select()
+    .from(G)
+    .where(and(inArray(G.account_code, [KEEP!, OTHER]), isNull(G.deleted_at)));
   const keep = accounts.find((a) => a.account_code === KEEP);
   const other = accounts.find((a) => a.account_code === OTHER);
-  if (!keep || !other) throw new Error(`The chart has no ${!keep ? KEEP : OTHER}.`);
+  if (!keep || !other)
+    throw new Error(`The chart has no ${!keep ? KEEP : OTHER}.`);
   const companyId = keep.company_id!;
-  const codeOf = new Map((await db().select({ id: G.gl_account_id, code: G.account_code }).from(G).where(eq(G.company_id, companyId))).map((r) => [r.id, String(r.code)]));
-  const name = (id: string | null | undefined) => (id ? codeOf.get(id) ?? id : 'none');
+  const codeOf = new Map(
+    (
+      await db()
+        .select({ id: G.gl_account_id, code: G.account_code })
+        .from(G)
+        .where(eq(G.company_id, companyId))
+    ).map((r) => [r.id, String(r.code)]),
+  );
+  const name = (id: string | null | undefined) =>
+    id ? (codeOf.get(id) ?? id) : 'none';
 
   // The category's net in an account, from the journals its own stock ledger rows posted plus this script's reclass.
   const reclassNo = `RECLASS-${CATEGORY}-${OTHER}-${KEEP}`;
   const categoryNet = async (accountId: string) => {
     const [row] = await db()
-      .select({ v: sql<string>`COALESCE(SUM(${JL.debit_amount} - ${JL.credit_amount}), 0)` })
+      .select({
+        v: sql<string>`COALESCE(SUM(${JL.debit_amount} - ${JL.credit_amount}), 0)`,
+      })
       .from(JL)
       .innerJoin(J, eq(J.journal_id, JL.journal_id))
       .leftJoin(IL, eq(IL.ledger_id, J.source_ledger_id))
-      .where(and(eq(JL.gl_account_id, accountId), eq(J.status, 'POSTED'), isNull(J.deleted_at), sql`(${IL.category_id} = ${category.category_id} OR ${J.source_document_no} = ${reclassNo})`));
+      .where(
+        and(
+          eq(JL.gl_account_id, accountId),
+          eq(J.status, 'POSTED'),
+          isNull(J.deleted_at),
+          sql`(${IL.category_id} = ${category.category_id} OR ${J.source_document_no} = ${reclassNo})`,
+        ),
+      );
     return r2(Number(row.v));
   };
   const stockValue = async () => {
-    const [row] = await db().select({ v: sql<string>`COALESCE(SUM(${IL.amount}), 0)` }).from(IL).where(eq(IL.category_id, category.category_id));
+    const [row] = await db()
+      .select({ v: sql<string>`COALESCE(SUM(${IL.amount}), 0)` })
+      .from(IL)
+      .where(eq(IL.category_id, category.category_id));
     return r2(Number(row.v));
   };
   // The application's own lookup, as postInventoryLedgerEntry calls it for a row of this category.
   const resolved = async (type: string, entryType?: string) => {
-    const general = await db().select().from(M).where(and(eq(M.company_id, companyId), eq(M.transaction_type, type), isNull(M.deleted_at), eq(M.is_active, true))).limit(1);
-    const m = await (gl as any).resolveMapping(tenantId, companyId, type, { categoryId: category.category_id, nobId: general[0]?.nob_id, lobId: general[0]?.lob_id, entryType });
+    const general = await db()
+      .select()
+      .from(M)
+      .where(
+        and(
+          eq(M.company_id, companyId),
+          eq(M.transaction_type, type),
+          isNull(M.deleted_at),
+          eq(M.is_active, true),
+        ),
+      )
+      .limit(1);
+    const m = await (gl as any).resolveMapping(tenantId, companyId, type, {
+      categoryId: category.category_id,
+      nobId: general[0]?.nob_id,
+      lobId: general[0]?.lob_id,
+      entryType,
+    });
     return m as typeof M.$inferSelect;
   };
 
-  console.log(`${APPLY ? 'APPLYING' : VERIFY ? 'VERIFY (written, then rolled back)' : 'READ-ONLY (nothing written)'}: ${CATEGORY} ${category.category_name}: keep ${KEEP} ${keep.account_name}, empty ${OTHER} ${other.account_name}; reclass dated ${DATE}.`);
-  const before = { keep: await categoryNet(keep.gl_account_id), other: await categoryNet(other.gl_account_id), stock: await stockValue() };
-  console.log(`  before: ${KEEP} ${before.keep.toFixed(2)}, ${OTHER} ${before.other.toFixed(2)}, stock ledger ${before.stock.toFixed(2)}`);
+  console.log(
+    `${APPLY ? 'APPLYING' : VERIFY ? 'VERIFY (written, then rolled back)' : 'READ-ONLY (nothing written)'}: ${CATEGORY} ${category.category_name}: keep ${KEEP} ${keep.account_name}, empty ${OTHER} ${other.account_name}; reclass dated ${DATE}.`,
+  );
+  const before = {
+    keep: await categoryNet(keep.gl_account_id),
+    other: await categoryNet(other.gl_account_id),
+    stock: await stockValue(),
+  };
+  console.log(
+    `  before: ${KEEP} ${before.keep.toFixed(2)}, ${OTHER} ${before.other.toFixed(2)}, stock ledger ${before.stock.toFixed(2)}`,
+  );
   for (const t of STOCK_TYPES) {
     const m = await resolved(t.type, t.entryType).catch(() => null);
-    console.log(`    ${t.type.padEnd(26)} -> ${m ? `${m.mapping_code} Dr ${name(m.debit_gl_account_id)} / Cr ${name(m.credit_gl_account_id)}${m.item_category_id ? ` (${CATEGORY} row)` : ' (general row)'}` : 'NO MAPPING'}`);
+    console.log(
+      `    ${t.type.padEnd(26)} -> ${m ? `${m.mapping_code} Dr ${name(m.debit_gl_account_id)} / Cr ${name(m.credit_gl_account_id)}${m.item_category_id ? ` (${CATEGORY} row)` : ' (general row)'}` : 'NO MAPPING'}`,
+    );
   }
 
-  if (!APPLY && !VERIFY) { readOnly = true; console.log(`\n  ${OTHER} would be emptied of ${before.other.toFixed(2)} into ${KEEP}. Run with --verify to rehearse, --apply to keep.`); throw ROLLBACK; }
+  if (!APPLY && !VERIFY) {
+    readOnly = true;
+    console.log(
+      `\n  ${OTHER} would be emptied of ${before.other.toFixed(2)} into ${KEEP}. Run with --verify to rehearse, --apply to keep.`,
+    );
+    throw ROLLBACK;
+  }
 
   for (const pass of [1, 2]) {
-    console.log(`\n${pass === 1 ? '1. Mappings' : 'Asking again (must change nothing)'}`);
+    console.log(
+      `\n${pass === 1 ? '1. Mappings' : 'Asking again (must change nothing)'}`,
+    );
     let changed = 0;
-    const codes = await db().select({ c: M.mapping_code }).from(M).where(like(M.mapping_code, 'GLMAP-%'));
-    let next = Math.max(0, ...codes.map((c) => Number(String(c.c).slice(6)) || 0));
+    const codes = await db()
+      .select({ c: M.mapping_code })
+      .from(M)
+      .where(like(M.mapping_code, 'GLMAP-%'));
+    let next = Math.max(
+      0,
+      ...codes.map((c) => Number(String(c.c).slice(6)) || 0),
+    );
     for (const t of STOCK_TYPES) {
       const m = await resolved(t.type, t.entryType).catch(() => null);
-      if (!m) { console.log(`  ${t.type}: no mapping at all, left alone (nothing posts it today)`); continue; }
-      const stockSide = t.side === 'debit' ? m.debit_gl_account_id : m.credit_gl_account_id;
-      if (stockSide === keep.gl_account_id) { console.log(`  ${t.type}: already ${KEEP}`); continue; }
-      if (stockSide !== other.gl_account_id) { console.log(`  ${t.type}: posts to ${stockSide}, neither account: left alone`); continue; }
-      const patch = t.side === 'debit' ? { debit_gl_account_id: keep.gl_account_id } : { credit_gl_account_id: keep.gl_account_id };
+      if (!m) {
+        console.log(
+          `  ${t.type}: no mapping at all, left alone (nothing posts it today)`,
+        );
+        continue;
+      }
+      const stockSide =
+        t.side === 'debit' ? m.debit_gl_account_id : m.credit_gl_account_id;
+      if (stockSide === keep.gl_account_id) {
+        console.log(`  ${t.type}: already ${KEEP}`);
+        continue;
+      }
+      if (stockSide !== other.gl_account_id) {
+        console.log(
+          `  ${t.type}: posts to ${stockSide}, neither account: left alone`,
+        );
+        continue;
+      }
+      const patch =
+        t.side === 'debit'
+          ? { debit_gl_account_id: keep.gl_account_id }
+          : { credit_gl_account_id: keep.gl_account_id };
       changed++;
       if (m.item_category_id === category.category_id) {
         // The category's own row: repoint its stock side.
-        await db().update(M).set({ ...patch, updated_by: userId, updated_at: sql`CURRENT_TIMESTAMP` } as any).where(eq(M.mapping_id, m.mapping_id));
-        console.log(`  ${t.type}: ${m.mapping_code} ${t.side} ${OTHER} -> ${KEEP}`);
+        await db()
+          .update(M)
+          .set({
+            ...patch,
+            updated_by: userId,
+            updated_at: sql`CURRENT_TIMESTAMP`,
+          } as any)
+          .where(eq(M.mapping_id, m.mapping_id));
+        console.log(
+          `  ${t.type}: ${m.mapping_code} ${t.side} ${OTHER} -> ${KEEP}`,
+        );
       } else {
         // A general row serves other categories too: leave it, and give this category a row of its own (a copy, stock side replaced).
         next += 1;
         const code = `GLMAP-${String(next).padStart(3, '0')}`;
-        await db().insert(M).values({
-          mapping_id: randomUUID(), tenant_id: m.tenant_id, company_id: m.company_id, item_category_id: category.category_id, nob_id: m.nob_id, lob_id: m.lob_id,
-          stage_id: m.stage_id, valuation_method: m.valuation_method, entry_type: m.entry_type, mapping_code: code, transaction_type: m.transaction_type,
-          debit_gl_account_id: m.debit_gl_account_id, credit_gl_account_id: m.credit_gl_account_id, ...patch, is_active: true, status: 'ACTIVE', created_by: userId,
-        } as any);
-        console.log(`  ${t.type}: added ${code} for ${CATEGORY}, copy of ${m.mapping_code} with ${t.side} ${KEEP}`);
+        await db()
+          .insert(M)
+          .values({
+            mapping_id: randomUUID(),
+            tenant_id: m.tenant_id,
+            company_id: m.company_id,
+            item_category_id: category.category_id,
+            nob_id: m.nob_id,
+            lob_id: m.lob_id,
+            stage_id: m.stage_id,
+            valuation_method: m.valuation_method,
+            entry_type: m.entry_type,
+            mapping_code: code,
+            transaction_type: m.transaction_type,
+            debit_gl_account_id: m.debit_gl_account_id,
+            credit_gl_account_id: m.credit_gl_account_id,
+            ...patch,
+            is_active: true,
+            status: 'ACTIVE',
+            created_by: userId,
+          } as any);
+        console.log(
+          `  ${t.type}: added ${code} for ${CATEGORY}, copy of ${m.mapping_code} with ${t.side} ${KEEP}`,
+        );
       }
     }
 
     console.log(pass === 1 ? '\n2. Reclass journal' : '');
     const net = await categoryNet(other.gl_account_id);
-    const [existing] = await db().select().from(J).where(and(eq(J.source_document_no, reclassNo), eq(J.status, 'POSTED'), isNull(J.deleted_at))).limit(1);
-    if (Math.abs(net) < 0.005) console.log(`  ${OTHER} holds nothing of ${CATEGORY}${existing ? ` (${existing.journal_no} already moved it)` : ''}: nothing to post`);
+    const [existing] = await db()
+      .select()
+      .from(J)
+      .where(
+        and(
+          eq(J.source_document_no, reclassNo),
+          eq(J.status, 'POSTED'),
+          isNull(J.deleted_at),
+        ),
+      )
+      .limit(1);
+    if (Math.abs(net) < 0.005)
+      console.log(
+        `  ${OTHER} holds nothing of ${CATEGORY}${existing ? ` (${existing.journal_no} already moved it)` : ''}: nothing to post`,
+      );
     else {
       changed++;
       // A debit balance in the account being emptied moves Dr kept / Cr other; a credit balance the other way round.
       const posted = await gl.postAccountTransfer({
-        tenantId, companyId, postingDate: DATE, sourceDocumentType: 'GL_RECLASS', documentNo: reclassNo,
+        tenantId,
+        companyId,
+        postingDate: DATE,
+        sourceDocumentType: 'GL_RECLASS',
+        documentNo: reclassNo,
         description: `${CATEGORY} ${category.category_name}: stock carried in ${KEEP} ${keep.account_name}, moved from ${OTHER} ${other.account_name}`,
-        debitAccountId: net > 0 ? keep.gl_account_id : other.gl_account_id, creditAccountId: net > 0 ? other.gl_account_id : keep.gl_account_id, amount: net,
+        debitAccountId: net > 0 ? keep.gl_account_id : other.gl_account_id,
+        creditAccountId: net > 0 ? other.gl_account_id : keep.gl_account_id,
+        amount: net,
         userId,
       });
-      console.log(`  posted ${(posted as any)?.journal_no ?? 'a journal'}: Dr ${net > 0 ? KEEP : OTHER} / Cr ${net > 0 ? OTHER : KEEP} ${Math.abs(net).toFixed(2)}, dated ${DATE}`);
+      console.log(
+        `  posted ${(posted as any)?.journal_no ?? 'a journal'}: Dr ${net > 0 ? KEEP : OTHER} / Cr ${net > 0 ? OTHER : KEEP} ${Math.abs(net).toFixed(2)}, dated ${DATE}`,
+      );
     }
     if (pass === 2) check('a second pass changes nothing', changed, 0);
   }
@@ -178,15 +337,41 @@ async function scenario(ctx: DemoContext) {
   for (const t of STOCK_TYPES) {
     const m = await resolved(t.type, t.entryType).catch(() => null);
     if (!m) continue;
-    check(`${t.type} of ${CATEGORY} ${t.side === 'debit' ? 'debits' : 'credits'} ${KEEP}`, name(t.side === 'debit' ? m.debit_gl_account_id : m.credit_gl_account_id), KEEP);
+    check(
+      `${t.type} of ${CATEGORY} ${t.side === 'debit' ? 'debits' : 'credits'} ${KEEP}`,
+      name(t.side === 'debit' ? m.debit_gl_account_id : m.credit_gl_account_id),
+      KEEP,
+    );
   }
-  const after = { keep: await categoryNet(keep.gl_account_id), other: await categoryNet(other.gl_account_id), stock: await stockValue() };
+  const after = {
+    keep: await categoryNet(keep.gl_account_id),
+    other: await categoryNet(other.gl_account_id),
+    stock: await stockValue(),
+  };
   check(`${OTHER} holds nothing of ${CATEGORY}`, after.other, 0);
-  check(`${KEEP} equals the stock ledger's value of ${CATEGORY}`, after.keep, after.stock);
-  check('the two accounts together did not change', r2(after.keep + after.other), r2(before.keep + before.other));
-  const unbalanced = await db().select({ n: sql<string>`COUNT(*)` }).from(J).where(and(eq(J.source_document_no, reclassNo), sql`ABS(${J.total_debit} - ${J.total_credit}) > 0.0001`));
+  check(
+    `${KEEP} equals the stock ledger's value of ${CATEGORY}`,
+    after.keep,
+    after.stock,
+  );
+  check(
+    'the two accounts together did not change',
+    r2(after.keep + after.other),
+    r2(before.keep + before.other),
+  );
+  const unbalanced = await db()
+    .select({ n: sql<string>`COUNT(*)` })
+    .from(J)
+    .where(
+      and(
+        eq(J.source_document_no, reclassNo),
+        sql`ABS(${J.total_debit} - ${J.total_credit}) > 0.0001`,
+      ),
+    );
   check('the reclass journal balances', Number(unbalanced[0].n), 0);
-  console.log(`\n  after: ${KEEP} ${after.keep.toFixed(2)}, ${OTHER} ${after.other.toFixed(2)}, stock ledger ${after.stock.toFixed(2)}`);
+  console.log(
+    `\n  after: ${KEEP} ${after.keep.toFixed(2)}, ${OTHER} ${after.other.toFixed(2)}, stock ledger ${after.stock.toFixed(2)}`,
+  );
   if (!APPLY || failures) throw ROLLBACK;
 }
 
@@ -206,7 +391,10 @@ async function main() {
       }
     });
   } finally {
-    await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+    await Promise.race([
+      app.close(),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
   }
   return rolledBack;
 }
@@ -215,8 +403,16 @@ main().then(
   (rolledBack) => {
     if (failures) console.log(`\n${failures} CHECK(S) FAILED: nothing kept`);
     else if (readOnly) console.log('\nREAD-ONLY: nothing written');
-    else console.log(rolledBack ? '\nALL CHECKS PASSED (rolled back; run with --apply to keep it)' : '\nALL CHECKS PASSED: committed');
+    else
+      console.log(
+        rolledBack
+          ? '\nALL CHECKS PASSED (rolled back; run with --apply to keep it)'
+          : '\nALL CHECKS PASSED: committed',
+      );
     process.exit(failures ? 1 : 0);
   },
-  (err) => { console.error(err instanceof Error ? err.stack ?? err.message : err); process.exit(1); },
+  (err) => {
+    console.error(err instanceof Error ? (err.stack ?? err.message) : err);
+    process.exit(1);
+  },
 );

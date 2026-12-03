@@ -25,30 +25,48 @@ import { shedsWithRole, tagOf } from './farms';
  * a string; the document DTOs take `rate?: number`. Convert once here rather
  * than pushing a string through a numeric field.
  */
-export function rateOf(standardCost: string | null | undefined): number | undefined {
+export function rateOf(
+  standardCost: string | null | undefined,
+): number | undefined {
   return standardCost == null ? undefined : Number(standardCost);
 }
 
-export type ItemLookup = (name: string) => Promise<{ item_id: string; standard_cost: string | null }>;
+export type ItemLookup = (
+  name: string,
+) => Promise<{ item_id: string; standard_cost: string | null }>;
 
 /** Livestock item rows, read once per name and cached, by item NAME — see the
  * constants in register-breeding-stock.ts for why name, not item_code. */
-export function createItemLookup(db: MySql2Database<typeof schema>, companyId: string): ItemLookup {
-  const cache = new Map<string, { item_id: string; standard_cost: string | null }>();
+export function createItemLookup(
+  db: MySql2Database<typeof schema>,
+  companyId: string,
+): ItemLookup {
+  const cache = new Map<
+    string,
+    { item_id: string; standard_cost: string | null }
+  >();
   return async function item(name: string) {
     const cached = cache.get(name);
     if (cached) return cached;
     const [row] = await db
-      .select({ item_id: schema.itemMaster.item_id, standard_cost: schema.itemMaster.standard_cost })
+      .select({
+        item_id: schema.itemMaster.item_id,
+        standard_cost: schema.itemMaster.standard_cost,
+      })
       .from(schema.itemMaster)
-      .where(and(
-        eq(schema.itemMaster.item_name, name),
-        eq(schema.itemMaster.company_id, companyId),
-        eq(schema.itemMaster.is_active, true),
-        isNull(schema.itemMaster.deleted_at),
-      ))
+      .where(
+        and(
+          eq(schema.itemMaster.item_name, name),
+          eq(schema.itemMaster.company_id, companyId),
+          eq(schema.itemMaster.is_active, true),
+          isNull(schema.itemMaster.deleted_at),
+        ),
+      )
       .limit(1);
-    if (!row) throw new Error(`demo: item '${name}' not found for the demo company — run db-seed-demo-item-catalog first.`);
+    if (!row)
+      throw new Error(
+        `demo: item '${name}' not found for the demo company — run db-seed-demo-item-catalog first.`,
+      );
     cache.set(name, row);
     return row;
   };
@@ -66,7 +84,9 @@ export function createItemLookup(db: MySql2Database<typeof schema>, companyId: s
  * WEANING (creep feed, which no demo silo holds) and the exit stages are left
  * out on purpose: the demo never opens a batch at them.
  */
-export const SHED_ROLES_BY_STAGE: Readonly<Record<string, readonly ShedRole[]>> = {
+export const SHED_ROLES_BY_STAGE: Readonly<
+  Record<string, readonly ShedRole[]>
+> = {
   GESTATION: ['DRY_SOW'],
   FLUSH: ['DRY_SOW'],
   INSEMINATION: ['DRY_SOW'],
@@ -88,7 +108,10 @@ export const SHED_ROLES_BY_STAGE: Readonly<Record<string, readonly ShedRole[]>> 
  * matching shed without one (its feed then comes from the farm store, D6);
  * failing that null, which the forecast reports honestly as BATCH_SHED_UNKNOWN.
  */
-export function shedForStage(farm: DemoFarm, stageCode: string): DemoShed | null {
+export function shedForStage(
+  farm: DemoFarm,
+  stageCode: string,
+): DemoShed | null {
   const roles = SHED_ROLES_BY_STAGE[stageCode];
   if (!roles) return null;
   const candidates = shedsWithRole(farm, ...roles);
@@ -103,7 +126,12 @@ export interface EnsureBatchOpts {
   breedId: string;
   startDate: string;
   openingQuantity: number;
-  inputLines: { item_id: string; quantity: number; uom: string; rate?: number }[];
+  inputLines: {
+    item_id: string;
+    quantity: number;
+    uom: string;
+    rate?: number;
+  }[];
 }
 
 export type BatchEnsurer = (opts: EnsureBatchOpts) => Promise<string>;
@@ -111,11 +139,18 @@ export type BatchEnsurer = (opts: EnsureBatchOpts) => Promise<string>;
 const PIGGERY_LOB_ID = '60000000-6000-6000-6000-000000000007';
 
 /** Create-activate a batch per its DEMO remarks token, resume-safe. */
-export function createBatchEnsurer(db: MySql2Database<typeof schema>, batches: BatchService, ctx: DemoContext): BatchEnsurer {
+export function createBatchEnsurer(
+  db: MySql2Database<typeof schema>,
+  batches: BatchService,
+  ctx: DemoContext,
+): BatchEnsurer {
   return async function ensureBatch(opts: EnsureBatchOpts): Promise<string> {
     const tag = tagOf(opts.farm);
     const [existing] = await db
-      .select({ batch_id: schema.batchHeader.batch_id, status: schema.batchHeader.status })
+      .select({
+        batch_id: schema.batchHeader.batch_id,
+        status: schema.batchHeader.status,
+      })
       .from(schema.batchHeader)
       .where(eq(schema.batchHeader.remarks, opts.ref))
       .limit(1);
@@ -124,7 +159,9 @@ export function createBatchEnsurer(db: MySql2Database<typeof schema>, batches: B
         await batches.activate(existing.batch_id, ctx.tenantId);
         ctx.log(`${tag} batch ${opts.ref} was DRAFT — activated now`);
       } else {
-        ctx.log(`${tag} batch ${opts.ref} already ${existing.status} — skipped`);
+        ctx.log(
+          `${tag} batch ${opts.ref} already ${existing.status} — skipped`,
+        );
       }
       return existing.batch_id;
     }
@@ -133,8 +170,14 @@ export function createBatchEnsurer(db: MySql2Database<typeof schema>, batches: B
     // copies the batch's shed as it is built, and the forecast finds a batch's
     // silo through that shed. A batch with no shed would draw on the store.
     const shed = shedForStage(opts.farm, opts.stageCode);
-    if (!shed) ctx.log(`${tag} no shed carries stage ${opts.stageCode} — batch ${opts.ref} left unplaced (forecast: BATCH_SHED_UNKNOWN)`);
-    else if (!shed.siloId) ctx.log(`${tag} shed ${shed.code} for stage ${opts.stageCode} has no silo — batch ${opts.ref} will draw on the store`);
+    if (!shed)
+      ctx.log(
+        `${tag} no shed carries stage ${opts.stageCode} — batch ${opts.ref} left unplaced (forecast: BATCH_SHED_UNKNOWN)`,
+      );
+    else if (!shed.siloId)
+      ctx.log(
+        `${tag} shed ${shed.code} for stage ${opts.stageCode} has no silo — batch ${opts.ref} will draw on the store`,
+      );
 
     const created = await batches.create(
       {
@@ -165,11 +208,12 @@ export function createBatchEnsurer(db: MySql2Database<typeof schema>, batches: B
       .set({ farm_id: opts.farm.farmId })
       .where(eq(schema.batchHeader.batch_id, created.batch_id));
     await batches.activate(created.batch_id, ctx.tenantId);
-    ctx.log(`${tag} created + activated BATCH_WISE (headcount) batch ${created.batch_no} at ${opts.stageCode} in ${shed?.code ?? 'no shed'} (${opts.openingQuantity} head)`);
+    ctx.log(
+      `${tag} created + activated BATCH_WISE (headcount) batch ${created.batch_no} at ${opts.stageCode} in ${shed?.code ?? 'no shed'} (${opts.openingQuantity} head)`,
+    );
     return created.batch_id;
   };
 }
-
 
 export interface EnsureAnimalWiseBatchOpts {
   ref: string;
@@ -182,7 +226,9 @@ export interface EnsureAnimalWiseBatchOpts {
   animalIds: string[];
 }
 
-export type AnimalWiseBatchEnsurer = (opts: EnsureAnimalWiseBatchOpts) => Promise<string>;
+export type AnimalWiseBatchEnsurer = (
+  opts: EnsureAnimalWiseBatchOpts,
+) => Promise<string>;
 
 /**
  * Create-activate an ANIMAL_WISE batch per its DEMO remarks token, resume-safe.
@@ -191,11 +237,20 @@ export type AnimalWiseBatchEnsurer = (opts: EnsureAnimalWiseBatchOpts) => Promis
  * already on the goods receipt each animal was registered against. One
  * scheduler is created per distinct stage the animals stand in.
  */
-export function createAnimalWiseBatchEnsurer(db: MySql2Database<typeof schema>, batches: BatchService, ctx: DemoContext): AnimalWiseBatchEnsurer {
-  return async function ensureAnimalWiseBatch(opts: EnsureAnimalWiseBatchOpts): Promise<string> {
+export function createAnimalWiseBatchEnsurer(
+  db: MySql2Database<typeof schema>,
+  batches: BatchService,
+  ctx: DemoContext,
+): AnimalWiseBatchEnsurer {
+  return async function ensureAnimalWiseBatch(
+    opts: EnsureAnimalWiseBatchOpts,
+  ): Promise<string> {
     const tag = tagOf(opts.farm);
     const [existing] = await db
-      .select({ batch_id: schema.batchHeader.batch_id, status: schema.batchHeader.status })
+      .select({
+        batch_id: schema.batchHeader.batch_id,
+        status: schema.batchHeader.status,
+      })
       .from(schema.batchHeader)
       .where(eq(schema.batchHeader.remarks, opts.ref))
       .limit(1);
@@ -204,11 +259,16 @@ export function createAnimalWiseBatchEnsurer(db: MySql2Database<typeof schema>, 
         await batches.activate(existing.batch_id, ctx.tenantId);
         ctx.log(`${tag} batch ${opts.ref} was DRAFT — activated now`);
       } else {
-        ctx.log(`${tag} batch ${opts.ref} already ${existing.status} — skipped`);
+        ctx.log(
+          `${tag} batch ${opts.ref} already ${existing.status} — skipped`,
+        );
       }
       return existing.batch_id;
     }
-    if (opts.animalIds.length === 0) throw new Error(`demo: ${opts.ref} has no unassigned animals to build an Animal Wise batch from.`);
+    if (opts.animalIds.length === 0)
+      throw new Error(
+        `demo: ${opts.ref} has no unassigned animals to build an Animal Wise batch from.`,
+      );
 
     const created = await batches.create(
       {
@@ -230,7 +290,9 @@ export function createAnimalWiseBatchEnsurer(db: MySql2Database<typeof schema>, 
       .set({ farm_id: opts.farm.farmId })
       .where(eq(schema.batchHeader.batch_id, created.batch_id));
     await batches.activate(created.batch_id, ctx.tenantId);
-    ctx.log(`${tag} created + activated ANIMAL_WISE batch ${created.batch_no} from the register (${opts.animalIds.length} animal(s), shed ${opts.shed?.code ?? 'none'})`);
+    ctx.log(
+      `${tag} created + activated ANIMAL_WISE batch ${created.batch_no} from the register (${opts.animalIds.length} animal(s), shed ${opts.shed?.code ?? 'none'})`,
+    );
     return created.batch_id;
   };
 }
@@ -243,21 +305,48 @@ export function createAnimalWiseBatchEnsurer(db: MySql2Database<typeof schema>, 
  */
 export async function ensureSemenItem(
   db: MySql2Database<typeof schema>,
-  items: { update: (id: string, dto: any, tenantId: string, userPayload?: any) => Promise<unknown> },
+  items: {
+    update: (
+      id: string,
+      dto: any,
+      tenantId: string,
+      userPayload?: any,
+    ) => Promise<unknown>;
+  },
   itemId: string,
   tenantId: string,
   actor: unknown,
 ): Promise<boolean> {
   const I = schema.itemMaster;
-  const [row] = await db.select({ is_semen: I.is_semen, company_id: I.company_id, lot: I.is_lot_tracked, serial: I.is_serial_tracked, series: I.tracking_series_id })
-    .from(I).where(eq(I.item_id, itemId)).limit(1);
+  const [row] = await db
+    .select({
+      is_semen: I.is_semen,
+      company_id: I.company_id,
+      lot: I.is_lot_tracked,
+      serial: I.is_serial_tracked,
+      series: I.tracking_series_id,
+    })
+    .from(I)
+    .where(eq(I.item_id, itemId))
+    .limit(1);
   if (!row || row.is_semen) return false;
   const dto: Record<string, unknown> = { is_semen: true };
   if ((row.lot || row.serial) && !row.series) {
     const code = row.serial ? 'ITEM_SERIAL' : 'ITEM_LOT';
-    const [series] = await db.select({ id: schema.noSeries.id }).from(schema.noSeries)
-      .where(and(eq(schema.noSeries.company_id, row.company_id as string), eq(schema.noSeries.code, code))).limit(1);
-    if (!series) throw new Error(`ensureSemenItem: the company has no ${code} number series for the item's tracking.`);
+    const [series] = await db
+      .select({ id: schema.noSeries.id })
+      .from(schema.noSeries)
+      .where(
+        and(
+          eq(schema.noSeries.company_id, row.company_id as string),
+          eq(schema.noSeries.code, code),
+        ),
+      )
+      .limit(1);
+    if (!series)
+      throw new Error(
+        `ensureSemenItem: the company has no ${code} number series for the item's tracking.`,
+      );
     dto.tracking_series_id = series.id;
   }
   await items.update(itemId, dto, tenantId, actor);
