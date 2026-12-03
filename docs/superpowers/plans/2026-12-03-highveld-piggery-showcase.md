@@ -168,15 +168,20 @@ Backup from before: `exports/nf_example-before-highveld-stage4-2026-12-03.sql.gz
 
 **Checked as each user**, through the API with the Piggery area chosen (19 screens):
 
-- Farai and Chipo open every piggery screen except Monthly Ops.
+- Farai and Chipo open every piggery screen (Monthly Ops since the fix below).
 - Tatenda (Accountant) opens batches, feed forecast, customers, alerts and journals.
 - Blessing (Logistics Manager) opens only the trip register.
 - Kudzai (Head of Farm, Hillside) is refused every piggery screen.
 
+**Monthly Ops, fixed 3 Dec:** it found no fiscal year. The accounting months from the logistics build were
+tenant-wide (`company_id` NULL), and the report reads only the company's own months. `--stage4` now adds the
+company's months through the app: April 2026 to April 2027, with a new fiscal year each April. Nothing else reads
+accounting months, so postings are unaffected, and the 13 tenant-wide months are left in place. Hillside's report
+for 2026-27 matches the farrowing records month by month. Riverside's report has no rows, because it has no sows.
+Backup from before: `exports/nf_example-before-accounting-months-2026-12-03.sql.gz`.
+
 **Found, not changed:**
 
-- **Monthly Ops cannot open on Highveld.** Its accounting months were created tenant-wide on 2 Dec
-  (`company_id` NULL), and the report reads only the company's own months.
 - **Kudzai's role has no piggery permissions.** It was built for the second voucher approval only.
 - **Sales:** kg sold a sow, carcass weight and the slaughter panel stay empty. They come from abattoir kill-sheet
   files, and Highveld has none.

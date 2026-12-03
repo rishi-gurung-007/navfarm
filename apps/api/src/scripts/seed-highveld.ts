@@ -9,7 +9,7 @@
  *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --apply
  *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --stage4
  *
- * --stage4 adds only stage 4 (customers, diseases, alert rules, GM budget, treatments, forecast runs), after the
+ * --stage4 adds only stage 4 (the company's accounting months, customers, diseases, alert rules, GM budget, treatments, forecast runs), after the
  * history (seed-triplec-history.ts with HISTORY_LAYOUT=highveld) has been played.
  *
  * Plan: docs/superpowers/plans/2026-12-03-highveld-piggery-showcase.md. The API must be running (NAVFARM_API_URL).
@@ -1052,10 +1052,42 @@ async function ensureForecastRuns(): Promise<void> {
   console.log(`  feed forecast runs: ${created} saved for ${HV_STAGE4_DAY}`);
 }
 
+/**
+ * The company's own accounting months, April 2026 to April 2027, each fiscal year starting in April. The months made
+ * with the logistics build on 2 Dec are tenant-wide (no company), and Monthly Ops reads only the company's months,
+ * so it found no fiscal year. Nothing else reads them; the tenant-wide months are left as they are.
+ */
+async function ensureAccountingMonths(company: string): Promise<void> {
+  const have = new Set(
+    (
+      await rows(
+        "SELECT DATE_FORMAT(starting_date, '%Y-%m-%d') d FROM accounting_period WHERE company_id = ? AND deleted_at IS NULL",
+        [company],
+      )
+    ).map((r) => r.d),
+  );
+  let created = 0;
+  for (let i = 0; i <= 12; i += 1) {
+    const start = new Date(Date.UTC(2026, 3 + i, 1));
+    const starting_date = start.toISOString().slice(0, 10);
+    if (have.has(starting_date)) continue;
+    const r = await call('POST', '/accounting-period', {
+      company_id: company,
+      starting_date,
+      name: start.toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' }),
+      new_fiscal_year: start.getUTCMonth() === 3,
+    });
+    if (!ok(r)) throw new Error(`Accounting month ${starting_date}: ${why(r)}`);
+    created += 1;
+  }
+  console.log(`  accounting months: ${created} created for the company`);
+}
+
 async function stage4(): Promise<void> {
   console.log(`Highveld stage 4 on tenant ${TENANT_CODE}, against ${API}`);
   await login();
-  await companyId();
+  const company = await companyId();
+  await ensureAccountingMonths(company);
   await ensureStage4Masters();
   await ensureBudget();
   await ensureTreatments();
@@ -1063,6 +1095,10 @@ async function stage4(): Promise<void> {
   const count = async (sql: string) => Number((await rows(sql))[0].n);
   console.log('\nRead back from MySQL:');
   for (const [label, sql] of [
+    [
+      'company accounting months',
+      'SELECT COUNT(*) n FROM accounting_period WHERE company_id IS NOT NULL AND deleted_at IS NULL',
+    ],
     [
       'customers',
       'SELECT COUNT(*) n FROM customer_master WHERE deleted_at IS NULL',
@@ -1085,7 +1121,7 @@ async function stage4(): Promise<void> {
       'SELECT COUNT(*) n FROM feed_forecast_run WHERE archived_at IS NULL',
     ],
   ])
-    console.log(`  ${label.padEnd(20)}  ${await count(sql)}`);
+    console.log(`  ${label.padEnd(26)}  ${await count(sql)}`);
 }
 
 async function report(): Promise<void> {
