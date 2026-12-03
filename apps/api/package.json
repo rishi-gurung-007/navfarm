@@ -616,6 +616,22 @@
           "command": "node --env-file-if-exists=.env --import tsx src/scripts/reconcile-tenant-migrations.ts"
         }
       },
+      "db-fix-feed-inventory-account": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "options": {
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/fix-feed-inventory-account.ts",
+          "cwd": "apps/api"
+        }
+      },
+      "db-seed-test-sow-ggp-imp-f": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "options": {
+          "command": "DEMO_FARMS=${DEMO_FARMS:-MUL100,POR100} ../../node_modules/.bin/ts-node --transpile-only --project tsconfig.app.json -O '{\"module\":\"node16\",\"moduleResolution\":\"node16\",\"esModuleInterop\":true,\"ignoreDeprecations\":\"6.0\"}' src/scripts/seed-test-sow-ggp-imp-f.ts",
+          "cwd": "apps/api"
+        }
+      },
       "db-fix-litter-gilt-cost": {
         "executor": "nx:run-commands",
         "cache": false,

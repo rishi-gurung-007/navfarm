@@ -32,6 +32,8 @@ import { AnimalMedicationLogService } from '../../../modules/piggery/animal/anim
 import { BioCostingStartService } from '../../../modules/finance/bio-costing/bio-costing-start.service';
 import { BioCostingRunService } from '../../../modules/finance/bio-costing/bio-costing-run.service';
 import { ItemService } from '../../../modules/master-data/item/item.service';
+import { BatchDailyDataService } from '../../../modules/production/batch-daily-data/batch-daily-data.service';
+import { SchedulerHeaderService } from '../../../modules/production/scheduler-header/scheduler-header.service';
 import { GlAccountService } from '../../../modules/finance/gl-account/gl-account.service';
 import { storedBioCosting } from '../../../modules/master-data/item/item-bio-costing.rules';
 import { MatingType, PregCheckMethod, ConceptionResult } from '../../../modules/piggery/breeding/dto/breeding.dto';
@@ -43,7 +45,8 @@ import { randomUUID } from 'node:crypto';
 import { mappingDimensions } from '../../../modules/finance/gl-mapping/gl-mapping-fields';
 import type { DemoChapter, DemoContext } from '../chapter';
 import { pensForRole } from '../farms';
-import { createAnimalWiseBatchEnsurer, createItemLookup, shedForStage } from '../batch-helpers';
+import { createAnimalWiseBatchEnsurer, createItemLookup, ensureSemenItem, shedForStage } from '../batch-helpers';
+import { lockDailyEntryThrough } from '../lock-daily-entry';
 import { ensureBirthJournalMapping } from './15-full-flow';
 
 export const PROJECT_COSTING_FROM = '2025-01-01';
@@ -462,6 +465,8 @@ export const projectFullChapter: DemoChapter = {
 
     // semen, AI, pregnancy check, farrowing, weaning: per round, per group
     const semenItem = await item(SEMEN_ITEM);
+    // A collection goes only into an item marked as semen (0266): switched on on its card, as a person would, before the first collection.
+    if (await ensureSemenItem(db, ctx.app.get(ItemService), semenItem.item_id, ctx.tenantId, actor)) ctx.log(`  ${SEMEN_ITEM}: marked as a semen item`);
     const piglet = await item(PIGLET_ITEM);
     const lotOf = async (boarTag: string, date: string) => {
       const [lot] = await db.select({ id: schema.semenBatch.semen_batch_id }).from(schema.semenBatch).where(and(eq(schema.semenBatch.boar_animal_id, idOf(boarTag)), eq(schema.semenBatch.collection_date, date))).limit(1);
@@ -547,6 +552,7 @@ export const projectFullChapter: DemoChapter = {
 
     // ── 5. Walk the months in order: the month's events, then the month's runs.
     events.sort((a, b) => a.date.localeCompare(b.date));
+    const lockDeps = { db, batches, daily: ctx.app.get(BatchDailyDataService), schedulers: ctx.app.get(SchedulerHeaderService), tenantId: ctx.tenantId, actor };
     let next = 0;
     const runMonth = async (batch: string, month: string) => {
       let calculated: { runs: any[]; failed: Array<{ item_code: string; error: string }> };
@@ -565,6 +571,10 @@ export const projectFullChapter: DemoChapter = {
       const end = monthEnd(m);
       while (next < events.length && events[next].date <= end) await events[next++].run();
       if (end > last) break;
+      // A month is costed only once each batch's daily data is entered and locked through its end (bio-costing-data-entry.ts): the days are posted
+      // as the Data Entry screen does, zeros on the mandatory lines (feed and overhead are the chapter's own transactions), then the runs.
+      await lockDailyEntryThrough(lockDeps, batchId, end);
+      if (giltBatchId) await lockDailyEntryThrough(lockDeps, giltBatchId, end);
       await runMonth(batchId, m);
       if (giltBatchId) await runMonth(giltBatchId, m);
     }

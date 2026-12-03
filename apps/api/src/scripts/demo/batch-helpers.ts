@@ -234,3 +234,32 @@ export function createAnimalWiseBatchEnsurer(db: MySql2Database<typeof schema>, 
     return created.batch_id;
   };
 }
+
+/**
+ * Switches on "Semen item" on an item's card (ItemService.update, as the item screen does) when it is not already on: since migration 0266 only an
+ * item marked as semen holds semen lots, and a collection into any other item is refused. The card also asks a lot- or serial-tracked item for its
+ * Item Tracking No. Series; one seeded without it gets the company's ITEM_LOT (or ITEM_SERIAL) series in the same save, as a person filling the
+ * card would have to. Returns whether it changed anything.
+ */
+export async function ensureSemenItem(
+  db: MySql2Database<typeof schema>,
+  items: { update: (id: string, dto: any, tenantId: string, userPayload?: any) => Promise<unknown> },
+  itemId: string,
+  tenantId: string,
+  actor: unknown,
+): Promise<boolean> {
+  const I = schema.itemMaster;
+  const [row] = await db.select({ is_semen: I.is_semen, company_id: I.company_id, lot: I.is_lot_tracked, serial: I.is_serial_tracked, series: I.tracking_series_id })
+    .from(I).where(eq(I.item_id, itemId)).limit(1);
+  if (!row || row.is_semen) return false;
+  const dto: Record<string, unknown> = { is_semen: true };
+  if ((row.lot || row.serial) && !row.series) {
+    const code = row.serial ? 'ITEM_SERIAL' : 'ITEM_LOT';
+    const [series] = await db.select({ id: schema.noSeries.id }).from(schema.noSeries)
+      .where(and(eq(schema.noSeries.company_id, row.company_id as string), eq(schema.noSeries.code, code))).limit(1);
+    if (!series) throw new Error(`ensureSemenItem: the company has no ${code} number series for the item's tracking.`);
+    dto.tracking_series_id = series.id;
+  }
+  await items.update(itemId, dto, tenantId, actor);
+  return true;
+}

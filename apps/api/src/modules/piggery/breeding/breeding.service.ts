@@ -1138,39 +1138,16 @@ export class BreedingService {
       })
       .where(eq(schema.animalRegister.animal_id, dto.sow_animal_id));
 
-    // The litter opens at its cost, not at nil (BBP: the sow's accumulated WIP cost over the piglets born alive).
-    let birthNote = '';
-    let birthCost: Awaited<
-      ReturnType<LitterCostService['allocateAtBirth']>
-    > | null = null;
-    if (pigletLot) {
-      birthCost = await this.litterCost.allocateAtBirth(
-        newRecord as any,
-        sow,
-        live,
-        tenantId,
-        userPayload,
-      );
-      birthNote =
-        birthCost.note +
-        (birthCost.journal
-          ? ` Journal ${birthCost.journal} posted (Dr Piglets Inventory / Cr Biological Asset WIP).`
-          : birthCost.moved > 0
-            ? ' No GL mapping for BIO_LITTER_BIRTH, so no journal was posted.'
-            : '');
-      if (birthCost.perPiglet) {
-        await this.db
-          .update(schema.farrowingRecord)
-          .set({ cost_per_piglet: birthCost.perPiglet })
-          .where(eq(schema.farrowingRecord.farrow_id, farrowId));
-        newRecord.cost_per_piglet = birthCost.perPiglet as any;
-      }
-    }
+    // Arun, 3 Dec 2026: nothing of the sow's cost moves at the farrowing. The litter opens at nil and takes all of it at the weaning, over the piglets weaned
+    // (LitterCostService.allocate), so a piglet lost before the weaning carries none of it.
+    const birthNote = pigletLot
+      ? ` The litter opens at 0.00: ${sow.animal_code}'s cost from her mating moves to the weaned piglets at the weaning.`
+      : '';
 
     return {
       ...newRecord,
       piglet_batch_no: pigletLot?.batch_no ?? null,
-      cost_warning: birthCost?.zeroCost ? birthCost.note.trim() : null,
+      cost_warning: null,
       message:
         `Farrowing recorded: ${live} live piglets born (litter ${parityNumber}). Sow status set to LACTATING; parity is now ${parityNumber}.` +
         (pigletLot
@@ -1317,8 +1294,8 @@ export class BreedingService {
         );
         pigletNote += ` ${lost} lost before weaning.`;
       }
-      // The litter is costed here, after the losses and before the move: what the sow cost over her lactation is
-      // spread over the piglets that were weaned, so it travels with them.
+      // The litter is costed here, after the losses and before the move: ALL the sow cost it (mating to farrowing, and her lactation)
+      // is spread over the piglets that were weaned, so it travels with them (Arun, 3 Dec 2026); the piglets lost were written off at nil.
       const costed = await this.litterCost.allocate(
         farrow,
         sow,

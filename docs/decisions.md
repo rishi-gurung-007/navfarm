@@ -5314,3 +5314,60 @@ Z-line + other lines: together", "filters for the report". He accepted these rea
 - **Filters:** Year, Farm, Month From, Month To, Line (a breed). The Excel export is the view on screen.
 - **Every accounting month of the year is listed**, each with its calendar year ("January 2027"); a month not yet
   started shows no figures. This replaces "up to today".
+
+## 3 Dec 2026 — Swine Feeds are carried in 170100 Feed Inventory, bought and issued alike (Arun's instruction, in session; awaiting Finance)
+
+Found while answering the manager's review of PIG-2026-T02's costing export. GLMAP-037 (made on the GL Mapping screen on 26 Nov) sent a POSITIVE
+PURCHASE of ICAT-004 Swine Feeds to 170110 Feed Raw Material Inventory, while ICAT-004 had no row of its own for consumption, transfers or
+variances, so those took the general rows and credited 170100 Feed Inventory. 170110 held 189,850.00 bought and never issued; 170100 held
+11,855.25 net, relieved of feed it never received. Together they equalled the stock ledger (201,705.25); neither did alone.
+
+1. **170100 is the feed account.** All nine ICAT-004 items are finished feeds (gestation mash, lactation diet, creep, grower, finisher), not raw
+   material. When feed-mill raw materials (maize, soybean meal) are set up, they get their own category pointing at 170110.
+2. **Applied on `nf_devco`** with `pnpm nx run api:db-fix-feed-inventory-account -- --keep 170100 --apply` (read-only by default, `--verify`
+   rolls back; `--keep 170110` does the opposite by adding ICAT-004 rows). GLMAP-037's debit is now 170100. JE-001291 (GL_RECLASS,
+   `RECLASS-ICAT-004-170110-170100`, dated 3 Dec 2026) moved 189,850.00 Dr 170100 / Cr 170110. No posted journal was edited, so a trial
+   balance dated before 3 Dec still shows the split.
+3. **Proof:** every feed posting type resolves to 170100 through `GlPostingService.resolveMapping`; 170100 = 201,705.25 = the stock ledger's
+   ICAT-004 value; 170110 = 0; a second pass changed nothing. Read back from MySQL. Backup of the four tables touched:
+   `backups/nf_devco-before-feed-account-fix-2026-12-03.sql`.
+
+## 3 Dec 2026 — Test sow PIG-2026-T03 on GGP-IMP-F replaces PIG-2026-T02 for the costing review (Arun's choice, in session)
+
+PIG-2026-T02 is a female registered on the male item GGP-IMP-M (the app has no way to change an animal's item, and does not check the
+item's gender at registration). Rather than re-cost her history, Arun chose a new test animal. T02 is left as she is.
+
+1. **`pnpm nx run api:db-seed-test-sow-ggp-imp-f`** (read-only / `--verify` / `--apply`) copies T02's life through the app's own services on
+   GGP-IMP-F, in her own animal-wise batch: receipt GR-000019 (3,000, 1 Jan 2026), registration, 310 days of 2.5 kg gestation mash entered and
+   posted day by day, Insemination and AI from LOT-00007 on 10 Jul, Farrowing on 7 Nov (10 born alive). T02's scheduler lines had been edited
+   on the screen (feed with no end day, medication off, a "Morning Feed" line now generated as "Insemination Feed"); the script gives the new
+   scheduler the same settings, by activity name, else by line type and item.
+2. **Applied on `nf_devco`:** PIG-2026-T03, BATCH-000010, litter LOT-00009. Costing start 20 Aug 2026; 231 days capitalised (288.75, Dr 150100);
+   79 expensed (98.75, Dr 610200); runs BCR-2026-00070/71/72 = 40.6997 / 105.1408 / 105.1408 (Dr 520100 / Cr 150110); the litter took 150.00
+   (51.25 from her asset, 98.75 from expense), 15.00 a piglet; book value 2,986.5187. Every figure equals the hand calculation; read back from
+   MySQL and on the animal card. Backup: `backups/nf_devco-before-test-sow-T03-2026-12-03.sql`.
+3. **Seen on the way, not changed:** the costing scheduler made the August and September runs itself (SCHEDULED) but not October, which the
+   script calculated (MANUAL); the AI mating posted a BIO_SEMEN_USE journal of 0.00 because LOT-00007 carries no cost.
+
+## 3 Dec 2026 — A litter takes all of its sow's cost at the weaning, over the piglets weaned (Arun's decision, in session; replaces the move at birth)
+
+Arun: "when litters weaning then all sow cost goes to the weaned piglets", and, offered a company setting, "replace outright".
+
+1. **Nothing moves at the farrowing.** `BreedingService.recordFarrowing` no longer calls the litter cost; the lot opens at nil, the farrowing record has
+   no cost per piglet, and the message says the sow's cost moves at the weaning. `LitterCostService.allocateAtBirth` is gone.
+2. **At the weaning `LitterCostService.allocate` moves both windows**, dated the weaning: the pregnancy window (the named mating, else 116 days
+   before the farrowing, to the day before it; document types `LITTER_BIRTH_COST`, `LITTER_BIRTH_EXP_*`, as before) and the lactation window
+   (farrowing to weaning; `LITTER_COST*`), capitalised (out of her asset and her batch's share) and expensed (reclass out of the expense account).
+   Cost per piglet = all the lot was given / piglets weaned. The losses are recorded before it, so a piglet lost before the weaning is written off
+   at nil and the weaned carry its share.
+3. **A gilt picked before the weaning** (`GiltSelectionService.settleCost`, `pending`) takes the cost of both windows to that day over the head in
+   the lot; the weaning moves the rest (each window and kind is moved once).
+4. **Departs from BBP-2** ("accumulated WIP cost ... divided across the live piglets born") and from the 13 Nov answer (pregnancy at birth). For a
+   mature sow, her expensed feed sits in 610200 until the weaning, so a farrowing and weaning in different months shift P&L between them.
+5. **Existing litters:** LOT-00008 (T02) and LOT-00009 (T03), farrowed before the change, already hold their pregnancy cost; their weaning moves only
+   what is left (no double move). Every other litter on `nf_devco` is weaned.
+6. **Proof:** unit specs (358 pass in litter cost, breeding, gilt selection); `tsc --noEmit` clean; on `nf_devco`,
+   `db-seed-test-sow-ggp-imp-f -- --verify --code PIG-2026-T04 --wean` built a sow through farrowing (no move, book value 3,037.7687, lot nil) and a
+   weaning of 9 of 10 on 3 Dec (51.25 capitalised + 98.75 expensed moved, 16.6667 a piglet, book value 2,986.5187, the lost piglet at nil), rolled
+   back (binary log position unchanged). The dev API bundle carries the change. **Not yet updated:** `verify-costing-test` (L3-L5) and
+   `verify-project-full` (L1, K5) still expect the cost at birth; they check rebuilt demo databases.

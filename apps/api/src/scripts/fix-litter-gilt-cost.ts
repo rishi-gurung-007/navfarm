@@ -158,10 +158,9 @@ async function scenario(ctx: DemoContext) {
 
   // ---- 3. the sow's expensed feed and overhead, as the farrowing and the weaning hand them over ----------------------------------------------------
   console.log('\n3. Sow\'s expensed feed and overhead to the litter');
-  const birth = await litterCost.allocateAtBirth(farrow, sow, liveBorn, tenantId, userPayload);
-  console.log(`  at birth (mating to ${addDays(farrowingDate, -1)}): moved ${birth.moved.toFixed(2)}`);
+  // Applied on 2 Dec 2026. Since 3 Dec the weaning's move carries both windows (mating to farrowing, farrowing to weaning); there is no move at birth.
   const wean = await litterCost.allocate(farrow, sow, { asOf: weanDate, divisor: weaned || liveBorn }, tenantId, userPayload);
-  console.log(`  at weaning (${farrowingDate} to ${weanDate}): moved ${wean.moved.toFixed(2)}`);
+  console.log(`  at weaning (mating to ${weanDate}): moved ${wean.moved.toFixed(2)}`);
 
   // ---- 4. the gilts take the lot's corrected cost per head -------------------------------------------------------------------------------------------
   console.log('\n4. Gilts to the lot\'s corrected cost per head');
@@ -257,9 +256,7 @@ async function scenario(ctx: DemoContext) {
   near("the sow's asset account gave the litter its capitalised cost at birth", -net(sowAccount), birthCapitalised);
 
   console.log('\nAsking again');
-  const again1 = await litterCost.allocateAtBirth(farrow, sow, liveBorn, tenantId, userPayload);
   const again2 = await litterCost.allocate(farrow, sow, { asOf: weanDate, divisor: weaned || liveBorn }, tenantId, userPayload);
-  near('moves nothing more at birth', again1.moved, 0);
   near('moves nothing more at weaning', again2.moved, 0);
 
   console.log(`\n  after: lot ${after.lotValue.toFixed(2)} for ${head} head, cost per piglet ${perHead.toFixed(4)}, gilts ${giltsNow.map((g) => `${g.animal_code} ${Number(g.book_value).toFixed(2)}`).join(', ')}`);

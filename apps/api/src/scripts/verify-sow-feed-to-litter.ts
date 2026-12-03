@@ -84,12 +84,10 @@ async function scenario(ctx: DemoContext) {
   const before = { ledger: await sowLedgerRows(), book: await sowBook(), nca: await lotNca() };
   const alreadyBirth = (await litter.totalAllocated(farrow.piglet_batch_id!, tenantId));
 
-  console.log('\nThe birth move');
-  const birth = await litter.allocateAtBirth(farrow, sow, piglets, tenantId);
-  near('the expensed part moved at birth is the sow\'s feed + overhead from mating to the day before the farrowing', birth.moved, birthFeed + birthOh);
-  console.log('\nThe weaning move');
+  // Since 3 Dec 2026 there is no move at the farrowing: the weaning's move carries both windows.
+  console.log('\nThe weaning move (mating to the weaning)');
   const wean = await litter.allocate(farrow, sow, { asOf: weanDate, divisor: piglets }, tenantId);
-  near('the expensed part moved at weaning is her feed + overhead from the farrowing to the weaning', wean.moved, lactFeed + lactOh);
+  near('the expensed part moved at weaning is her feed + overhead from the mating to the weaning (both windows)', wean.moved, birthFeed + birthOh + lactFeed + lactOh);
 
   const total = r4(birthFeed + birthOh + lactFeed + lactOh);
   near('the lot rose by exactly the sum of both', (await lotNca()) - before.nca, total);
@@ -112,9 +110,7 @@ async function scenario(ctx: DemoContext) {
   check('every journal balances', heads.every((h) => Math.abs(Number(h.total_debit ?? 0) - Number(h.total_credit ?? 0)) < 0.0001) && lines.reduce((n, l) => n + Number(l.debit_amount) - Number(l.credit_amount), 0) < 0.0001, true);
 
   console.log('\nAsking again');
-  const again1 = await litter.allocateAtBirth(farrow, sow, piglets, tenantId);
   const again2 = await litter.allocate(farrow, sow, { asOf: weanDate, divisor: piglets }, tenantId);
-  near('moves nothing more at birth', again1.moved, 0);
   near('moves nothing more at weaning', again2.moved, 0);
   near('the lot did not rise again', (await lotNca()) - before.nca, total);
 

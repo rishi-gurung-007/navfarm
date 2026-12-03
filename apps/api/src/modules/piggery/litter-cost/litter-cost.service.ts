@@ -13,7 +13,11 @@ const LACTATION_DOC = 'LITTER_COST';
 const BIRTH_DOC = 'LITTER_BIRTH_COST';
 
 /**
- * Finance, 13 Nov 2026: a mature sow's feed and overhead go to her litter (mating to the day before the farrowing, at birth; farrowing to weaning, at weaning).
+ * Arun, 3 Dec 2026 (replacing the move at birth): ALL of a sow's cost for a litter goes to it AT THE WEANING, over the piglets weaned: her cost from the mating to the
+ * day before the farrowing (the pregnancy window, document types LITTER_BIRTH_*) and from the farrowing to the weaning (the lactation window, LITTER_COST_*). The
+ * litter opens at nil at the farrowing, so a piglet that dies before the weaning is written off at nil and the piglets weaned carry the whole cost. A gilt picked
+ * before the weaning takes the sow's cost to that day (both windows), over the head then in the lot; the weaning moves the rest.
+ * Finance, 13 Nov 2026: a mature sow's feed and overhead go to her litter.
  * Once she is past her costing start her feed is expensed, so none of it sits in her WIP. It is handed over by a reclass, not by changing her book value: Dr the
  * piglet lot / Cr the expense account it was charged to. Her amortisation is never part of it (BBP-2 S.NO.3, S.NO.6). One document type per window and kind of cost,
  * so each is moved once however often the move is asked for.
@@ -209,19 +213,29 @@ export class LitterCostService {
   ): Promise<number> {
     const sowBatchId = farrow.batch_id ?? sow.current_batch_id;
     if (!farrow.piglet_batch_id || !sowBatchId) return 0;
-    const held = await this.capitalisedLactationCost(sow, sowBatchId, String(farrow.farrowing_date).slice(0, 10), asOf, tenantId);
+    const farrowingDate = String(farrow.farrowing_date).slice(0, 10);
+    if (!isDay(farrowingDate)) return 0;
+    const from = await this.pregnancyStart(farrow);
+    // Both windows, each less what the lot already holds of it, capped by what her batch carries.
+    const preg = await this.capitalisedLactationCost(sow, sowBatchId, from, addDays(farrowingDate, -1), tenantId);
+    const lact = await this.capitalisedLactationCost(sow, sowBatchId, farrowingDate, asOf, tenantId);
     const [sowState] = await this.db.select().from(schema.batchBioAssetState).where(eq(schema.batchBioAssetState.batch_id, sowBatchId)).limit(1);
-    const already = await this.alreadyAllocated(farrow.piglet_batch_id, tenantId);
-    const capitalised = Math.max(0, Math.min(held.own + held.shared - already, Number(sowState?.nca_book_value) || 0));
-    // Plus the expensed feed and overhead a mature sow still owes her litter (Finance, 13 Nov).
-    const expensed = (await this.expensedPlan('LACTATION', farrow, sow, { from: String(farrow.farrowing_date).slice(0, 10), to: asOf }, tenantId)).items.reduce((n, i) => n + i.toMove, 0);
+    const owed =
+      Math.max(0, preg.own + preg.shared - (await this.alreadyAllocated(farrow.piglet_batch_id, tenantId, 'BIRTH'))) +
+      Math.max(0, lact.own + lact.shared - (await this.alreadyAllocated(farrow.piglet_batch_id, tenantId, 'LACTATION')));
+    const capitalised = Math.max(0, Math.min(owed, Number(sowState?.nca_book_value) || 0));
+    // Plus the expensed feed and overhead a mature sow still owes her litter (Finance, 13 Nov), in both windows.
+    const owedExpensed = async (kind: 'BIRTH' | 'LACTATION', win: { from: string; to: string }) =>
+      (await this.expensedPlan(kind, farrow, sow, win, tenantId)).items.reduce((n, i) => n + i.toMove, 0);
+    const expensed = (await owedExpensed('BIRTH', { from, to: addDays(farrowingDate, -1) })) + (await owedExpensed('LACTATION', { from: farrowingDate, to: asOf }));
     return Number((capitalised + expensed).toFixed(4));
   }
 
   /**
-   * Moves the sow's not-yet-moved lactation cost to `asOf` into the litter's lot. The sow's own part is written against HER ledger (her card falls by it), the
-   * rest against her batch, and the whole to the lot. `divisor` is how many piglets the litter's cost per piglet is spread over (the piglets weaned, or the
-   * head in the lot now). Returns what to add to a message, the cost per piglet, and what was moved this time.
+   * Moves everything the sow has not yet handed her litter, to `asOf`, into the litter's lot: her pregnancy cost (mating to the day before the farrowing) and her
+   * lactation cost (farrowing to `asOf`), capitalised and expensed. Called at the weaning (`divisor` = the piglets weaned) and before a gilt is taken from an
+   * unweaned litter (`divisor` = the head in the lot then). The sow's own capitalised part is written against HER ledger (her card falls by it), the rest against
+   * her batch, and the whole to the lot. Returns what to add to a message, the litter's cost per piglet (all it was given over `divisor`), and what moved.
    */
   async allocate(
     farrow: typeof schema.farrowingRecord.$inferSelect,
@@ -230,55 +244,41 @@ export class LitterCostService {
     tenantId: string,
     userPayload?: { userId?: string },
   ): Promise<{ note: string; perPiglet: string | null; moved: number; journal: string | null }> {
-    const from = String(farrow.farrowing_date).slice(0, 10);
-    const capitalised = await this.move('LACTATION', farrow, sow, { from, to: opts.asOf, asOf: opts.asOf, divisor: opts.divisor }, tenantId, userPayload);
-    // The capitalised part is journalled as the birth's is (before 2 Dec 2026 it moved in the ledger only, and the GL kept it on the sow).
-    const capitalisedJournal = capitalised.moved >= 0.005 ? await this.journalCapitalisedMove('LACTATION', farrow, sow, capitalised, opts.asOf, tenantId, userPayload) : null;
-    const capitalisedNote = capitalised.note + (capitalisedJournal ? ` Journal ${capitalisedJournal} posted (Dr Piglets Inventory / Cr the sow's asset).` : '');
-    const expensed = await this.moveExpensed('LACTATION', farrow, sow, { from, to: opts.asOf, asOf: opts.asOf }, tenantId, userPayload);
-    if (!(expensed.moved >= 0.005) || !farrow.piglet_batch_id) return { note: capitalisedNote, perPiglet: capitalised.perPiglet, moved: capitalised.moved, journal: capitalisedJournal };
-    // The litter's cost per piglet is everything the lot has been given, capitalised and expensed, over the piglets it is spread over.
-    const per = opts.divisor > 0 ? ((await this.totalAllocated(farrow.piglet_batch_id, tenantId)) / opts.divisor).toFixed(6) : capitalised.perPiglet;
-    return { note: capitalisedNote + expensed.note, perPiglet: per, moved: Math.round((capitalised.moved + expensed.moved) * 1e4) / 1e4, journal: capitalisedJournal ?? expensed.journal };
+    const farrowingDate = String(farrow.farrowing_date).slice(0, 10);
+    const lactation = { from: farrowingDate, to: opts.asOf, asOf: opts.asOf };
+    // A farrowing with no date has no pregnancy window to read (it cannot happen through the screens; kept as the lactation-only move it was).
+    const windows: Array<readonly ['BIRTH' | 'LACTATION', { from: string; to: string; asOf: string }]> = isDay(farrowingDate)
+      ? [['BIRTH', { from: await this.pregnancyStart(farrow), to: addDays(farrowingDate, -1), asOf: opts.asOf }], ['LACTATION', lactation]]
+      : [['LACTATION', lactation]];
+    let moved = 0;
+    let journal: string | null = null;
+    let note = '';
+    let perPiglet: string | null = null;
+    for (const [kind, win] of windows) {
+      const capitalised = await this.move(kind, farrow, sow, { ...win, divisor: opts.divisor }, tenantId, userPayload);
+      // The capitalised part is journalled (Dr Piglets Inventory / Cr the sow's asset, and her batch's share out of the batch's account).
+      const capitalisedJournal = capitalised.moved >= 0.005 ? await this.journalCapitalisedMove(kind, farrow, sow, capitalised, opts.asOf, tenantId, userPayload) : null;
+      const expensed = await this.moveExpensed(kind, farrow, sow, win, tenantId, userPayload);
+      moved += capitalised.moved + expensed.moved;
+      journal = journal ?? capitalisedJournal ?? expensed.journal;
+      note += capitalised.note + (capitalisedJournal ? ` Journal ${capitalisedJournal} posted (Dr Piglets Inventory / Cr the sow's asset).` : '') + expensed.note;
+      perPiglet = capitalised.perPiglet ?? perPiglet;
+    }
+    // The litter's cost per piglet is everything the lot has been given, capitalised and expensed, both windows, over the piglets it is spread over.
+    if (farrow.piglet_batch_id && opts.divisor > 0) {
+      const total = await this.totalAllocated(farrow.piglet_batch_id, tenantId);
+      perPiglet = total >= 0.005 ? (total / opts.divisor).toFixed(6) : perPiglet;
+    }
+    return { note, perPiglet, moved: Math.round(moved * 1e4) / 1e4, journal };
   }
 
-  /**
-   * The litter's cost at birth (BBP: "Cost per Piglet = Total Accumulated WIP Cost (per sow) / Total Live Piglets Born"): the sow's capitalised feed, drug and
-   * overhead from her mating to the day before the farrowing move from her into the new piglet lot, so the litter opens at its cost, not at nil. Where a GL mapping
-   * for BIO_LITTER_BIRTH is set up the journal is posted too (Dr Piglets Inventory, Current Biological Asset / Cr Biological Asset WIP).
-   * ASSUMPTION awaiting Finance: the WIP window is mating to farrowing, and the sow's capitalised cost on her bio-asset ledger is her WIP.
-   */
-  async allocateAtBirth(
-    farrow: typeof schema.farrowingRecord.$inferSelect,
-    sow: typeof schema.animalRegister.$inferSelect,
-    liveBorn: number,
-    tenantId: string,
-    userPayload?: { userId?: string },
-  ): Promise<{ note: string; perPiglet: string | null; moved: number; journal: string | null; zeroCost: boolean }> {
+  /** The first day of the pregnancy window: the mating the farrowing names, else 116 days before the farrowing. */
+  private async pregnancyStart(farrow: typeof schema.farrowingRecord.$inferSelect): Promise<string> {
     const farrowingDate = String(farrow.farrowing_date).slice(0, 10);
     const [mating] = farrow.breeding_id
       ? await this.db.select({ d: schema.breedingRecord.mating_date }).from(schema.breedingRecord).where(eq(schema.breedingRecord.breeding_id, farrow.breeding_id)).limit(1)
       : [];
-    const from = mating?.d ? String(mating.d).slice(0, 10) : addDays(farrowingDate, -116);
-    const moved = await this.move('BIRTH', farrow, sow, { from, to: addDays(farrowingDate, -1), asOf: farrowingDate, divisor: liveBorn }, tenantId, userPayload);
-    let journal: string | null = null;
-    if (moved.moved >= 0.005) journal = await this.journalCapitalisedMove('BIRTH', farrow, sow, moved, farrowingDate, tenantId, userPayload);
-    // Finance, 13 Nov: a mature sow's expensed feed and overhead from her mating go to the litter too, by a reclass journal.
-    const capitalisedMoved = moved.moved;
-    const expensed = await this.moveExpensed('BIRTH', farrow, sow, { from, to: addDays(farrowingDate, -1), asOf: farrowingDate }, tenantId, userPayload);
-    if (expensed.moved >= 0.005 && farrow.piglet_batch_id) {
-      moved.moved = Math.round((moved.moved + expensed.moved) * 1e4) / 1e4;
-      if (liveBorn > 0) moved.perPiglet = ((await this.totalAllocated(farrow.piglet_batch_id, tenantId)) / liveBorn).toFixed(6);
-      journal = journal ?? expensed.journal;
-    }
-    // Nothing to hand on is a fact worth stating: the litter, and the gilts taken from it, carry no cost until the lactation cost moves at the weaning.
-    const zeroCost = !(moved.moved >= 0.005);
-    const note = expensed.moved >= 0.005 && !(capitalisedMoved >= 0.005)
-      ? ''
-      : zeroCost
-      ? ` The litter opens at 0.00: ${sow.animal_code} had no feed, drug or overhead capitalised between ${from} and ${addDays(farrowingDate, -1)} (feed from her costing start is expensed, and a sow with no feed entered before the farrowing has none), so piglets and gilts carry no cost until the lactation cost moves at the weaning.`
-      : `${moved.note} Basis: the sow's capitalised feed, drug, overhead and semen from ${from} to ${addDays(farrowingDate, -1)} (the window awaits Finance's confirmation).`;
-    return { note: note + expensed.note, perPiglet: moved.perPiglet, moved: moved.moved, journal, zeroCost };
+    return mating?.d ? String(mating.d).slice(0, 10) : addDays(farrowingDate, -116);
   }
 
   private async move(
@@ -363,7 +363,7 @@ export class LitterCostService {
     if (ownPart >= 0.005) await this.animalBookValue.refreshCache([sow.animal_id]);
     return {
       note: kind === 'BIRTH'
-        ? ` Litter cost at birth ${total.toFixed(2)} (${sow.animal_code}'s cost from mating) moved to the piglet lot: ${perPiglet.toFixed(4)} per piglet born alive.`
+        ? ` Pregnancy cost ${total.toFixed(2)} (${sow.animal_code}'s capitalised cost from mating to farrowing) moved to the piglet lot.`
         : ` Lactation cost ${total.toFixed(2)} moved from ${sow.animal_code} to the piglet lot (${perPiglet.toFixed(4)} per piglet).`,
       perPiglet: perPiglet.toFixed(6),
       moved: total,
@@ -392,7 +392,7 @@ export class LitterCostService {
     const [lot] = await this.db.select().from(schema.batchHeader).where(eq(schema.batchHeader.batch_id, farrow.piglet_batch_id)).limit(1);
     const per = moved.perPiglet ? Number(moved.perPiglet).toFixed(4) : '';
     const what = kind === 'BIRTH'
-      ? `Litter ${farrow.piglet_lot_no ?? ''} born to ${sow.animal_code}: cost per piglet ${per}`
+      ? `${sow.animal_code}'s pregnancy cost to her litter ${farrow.piglet_lot_no ?? ''} (mating to farrowing, moved ${postingDate}): cost per piglet ${per}`
       : `${sow.animal_code}'s lactation cost to her litter ${farrow.piglet_lot_no ?? ''} (farrowing to ${postingDate}): cost per piglet ${per}`;
     const parts = [
       { amount: moved.own, description: what, credit: () => this.glPosting.animalAssetAccountId(sow.animal_id) },
@@ -418,6 +418,8 @@ export class LitterCostService {
     return journal;
   }
 }
+
+const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
 
 function addDays(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);

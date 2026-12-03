@@ -873,21 +873,14 @@ describe('BreedingService', () => {
       ).toEqual({ f1: 1, f2: 0 });
     });
 
-    it("opens the litter at the sow's cost over the piglets born alive, records it as the litter's cost per piglet, and says so", async () => {
+    it("moves none of the sow's cost at the farrowing: the litter opens at nil, with no cost per piglet until the weaning, and says so (3 Dec 2026)", async () => {
       rows.set(schema.animalRegister, [sow]);
       pigletLots.createLot.mockResolvedValue({
         batch_id: 'b-pig',
         batch_no: 'BATCH-000010',
         lot_no: 'LOT-00009',
       });
-      const birth = jest
-        .spyOn((service as any).litterCost, 'allocateAtBirth')
-        .mockResolvedValue({
-          note: ' Litter cost at birth 16.50 moved.',
-          perPiglet: '1.650000',
-          moved: 16.5,
-          journal: 'JE-000140',
-        });
+      const move = jest.spyOn((service as any).litterCost, 'allocate');
       const result: any = await service.recordFarrowing(
         {
           sow_animal_id: 'sow-1',
@@ -897,25 +890,14 @@ describe('BreedingService', () => {
         } as any,
         'tenant-1',
       );
-      expect(birth).toHaveBeenCalledWith(
-        expect.objectContaining({
-          piglet_batch_id: 'b-pig',
-          farrowing_date: '2026-10-09',
-        }),
-        expect.anything(),
-        10,
-        'tenant-1',
-        undefined,
-      );
+      expect(move).not.toHaveBeenCalled();
       const sets = mockDbUpdate.mock.results.flatMap((r) =>
         (r.value.set as jest.Mock).mock.calls.map(([v]) => v),
       );
-      expect(
-        sets.find((v) => v && v.cost_per_piglet === '1.650000'),
-      ).toBeDefined();
-      expect(result.cost_per_piglet).toBe('1.650000');
+      expect(sets.some((v) => v && 'cost_per_piglet' in v)).toBe(false);
+      expect(result.cost_warning).toBeNull();
       expect(result.message).toContain(
-        'Litter cost at birth 16.50 moved. Journal JE-000140 posted (Dr Piglets Inventory / Cr Biological Asset WIP)',
+        "The litter opens at 0.00: SOW-001's cost from her mating moves to the weaned piglets at the weaning.",
       );
     });
 
@@ -1216,9 +1198,12 @@ describe('BreedingService', () => {
           },
         ]);
         rows.set(schema.bioAssetLedger, [{ item_id: 'item-piglet' }]);
+        // The lactation window (from the farrowing) holds `held`; the pregnancy window, also moved at the weaning since 3 Dec 2026, holds nothing here.
         jest
           .spyOn((service as any).litterCost, 'capitalisedLactationCost')
-          .mockResolvedValue(held);
+          .mockImplementation(async (_s: any, _b: any, from: any) =>
+            from === '2026-10-09' ? held : { own: 0, shared: 0 },
+          );
       };
       const allocation = () =>
         mockDbInsert.mock.results

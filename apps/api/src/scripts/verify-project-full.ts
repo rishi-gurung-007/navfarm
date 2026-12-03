@@ -3,8 +3,8 @@
  * from a run: the herd and its items against the Fixed Asset sheet, each animal's costing start from her birth date, what was capitalised against the entries dated
  * before her start (and nothing after it), every amortisation line recomputed from the engine's rule (30 frequency days of the part of the month inside her window,
  * book value less the residual over the days left, the last period taking the rest), every fair value line from the rate in force, each journal against its ledger rows
- * and the item's accounts, the two parities of every sow (dates, semen, pregnancy checks, parity count), the semen lots, each litter's cost at birth from the
- * sow's own capitalised rows, and the gilts. Prints the FACTS block the explanation is written from. Read-only. Exits 1 when any check fails.
+ * and the item's accounts, the two parities of every sow (dates, semen, pregnancy checks, parity count), the semen lots, each litter's cost moved at its weaning
+ * (pregnancy and lactation, from the sow's own capitalised rows and her expensed feed and overhead), and the gilts. Prints the FACTS block the explanation is written from. Read-only. Exits 1 when any check fails.
  *
  *   pnpm nx run api:db-verify-project-full
  *   env: DATABASE_HOST, DATABASE_PORT, DATABASE_USERNAME, DATABASE_PASSWORD, DEMO_TENANT_DATABASE (default nf_devco)
@@ -76,7 +76,7 @@ async function main() {
   const fourDigit = await q(`select g.account_code code, count(*) n from journal_line l join gl_account_master g on g.gl_account_id = l.gl_account_id where length(g.account_code) < 6 group by g.account_code`);
   check('K3', 'no journal line is posted to an account outside the 6-digit chart (the starter chart was renumbered into it)', fourDigit.length === 0, fourDigit.map((x) => `${x.code}:${x.n}`).join(' '));
   // The GL holds what the ledger holds: each item's acquisition less its accumulated amortisation = its animals' book values; Weaners Inventory = the cost
-  // the litters still hold (born in, less gilts taken out and piglets that died).
+  // the litters still hold (what each weaning brought in, less gilts taken out; a piglet lost before its weaning went at nil).
   const recon = await q(`select i.item_code,
       (select coalesce(sum(jl.debit_amount - jl.credit_amount), 0) from journal_line jl where jl.gl_account_id = i.bio_acquisition_gl_id)
         - (select coalesce(sum(jl.credit_amount - jl.debit_amount), 0) from journal_line jl where jl.gl_account_id = i.bio_accum_amort_gl_id) gl,
@@ -87,10 +87,10 @@ async function main() {
     offItems.length === 0, offItems.length ? offItems.map((r) => `${r.item_code} GL ${r2(num(r.gl))} vs ledger ${r2(num(r.ledger))}`).join(', ') : `${recon.length} items`);
   const [weaners] = await q(`select coalesce(sum(jl.debit_amount - jl.credit_amount), 0) gl from journal_line jl join gl_account_master g on g.gl_account_id = jl.gl_account_id where g.account_code = '170400'`);
   const [litters] = await q(`select coalesce(sum(l.cost_amount), 0) held from bio_asset_ledger l where l.batch_id in (select piglet_batch_id from farrowing_record where piglet_batch_id is not null)
-     and l.animal_id is null and l.document_type <> 'LITTER_BIRTH_COST'`);
-  const [born] = await q(`select coalesce(sum(l.cost_amount), 0) x from bio_asset_ledger l where l.document_type = 'LITTER_BIRTH_COST' and l.batch_id in (select piglet_batch_id from farrowing_record where piglet_batch_id is not null)`);
-  const held = num(born.x) + num(litters.held);
-  check('K5', 'Weaners Inventory (170400) = the cost the litters still hold: what their births brought in, less the gilts taken from them and the piglets that died', near(num(weaners.gl), held, 0.01), `GL ${r2(num(weaners.gl))} vs litters ${r2(held)}`);
+     and l.animal_id is null`);
+  const held = num(litters.held);
+  check('K5', 'Weaners Inventory (170400) = the cost the litters still hold: what their weanings brought in (pregnancy and lactation, capitalised and expensed), less the gilts taken from them',
+    near(num(weaners.gl), held, 0.01) && held > 0, `GL ${r2(num(weaners.gl))} vs litters ${r2(held)}`);
   check('H4', 'birth dates from the purchase (females 20 weeks old, boars 22) and costing start = birth + the item\'s start weeks (females 7 Apr 2025, boars 3 Feb 2025)',
     herd.every((h) => { const a = by.get(h.tag); return !!a && d(a.dob) === dobOf(h) && d(a.start) === addDays(dobOf(h), 7 * a.start_weeks); }), '');
 
@@ -249,27 +249,35 @@ async function main() {
     const sow = by.get(f.tag)!;
     const from = d((breeding.find((b) => b.breeding_id === f.breeding_id) ?? { mating_date: addDays(d(f.farrowing_date), -116) }).mating_date);
     const to = addDays(d(f.farrowing_date), -1);
-    const held = ledgerOf(sow.animal_id).filter((l) => ['CONSUMPTION', 'OVERHEAD_COST'].includes(l.event) && d(l.posting_date) >= from && d(l.posting_date) <= to).reduce((n, l) => n + num(l.amt), 0);
+    // Arun, 3 Dec 2026: nothing moves at the farrowing; at the weaning BOTH windows move, dated the weaning. A litter not yet weaned holds nothing.
+    // Weaned = piglets weaned recorded (the farrowing writes a planned weaning date, so the date alone does not say it happened).
+    const weaning = Number(f.piglets_weaned) > 0 && f.weaning_date ? d(f.weaning_date) : null;
+    const capIn = (lo: string, hi: string) => ledgerOf(sow.animal_id).filter((l) => ['CONSUMPTION', 'OVERHEAD_COST'].includes(l.event) && d(l.posting_date) >= lo && d(l.posting_date) <= hi).reduce((n, l) => n + num(l.amt), 0);
+    const held = weaning ? capIn(from, to) : 0;
+    const heldLact = weaning ? capIn(d(f.farrowing_date), weaning) : 0;
     const moved = sumOf(f.piglet_batch_id, ['LITTER_BIRTH_COST']);
     const lactation = sumOf(f.piglet_batch_id, ['LITTER_COST']);
     const birthExp = sumOf(f.piglet_batch_id, ['LITTER_BIRTH_EXP_FEED', 'LITTER_BIRTH_EXP_OH']);
     const lactExp = sumOf(f.piglet_batch_id, ['LITTER_COST_EXP_FEED', 'LITTER_COST_EXP_OH']);
-    const wantBirthExp = expensed(sow.animal_id, d(sow.start), from, to);
-    const wantLactExp = f.weaning_date ? expensed(sow.animal_id, d(sow.start), d(f.farrowing_date), d(f.weaning_date)) : 0;
+    const wantBirthExp = weaning ? expensed(sow.animal_id, d(sow.start), from, to) : 0;
+    const wantLactExp = weaning ? expensed(sow.animal_id, d(sow.start), d(f.farrowing_date), weaning) : 0;
     const total = moved + lactation + birthExp + lactExp;
+    // Every row the lot received is dated its weaning (the gilts here are picked at the weaning, so nothing moves before it).
+    const dated = allocation.filter((x) => x.batch_id === f.piglet_batch_id);
+    const okDates = weaning ? dated.every((x) => d(x.posting_date) === weaning) : dated.length === 0;
     const okPer = total > 0 ? near(num(f.cost_per_piglet), total / num(f.piglets_weaned), 0.0001) : !(num(f.cost_per_piglet) > 0);
-    if (!near(moved, Math.max(0, held), 0.005) || lactation > 0.005 || !near(birthExp, wantBirthExp, 0.01) || !near(lactExp, wantLactExp, 0.01) || !okPer) {
+    if (!near(moved, Math.max(0, held), 0.005) || !near(lactation, Math.max(0, heldLact), 0.005) || !near(birthExp, wantBirthExp, 0.01) || !near(lactExp, wantLactExp, 0.01) || !okDates || !okPer) {
       badLitter++;
-      console.log(`  litter of ${f.tag} ${d(f.farrowing_date)}: capitalised ${moved} (held ${held.toFixed(4)}), expensed at birth ${birthExp} (want ${wantBirthExp.toFixed(4)}), at weaning ${lactExp} (want ${wantLactExp.toFixed(4)}), per piglet ${f.cost_per_piglet}`);
+      console.log(`  litter of ${f.tag} ${d(f.farrowing_date)} weaned ${weaning ?? '-'}: pregnancy capitalised ${moved} (held ${held.toFixed(4)}), lactation capitalised ${lactation} (held ${heldLact.toFixed(4)}), pregnancy expensed ${birthExp} (want ${wantBirthExp.toFixed(4)}), lactation expensed ${lactExp} (want ${wantLactExp.toFixed(4)}), dated ${[...new Set(dated.map((x) => d(x.posting_date)))].join(',')}, per piglet ${f.cost_per_piglet}`);
     }
     if (total > 0) litterWithCost++;
     litterTotal += total;
     facts.push({ sow: f.tag, item: sow.item_code, parity: f.parity_number, mating: d(from), farrowing: d(f.farrowing_date), start: d(sow.start), live: f.piglets_born_live,
-      capitalised_in_window: r4(held), moved_to_litter: r4(moved), expensed_to_litter_at_birth: r4(birthExp), expensed_to_litter_at_weaning: r4(lactExp), weaned: f.piglets_weaned, cost_per_piglet: f.cost_per_piglet });
+      weaning: weaning, capitalised_in_pregnancy: r4(held), pregnancy_moved_at_weaning: r4(moved), lactation_moved_at_weaning: r4(lactation), pregnancy_expensed_moved: r4(birthExp), lactation_expensed_moved: r4(lactExp), weaned: f.piglets_weaned, cost_per_piglet: f.cost_per_piglet });
   }
-  check('L1', 'each litter\'s cost = the sow\'s own capitalised feed, overhead and semen from mating to the day before farrowing, plus (13 Nov, Phase F) her expensed feed and overhead from mating to the day before farrowing at birth and from farrowing to weaning at weaning, never her amortisation; cost per piglet (rewritten at weaning) = all of it / weaned',
+  check('L1', 'each litter\'s cost, all moved at its weaning and dated the weaning (3 Dec 2026): the sow\'s own capitalised feed, overhead and semen from mating to the day before farrowing (pregnancy) and from farrowing to weaning (lactation), plus her expensed feed and overhead in both windows, never her amortisation; cost per piglet = all of it / weaned; a litter not weaned holds none',
     badLitter === 0, `${badLitter} wrong`);
-  check('L2', 'the pattern is the rule: only group A parity 1 litters carry capitalised cost (the sow was served before her start); every litter of a sow past her start carries her expensed feed and overhead (Phase F)',
+  check('L2', 'the pattern is the rule: only group A parity 1 litters carry capitalised cost (the sow was served before her start); every weaned litter of a sow past her start carries her expensed feed and overhead (Phase F)',
     farrows.every((f) => {
       const g = herd.find((h) => h.tag === f.tag)!.group;
       const cap = sumOf(f.piglet_batch_id, ['LITTER_BIRTH_COST', 'LITTER_COST']);
