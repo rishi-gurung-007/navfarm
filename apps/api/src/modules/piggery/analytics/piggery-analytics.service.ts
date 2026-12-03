@@ -1502,12 +1502,16 @@ export class PiggeryAnalyticsService {
         ? `${period.start_date} 00:00:00`
         : null;
       const endTimestamp = period?.to ? `${period.to} 23:59:59` : null;
+      // The caller's own farm bounds the panel as it bounds the kill-sheet list: a farm-bound user asking for
+      // "all farms" (no farmId) must still see only their farm's kill sheets.
+      const scopeFarmId = farmScope(this.cls).farmId;
 
       const baseWhere = and(
         eq(importTable.tenant_id, tenantId),
         eq(importTable.status, 'IMPORTED'),
         companyId ? eq(importTable.company_id, companyId) : undefined,
         farmId ? eq(importTable.farm_id, farmId) : undefined,
+        scopeFarmId ? eq(importTable.farm_id, scopeFarmId) : undefined,
         startTimestamp && endTimestamp
           ? or(
               and(
