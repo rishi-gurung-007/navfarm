@@ -7,6 +7,10 @@
  *
  *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts          # print the plan
  *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --apply
+ *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --stage4
+ *
+ * --stage4 adds only stage 4 (customers, diseases, alert rules, GM budget, treatments, forecast runs), after the
+ * history (seed-triplec-history.ts with HISTORY_LAYOUT=highveld) has been played.
  *
  * Plan: docs/superpowers/plans/2026-12-03-highveld-piggery-showcase.md. The API must be running (NAVFARM_API_URL).
  */
@@ -35,6 +39,12 @@ import {
   HV_SOW_BREED,
   HV_SPECIES,
   HV_BREEDS,
+  HV_BUDGET,
+  HV_CUSTOMERS,
+  HV_DISEASES,
+  HV_ALERT_RULES,
+  HV_STAGE4_DAY,
+  HV_FORECAST_FARMS,
 } from './lib/highveld-seed-data';
 
 const API = (
@@ -821,6 +831,263 @@ async function ensureHerd(company: string): Promise<void> {
   );
 }
 
+/*
+ * Stage 4: the planning and health inputs. Each step skips what is already there, so a second run adds nothing.
+ */
+
+/** Customers, diseases and the feed-planning alert rules, by code. */
+async function ensureStage4Masters(): Promise<void> {
+  const sets: Array<[string, string, string, Array<Record<string, unknown>>]> =
+    [
+      ['/customer', 'customer_master', 'customer_code', HV_CUSTOMERS],
+      ['/disease', 'disease_master', 'disease_code', HV_DISEASES],
+      ['/alert-rule', 'alert_rule', 'notification_code', HV_ALERT_RULES],
+    ];
+  for (const [path, table, column, list] of sets) {
+    const have = new Set(
+      (
+        await rows(`SELECT ${column} c FROM ${table} WHERE deleted_at IS NULL`)
+      ).map((r) => String(r.c).toUpperCase()),
+    );
+    let created = 0;
+    for (const row of list) {
+      if (have.has(String(row[column]).toUpperCase())) continue;
+      const r = await call('POST', path, row);
+      if (!ok(r)) throw new Error(`${path} ${row[column]}: ${why(r)}`);
+      created += 1;
+    }
+    console.log(`  ${table}: ${created} created of ${list.length}`);
+  }
+}
+
+/** One GM budget line per farm, reporting period and metric (HV_BUDGET). */
+async function ensureBudget(): Promise<void> {
+  const B = HV_BUDGET;
+  const periods = await rows(
+    `SELECT period_id, period_code, start_date, end_date FROM reporting_period
+      WHERE deleted_at IS NULL AND period_code BETWEEN ? AND ? ORDER BY period_code`,
+    [B.firstPeriod, B.lastPeriod],
+  );
+  const farms = await rows(
+    `SELECT location_id, location_code FROM location_master
+      WHERE location_type = 'FARM' AND parent_location_id IS NULL AND deleted_at IS NULL ORDER BY location_code`,
+  );
+  const have = new Set(
+    (
+      await rows(
+        'SELECT period_id, farm_id, metric_code FROM gm_budget WHERE is_active = 1 AND deleted_at IS NULL',
+      )
+    ).map((r) => `${r.period_id}|${r.farm_id}|${r.metric_code}`),
+  );
+  const perTonne = Math.round(
+    (B.liveKg * B.pricePerKg * B.costOfSalesPct) / 100 / (B.cdmKg / 1000),
+  );
+  let created = 0;
+  for (const p of periods) {
+    const days =
+      (new Date(p.end_date).getTime() - new Date(p.start_date).getTime()) /
+        86400000 +
+      1;
+    const share = days / 28;
+    for (const f of farms) {
+      const o = B.overheadsPer4Weeks[f.location_code] ?? { staff: 0, other: 0 };
+      const staff = Math.round(o.staff * share);
+      const other = Math.round(o.other * share);
+      const selling = f.location_code === B.sellingFarm;
+      const pigs = selling ? Math.round(B.pigsPer4Weeks * share) : 0;
+      const revenue = pigs * B.liveKg * B.pricePerKg;
+      const cos = Math.round((revenue * B.costOfSalesPct) / 100);
+      const gm = Math.round(revenue) - cos;
+      const amounts: Record<string, number> = {
+        PIGS_TO_SLAUGHTER: pigs,
+        AVG_CDM: B.cdmKg,
+        COST_OF_SALES: cos,
+        COS_PER_TONNE: perTonne,
+        GROSS_MARGIN: gm,
+        GROSS_MARGIN_PCT: 100 - B.costOfSalesPct,
+        OTHER_OVERHEADS: other,
+        STAFF_OVERHEADS: staff,
+        KG_SOLD_PER_SOW_YEAR: B.kgSoldPerSowYear,
+        PBT: gm - staff - other,
+      };
+      for (const [metric_code, amount] of Object.entries(amounts)) {
+        if (have.has(`${p.period_id}|${f.location_id}|${metric_code}`))
+          continue;
+        const r = await call('POST', '/piggery/budget', {
+          period_id: p.period_id,
+          farm_id: f.location_id,
+          metric_code,
+          amount,
+          tolerance_pct: B.tolerancePct,
+          notes: B.notes,
+        });
+        if (!ok(r))
+          throw new Error(
+            `Budget ${p.period_code} ${f.location_code} ${metric_code}: ${why(r)}`,
+          );
+        created += 1;
+      }
+    }
+  }
+  console.log(
+    `  GM budget: ${created} lines created (${periods.length} periods x ${farms.length} farms x 10 metrics)`,
+  );
+}
+
+/**
+ * Treatments on the herd's own dates: a pre-farrowing booster for the sows due in December, oxytocin for slow
+ * farrowings, amoxicillin for two cases of MMA, and the boars' deworming. Recording one takes no stock.
+ */
+async function ensureTreatments(): Promise<void> {
+  const [{ n }] = await rows('SELECT COUNT(*) n FROM animal_medication_log');
+  if (Number(n) > 0) {
+    console.log(`  treatments: ${n} already recorded, none added`);
+    return;
+  }
+  const items = new Map(
+    (
+      await rows(
+        `SELECT item_code, item_id FROM item_master WHERE item_code IN ('HV-VAC-PARVO','HV-MED-OXY','HV-MED-AMOX','HV-MED-IVER') AND deleted_at IS NULL`,
+      )
+    ).map((r) => [r.item_code, r.item_id]),
+  );
+  const day = (d: Date | string) =>
+    typeof d === 'string' ? d.slice(0, 10) : d.toISOString().slice(0, 10);
+  const plan: Array<{
+    animal_id: string;
+    code: string;
+    date: string;
+    dose: number;
+    by: string;
+    notes: string;
+  }> = [];
+  const due = await rows(
+    `SELECT a.animal_id FROM animal_register a
+       JOIN (SELECT sow_animal_id, MAX(expected_farrowing_date) ef FROM breeding_record GROUP BY sow_animal_id) b
+         ON b.sow_animal_id = a.animal_id
+      WHERE a.status = 'PREGNANT' AND b.ef BETWEEN '2026-12-03' AND '2026-12-23' ORDER BY a.animal_code`,
+  );
+  for (const a of due)
+    plan.push({
+      animal_id: a.animal_id,
+      code: 'HV-VAC-PARVO',
+      date: '2026-11-25',
+      dose: 2,
+      by: 'Kudzai Mhlanga',
+      notes: 'Pre-farrowing parvovirus and erysipelas booster',
+    });
+  const farrowed = await rows(
+    `SELECT sow_animal_id, farrowing_date FROM farrowing_record
+      WHERE farrowing_date >= '2026-11-20' ORDER BY piglets_stillborn DESC, farrowing_date LIMIT 6`,
+  );
+  for (const f of farrowed.slice(0, 4))
+    plan.push({
+      animal_id: f.sow_animal_id,
+      code: 'HV-MED-OXY',
+      date: day(f.farrowing_date),
+      dose: 2,
+      by: 'Kudzai Mhlanga',
+      notes: 'Slow farrowing',
+    });
+  for (const f of farrowed.slice(4, 6)) {
+    const next = new Date(f.farrowing_date);
+    next.setUTCDate(next.getUTCDate() + 1);
+    plan.push({
+      animal_id: f.sow_animal_id,
+      code: 'HV-MED-AMOX',
+      date: day(next),
+      dose: 20,
+      by: 'Visiting vet',
+      notes: 'MMA: fever and little milk the day after farrowing',
+    });
+  }
+  const boars = await rows(
+    `SELECT animal_id FROM animal_register WHERE animal_type = 'BOAR' AND status = 'ACTIVE' ORDER BY animal_code`,
+  );
+  for (const b of boars)
+    plan.push({
+      animal_id: b.animal_id,
+      code: 'HV-MED-IVER',
+      date: '2026-12-01',
+      dose: 9,
+      by: 'Kudzai Mhlanga',
+      notes: 'Routine deworming',
+    });
+  for (const t of plan) {
+    const r = await call('POST', `/animal/${t.animal_id}/medications`, {
+      item_id: items.get(t.code),
+      administered_date: t.date,
+      dose_qty: t.dose,
+      uom: 'ML',
+      administered_by: t.by,
+      notes: t.notes,
+    });
+    if (!ok(r)) throw new Error(`Treatment ${t.code} on ${t.date}: ${why(r)}`);
+  }
+  console.log(
+    `  treatments: ${plan.length} recorded (${due.length} boosters, ${Math.min(farrowed.length, 4)} oxytocin, ${Math.max(farrowed.length - 4, 0)} MMA, ${boars.length} boars dewormed)`,
+  );
+}
+
+/** A saved feed forecast run for each farm that keeps pigs, as of the stage 4 day. */
+async function ensureForecastRuns(): Promise<void> {
+  let created = 0;
+  for (const code of HV_FORECAST_FARMS) {
+    const [farm] = await rows(
+      `SELECT location_id FROM location_master WHERE location_code = ? AND location_type = 'FARM' AND deleted_at IS NULL`,
+      [code],
+    );
+    const [{ n }] = await rows(
+      'SELECT COUNT(*) n FROM feed_forecast_run WHERE farm_id = ? AND planning_date = ? AND archived_at IS NULL',
+      [farm.location_id, HV_STAGE4_DAY],
+    );
+    if (Number(n) > 0) continue;
+    const r = await call('POST', '/feed-forecast/runs', {
+      farmId: farm.location_id,
+      planningDate: HV_STAGE4_DAY,
+    });
+    if (!ok(r)) throw new Error(`Forecast run ${code}: ${why(r)}`);
+    created += 1;
+  }
+  console.log(`  feed forecast runs: ${created} saved for ${HV_STAGE4_DAY}`);
+}
+
+async function stage4(): Promise<void> {
+  console.log(`Highveld stage 4 on tenant ${TENANT_CODE}, against ${API}`);
+  await login();
+  await companyId();
+  await ensureStage4Masters();
+  await ensureBudget();
+  await ensureTreatments();
+  await ensureForecastRuns();
+  const count = async (sql: string) => Number((await rows(sql))[0].n);
+  console.log('\nRead back from MySQL:');
+  for (const [label, sql] of [
+    [
+      'customers',
+      'SELECT COUNT(*) n FROM customer_master WHERE deleted_at IS NULL',
+    ],
+    [
+      'diseases',
+      'SELECT COUNT(*) n FROM disease_master WHERE deleted_at IS NULL',
+    ],
+    [
+      'alert rules',
+      'SELECT COUNT(*) n FROM alert_rule WHERE deleted_at IS NULL',
+    ],
+    [
+      'budget lines',
+      'SELECT COUNT(*) n FROM gm_budget WHERE is_active = 1 AND deleted_at IS NULL',
+    ],
+    ['treatments', 'SELECT COUNT(*) n FROM animal_medication_log'],
+    [
+      'forecast runs',
+      'SELECT COUNT(*) n FROM feed_forecast_run WHERE archived_at IS NULL',
+    ],
+  ])
+    console.log(`  ${label.padEnd(20)}  ${await count(sql)}`);
+}
+
 async function report(): Promise<void> {
   const count = async (sql: string) => Number((await rows(sql))[0].n);
   console.log('\nRead back from MySQL:');
@@ -884,7 +1151,12 @@ async function apply(): Promise<void> {
   await report();
 }
 
-if (process.argv.includes('--apply')) {
+if (process.argv.includes('--stage4')) {
+  stage4().catch((e: unknown) => {
+    console.error(`\nFAILED: ${e instanceof Error ? e.message : e}`);
+    process.exitCode = 1;
+  });
+} else if (process.argv.includes('--apply')) {
   apply().catch((e: unknown) => {
     console.error(`\nFAILED: ${e instanceof Error ? e.message : e}`);
     process.exitCode = 1;

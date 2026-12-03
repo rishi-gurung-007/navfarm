@@ -141,10 +141,48 @@ tenant-provisioning steps change.
   - `exports/nf_example-before-highveld-stage3-2026-12-03.sql.gz` (herd placed, no history).
   - `exports/nf_example-after-highveld-stage3-2026-12-03.sql.gz`.
 
-### Next: stage 4
+### Stage 4, planning and health inputs: done 3 Dec 2026
 
-Feed forecast inputs, GM budget, KPI targets, customers and sales, diseases and treatments, alert rules. Then open each
-main screen as each user.
+`seed-highveld.ts --stage4` runs only these steps, as Chipo Ndlovu, and a second run adds nothing (checked).
+Backup from before: `exports/nf_example-before-highveld-stage4-2026-12-03.sql.gz`.
+
+- **GM budget 2026-27:** 300 lines, 10 metrics for each of the 3 farms and each period from 2026-06 to 2027-03
+  (the dashboard shows All farms only when every farm has a line). Riverside sells 270 pigs per 4 weeks at
+  118 kg live and 2.10 a kg, with cost of sales at 65%. Hillside and Green Valley carry only their overheads.
+  Averaged metrics carry one company target on every farm: CDM 90 kg, 1,790 a tonne, margin 35%,
+  2,600 kg sold a sow a year. Figures are scaled to each period's length.
+- **Customers:** Sable Ridge Abattoir (Pvt) Ltd and Msasa Butchery and Deli (invented).
+- **Diseases:** PRRS, ASF, enzootic pneumonia, erysipelas and MMA.
+- **Alert rules:** requisition deadline, diet change coming up, batch with no next feed row. The two silo rules
+  are left out because Highveld has no silos.
+- **Treatments:** 30, dated from the herd's own records:
+  - a parvovirus and erysipelas booster on 25 Nov for the 21 sows due 3–23 Dec
+  - oxytocin for 4 slow farrowings
+  - amoxicillin for 2 MMA cases
+  - the 3 boars dewormed on 1 Dec
+
+  Recording a treatment takes no stock.
+- **Feed forecast:** inputs were already in place (company feed settings from the logistics build, feed per head
+  from the lifecycle). Runs saved for Hillside and Riverside as of 3 Dec. Riverside's grower meal runs out on 7 Dec.
+- **KPI targets:** already in the lifecycle bands from stage 1; nothing added.
+
+**Checked as each user**, through the API with the Piggery area chosen (19 screens):
+
+- Farai and Chipo open every piggery screen except Monthly Ops.
+- Tatenda (Accountant) opens batches, feed forecast, customers, alerts and journals.
+- Blessing (Logistics Manager) opens only the trip register.
+- Kudzai (Head of Farm, Hillside) is refused every piggery screen.
+
+**Found, not changed:**
+
+- **Monthly Ops cannot open on Highveld.** Its accounting months were created tenant-wide on 2 Dec
+  (`company_id` NULL), and the report reads only the company's own months.
+- **Kudzai's role has no piggery permissions.** It was built for the second voucher approval only.
+- **Sales:** kg sold a sow, carcass weight and the slaughter panel stay empty. They come from abattoir kill-sheet
+  files, and Highveld has none.
+- **Dashboard actuals are high:** cost of sales is about 45 a pig against the 247.80 sale value (margin 82%). No
+  overhead costs are posted, so the actual PBT equals the gross margin. Weaner 70-day weight reads 11.3 kg
+  against 28. These come from the stage 3 history, not from stage 4.
 
 ## Risks and how they are handled
 

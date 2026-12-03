@@ -1058,3 +1058,135 @@ export const HV_OPENING_BATCHES: HvOpeningBatch[] = [
     ageDays: 119,
   },
 ];
+
+/*
+ * Stage 4: what the planning and health screens read. Names and figures are invented for the showcase.
+ */
+
+/**
+ * The 2026-27 GM budget, one line per farm, reporting period and metric (the dashboard shows "All farms" only when
+ * every farm has a line). Riverside sells; Hillside and Green Valley carry only their overheads. Totals are set for a
+ * four-week period and scaled to each period's length. The averaged metrics carry the same company target on every
+ * farm, because the dashboard averages them across farms.
+ */
+export const HV_BUDGET = {
+  firstPeriod: '2026-06',
+  lastPeriod: '2027-03',
+  tolerancePct: 10,
+  notes: 'Budget 2026-27',
+  sellingFarm: 'LOC-003',
+  pigsPer4Weeks: 270,
+  liveKg: 118,
+  pricePerKg: 2.1,
+  cdmKg: 90,
+  costOfSalesPct: 65,
+  kgSoldPerSowYear: 2600,
+  overheadsPer4Weeks: {
+    'LOC-001': { staff: 1600, other: 1800 },
+    'LOC-002': { staff: 6800, other: 3600 },
+    'LOC-003': { staff: 4200, other: 2400 },
+  } as Record<string, { staff: number; other: number }>,
+};
+
+/** Who buys Highveld's finished pigs. */
+export const HV_CUSTOMERS = [
+  {
+    customer_code: 'CUS-SABLE',
+    customer_name: 'Sable Ridge Abattoir (Pvt) Ltd',
+    mobile: '0772 418 305',
+    credit_limit: 150000,
+    city: 'Kadoma',
+  },
+  {
+    customer_code: 'CUS-MSASA',
+    customer_name: 'Msasa Butchery and Deli',
+    mobile: '0712 660 914',
+    credit_limit: 25000,
+    city: 'Harare',
+  },
+];
+
+/** The diseases a Zimbabwean piggery watches for. */
+export const HV_DISEASES = [
+  {
+    disease_code: 'PRRS',
+    disease_name: 'Porcine Reproductive and Respiratory Syndrome',
+    scientific_name: 'Betaarterivirus suid',
+    symptoms: 'Abortions, weak piglets, respiratory distress',
+    treatment_guideline:
+      'Isolate affected pigs and call the vet; no on-farm cure',
+  },
+  {
+    disease_code: 'ASF',
+    disease_name: 'African Swine Fever',
+    scientific_name: 'Asfarviridae',
+    symptoms: 'High fever, red skin, sudden deaths',
+    treatment_guideline:
+      'Notifiable: stop all movements and report to the state vet at once',
+  },
+  {
+    disease_code: 'MYCO',
+    disease_name: 'Enzootic Pneumonia',
+    scientific_name: 'Mycoplasma hyopneumoniae',
+    symptoms: 'Dry cough, slow growth',
+    treatment_guideline:
+      'Vaccinate piglets; tiamulin or tetracycline on vet advice',
+  },
+  {
+    disease_code: 'ERY',
+    disease_name: 'Erysipelas',
+    scientific_name: 'Erysipelothrix rhusiopathiae',
+    symptoms: 'Diamond skin lesions, fever, lameness',
+    treatment_guideline: 'Penicillin or amoxicillin; vaccinate breeding stock',
+  },
+  {
+    disease_code: 'MMA',
+    disease_name: 'Mastitis-Metritis-Agalactia',
+    symptoms: 'Sow fever and no milk after farrowing',
+    treatment_guideline: 'Oxytocin and amoxicillin on vet advice',
+  },
+];
+
+/** The feed-planning alerts that apply without silos (Highveld feeds from bagged stores). */
+export const HV_ALERT_RULES = [
+  {
+    notification_code: 'REQ-DEADLINE',
+    notification_name: 'Requisition deadline approaching',
+    event_type: 'REQ_DEADLINE',
+    trigger_entity: 'REQUISITION',
+    threshold_reference: 'FIXED_VALUE',
+    threshold_value: 2,
+    priority_level: 'WARNING',
+    recipient_roles: ['MANAGER'],
+    delivery_channel: 'IN_APP',
+    frequency: 'DAILY',
+  },
+  {
+    notification_code: 'DIET-CHANGE',
+    notification_name: 'Diet change coming up',
+    event_type: 'DIET_CHANGE',
+    trigger_entity: 'FEED_PLAN',
+    threshold_reference: 'FIXED_VALUE',
+    threshold_value: 3,
+    priority_level: 'INFO',
+    recipient_roles: ['MANAGER'],
+    delivery_channel: 'IN_APP',
+    frequency: 'ONCE',
+  },
+  {
+    notification_code: 'NO-NEXT-FEED',
+    notification_name: 'Batch has no next feed row',
+    event_type: 'NO_NEXT_FEED_ROW',
+    trigger_entity: 'BATCH',
+    threshold_reference: 'FIXED_VALUE',
+    threshold_value: 0,
+    priority_level: 'CRITICAL',
+    recipient_roles: ['MANAGER'],
+    delivery_channel: 'IN_APP',
+    frequency: 'ON_EACH_OCCURRENCE',
+  },
+];
+
+/** The day stage 4 is entered, and the farms a feed forecast run is saved for. */
+export const HV_STAGE4_DAY = '2026-12-03';
+export const HV_FORECAST_FARMS = ['LOC-002', 'LOC-003'];
