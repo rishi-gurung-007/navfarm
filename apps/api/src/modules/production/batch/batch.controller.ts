@@ -108,6 +108,24 @@ export class BatchController {
     };
   }
 
+  // Declared before ':id', or Nest would read "health-records" as a batch id.
+  @Get('health-records')
+  @RequirePermission('PRODUCTION', 'BATCH', 'view')
+  @ApiOperation({
+    summary:
+      "Deaths and treatments across every batch in the user's scope, with the head those batches opened with",
+  })
+  async healthRecords(@Query('companyId') companyId: string, @Req() req: any) {
+    const tenantId = req.user?.tenantId || req['tenantId'];
+    if (!companyId) throw new BadRequestException('companyId is required.');
+    const result = await this.batchService.healthRecords(companyId, tenantId);
+    return {
+      success: true,
+      message: 'Health records retrieved.',
+      data: result,
+    };
+  }
+
   @Get(':id')
   @RequirePermission('PRODUCTION', 'BATCH', 'view')
   @ApiOperation({
@@ -143,11 +161,23 @@ export class BatchController {
 
   @Patch(':id/shed')
   @RequirePermission('PRODUCTION', 'BATCH', 'edit')
-  @ApiOperation({ summary: "Set or change a batch's shed at any status before it closes (D21)" })
+  @ApiOperation({
+    summary:
+      "Set or change a batch's shed at any status before it closes (D21)",
+  })
   @ApiParam({ name: 'id', description: 'Batch UUID' })
-  async changeShed(@Param('id') id: string, @Body() dto: UpdateBatchShedDto, @Req() req: any) {
+  async changeShed(
+    @Param('id') id: string,
+    @Body() dto: UpdateBatchShedDto,
+    @Req() req: any,
+  ) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const data = await this.batchService.changeShed(id, dto.shed_id ?? null, tenantId, req.user);
+    const data = await this.batchService.changeShed(
+      id,
+      dto.shed_id ?? null,
+      tenantId,
+      req.user,
+    );
     return { success: true, message: 'Batch shed saved.', data };
   }
 
@@ -283,7 +313,7 @@ export class BatchController {
   @RequirePermission('PRODUCTION', 'BATCH', 'edit')
   @ApiOperation({
     summary:
-      'ANIMAL_WISE only — reopen a locked stage/date for correction. What the day posted is reversed first (stock returned, journals mirrored, batch transactions marked reversed) and its entries return to drafts; a transfer, a recorded death and a bio-asset batch\'s output and cost stay posted and are listed in the response.',
+      "ANIMAL_WISE only — reopen a locked stage/date for correction. What the day posted is reversed first (stock returned, journals mirrored, batch transactions marked reversed) and its entries return to drafts; a transfer, a recorded death and a bio-asset batch's output and cost stay posted and are listed in the response.",
   })
   @ApiParam({ name: 'id', description: 'Batch UUID' })
   @ApiParam({ name: 'stageId', description: 'Stage UUID' })
@@ -349,7 +379,12 @@ export class BatchController {
     @Req() req: any,
   ) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    const result = await this.batchService.recordMortality(id, dto, tenantId, req.user);
+    const result = await this.batchService.recordMortality(
+      id,
+      dto,
+      tenantId,
+      req.user,
+    );
     return {
       success: true,
       message: 'Mortality recorded successfully.',
@@ -434,11 +469,14 @@ export class BatchController {
   @RequirePermission('PRODUCTION', 'BATCH', 'view')
   @ApiOperation({
     summary:
-      'What each weaner or grower lot would be revalued by for a month, from its item\'s Fair Value Rates (BBP-2 S.NO.6). Changes nothing.',
+      "What each weaner or grower lot would be revalued by for a month, from its item's Fair Value Rates (BBP-2 S.NO.6). Changes nothing.",
   })
   async lotFairValuePreview(@Body() dto: LotFairValueRunDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    return { success: true, data: await this.lotFairValue.preview(dto, tenantId) };
+    return {
+      success: true,
+      data: await this.lotFairValue.preview(dto, tenantId),
+    };
   }
 
   @Post('lot-fair-value/post')
@@ -449,7 +487,10 @@ export class BatchController {
   })
   async lotFairValuePost(@Body() dto: LotFairValueRunDto, @Req() req: any) {
     const tenantId = req.user?.tenantId || req['tenantId'];
-    return { success: true, data: await this.lotFairValue.post(dto, tenantId, req.user) };
+    return {
+      success: true,
+      data: await this.lotFairValue.post(dto, tenantId, req.user),
+    };
   }
 
   @Post(':id/fair-value')

@@ -1,4 +1,8 @@
-import { Injectable, ForbiddenException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
 import { eq, and, asc, inArray, isNull, or, sql, SQL } from 'drizzle-orm';
 import { ClsService } from 'nestjs-cls';
@@ -59,7 +63,11 @@ import {
 } from './gm-dashboard.metrics';
 import { budgetMetric } from '../budget/budget-metrics';
 import { BudgetLine } from './gm-budget.metrics';
-import { budgetActuals, budgetSection, customRangeBudgetSection } from './gm-budget.dashboard';
+import {
+  budgetActuals,
+  budgetSection,
+  customRangeBudgetSection,
+} from './gm-budget.dashboard';
 
 type Farm = { farm_id: string; farm_code: string; farm_name: string };
 
@@ -282,11 +290,18 @@ export class PiggeryAnalyticsService {
         farm_name,
       }));
 
-    if ((query.fromDate && !query.toDate) || (!query.fromDate && query.toDate)) {
-      throw new BadRequestException('A custom range needs both a from and a to date.');
+    if (
+      (query.fromDate && !query.toDate) ||
+      (!query.fromDate && query.toDate)
+    ) {
+      throw new BadRequestException(
+        'A custom range needs both a from and a to date.',
+      );
     }
     if (query.fromDate && query.toDate && query.fromDate > query.toDate) {
-      throw new BadRequestException('The custom range\'s from date cannot be after its to date.');
+      throw new BadRequestException(
+        "The custom range's from date cannot be after its to date.",
+      );
     }
 
     // With no period asked for, open on the one holding today; when it has no records yet (a new period, or a
@@ -348,7 +363,12 @@ export class PiggeryAnalyticsService {
       farms_reporting: { reporting: 0, total: farms.length, farm_ids: [] },
     };
     if (!chosen) {
-      const slaughter = await this.slaughterMetrics(tenantId, companyId, query.farmId, null);
+      const slaughter = await this.slaughterMetrics(
+        tenantId,
+        companyId,
+        query.farmId,
+        null,
+      );
       return { ...empty, slaughter };
     }
     const isCustomRange = chosen.period_id === '';
@@ -364,7 +384,12 @@ export class PiggeryAnalyticsService {
     };
     // A period still to come has no day to count yet.
     if (chosen.start_date > today) {
-      const slaughter = await this.slaughterMetrics(tenantId, companyId, query.farmId, { start_date: chosen.start_date, to });
+      const slaughter = await this.slaughterMetrics(
+        tenantId,
+        companyId,
+        query.farmId,
+        { start_date: chosen.start_date, to },
+      );
       return { ...empty, period, slaughter };
     }
     // Farms with any farrowing, weaning or sale inside the period: the others have nothing to show yet.
@@ -562,7 +587,11 @@ export class PiggeryAnalyticsService {
       cells: Object.fromEntries(
         farms.map((f) => [
           f.farm_id,
-          cell(kgMonth[f.farm_id] ?? null, breedingByFarm.get(f.farm_id)!.kgTarget, false),
+          cell(
+            kgMonth[f.farm_id] ?? null,
+            breedingByFarm.get(f.farm_id)!.kgTarget,
+            false,
+          ),
         ]),
       ),
     };
@@ -603,7 +632,9 @@ export class PiggeryAnalyticsService {
     // A custom range reads every Period it overlaps (rangeBudget prorates each by its own days of overlap);
     // a Reporting Period reads its own business year, the running total by_period already walks.
     const overlappingPeriods = isCustomRange
-      ? periods.filter((p) => p.start_date <= to && p.end_date >= chosen.start_date)
+      ? periods.filter(
+          (p) => p.start_date <= to && p.end_date >= chosen.start_date,
+        )
       : [];
     const yearPeriods = isCustomRange
       ? []
@@ -611,13 +642,18 @@ export class PiggeryAnalyticsService {
     const budgetLines = await this.budgetLines(
       tenantId,
       farms.map((f) => f.farm_id),
-      isCustomRange ? overlappingPeriods.map((p) => p.period_id) : yearPeriods.map((p) => p.period_id),
+      isCustomRange
+        ? overlappingPeriods.map((p) => p.period_id)
+        : yearPeriods.map((p) => p.period_id),
     );
     const actualsOf = (
       sales: Record<string, SalesFigures | null>,
       kg: Record<string, number | null>,
       window: { startDate: string; endDate: string },
-      slaughterMap: Map<string, { avg_cdm: number | null; cos_per_tonne: number | null }>,
+      slaughterMap: Map<
+        string,
+        { avg_cdm: number | null; cos_per_tonne: number | null }
+      >,
     ) =>
       Object.fromEntries(
         keys.map(([k, id]) => [
@@ -1106,7 +1142,9 @@ export class PiggeryAnalyticsService {
     to: string,
   ): Promise<OverheadRow[]> {
     if (!farms.length) return [];
-    const byCostCentre = new Map(farms.map((f) => [`CC-${f.farm_code}`, f.farm_id]));
+    const byCostCentre = new Map(
+      farms.map((f) => [`CC-${f.farm_code}`, f.farm_id]),
+    );
     const [rows] = (await this.db.execute(sql`
       SELECT cc.cost_center_code AS cc, a.account_code AS code,
              DATE_FORMAT(h.posting_date, '%Y-%m-%d') AS d,
@@ -1133,7 +1171,10 @@ export class PiggeryAnalyticsService {
             {
               farm_id: farmId,
               date: String(r.d),
-              kind: String(r.code) === STAFF_OVERHEAD_GL ? ('STAFF' as const) : ('OTHER' as const),
+              kind:
+                String(r.code) === STAFF_OVERHEAD_GL
+                  ? ('STAFF' as const)
+                  : ('OTHER' as const),
               amount: Number(r.amount),
             },
           ]
@@ -1452,231 +1493,270 @@ export class PiggeryAnalyticsService {
   ): Promise<GmSlaughterMetrics> {
     try {
       const importTable = schema.killSheetImport;
-    const carcassTable = schema.killSheetCarcass;
-    const productTable = schema.killSheetProduct;
-    const companyTable = schema.companyMaster;
-    const locationTable = schema.locationMaster;
+      const carcassTable = schema.killSheetCarcass;
+      const productTable = schema.killSheetProduct;
+      const companyTable = schema.companyMaster;
+      const locationTable = schema.locationMaster;
 
-    const startTimestamp = period?.start_date ? `${period.start_date} 00:00:00` : null;
-    const endTimestamp = period?.to ? `${period.to} 23:59:59` : null;
+      const startTimestamp = period?.start_date
+        ? `${period.start_date} 00:00:00`
+        : null;
+      const endTimestamp = period?.to ? `${period.to} 23:59:59` : null;
+      // The caller's own farm bounds the panel as it bounds the kill-sheet list: a farm-bound user asking for
+      // "all farms" (no farmId) must still see only their farm's kill sheets.
+      const scopeFarmId = farmScope(this.cls).farmId;
 
-    const baseWhere = and(
-      eq(importTable.tenant_id, tenantId),
-      eq(importTable.status, 'IMPORTED'),
-      companyId ? eq(importTable.company_id, companyId) : undefined,
-      farmId ? eq(importTable.farm_id, farmId) : undefined,
-      startTimestamp && endTimestamp
-        ? or(
-            and(
-              sql`${importTable.slaughter_from} <= ${endTimestamp}`,
-              sql`${importTable.slaughter_to} >= ${startTimestamp}`,
-            ),
-            and(
-              sql`${importTable.confirmed_at} >= ${startTimestamp}`,
-              sql`${importTable.confirmed_at} <= ${endTimestamp}`,
-            ),
-          )
-        : undefined,
-    );
+      const baseWhere = and(
+        eq(importTable.tenant_id, tenantId),
+        eq(importTable.status, 'IMPORTED'),
+        companyId ? eq(importTable.company_id, companyId) : undefined,
+        farmId ? eq(importTable.farm_id, farmId) : undefined,
+        scopeFarmId ? eq(importTable.farm_id, scopeFarmId) : undefined,
+        startTimestamp && endTimestamp
+          ? or(
+              and(
+                sql`${importTable.slaughter_from} <= ${endTimestamp}`,
+                sql`${importTable.slaughter_to} >= ${startTimestamp}`,
+              ),
+              and(
+                sql`${importTable.confirmed_at} >= ${startTimestamp}`,
+                sql`${importTable.confirmed_at} <= ${endTimestamp}`,
+              ),
+            )
+          : undefined,
+      );
 
-    const [header] = await this.db
-      .select({
-        total_animals: sql<number>`coalesce(sum(${importTable.actual_animal_count}), 0)`,
-        warm_mass_kg: sql<number>`coalesce(sum(${importTable.actual_warm_mass_kg}), 0)`,
-        cold_mass_kg: sql<number>`coalesce(sum(${importTable.actual_cold_mass_kg}), 0)`,
-        reported_product_value: sql<number>`coalesce(sum(${importTable.reported_product_value}), 0)`,
-      })
-      .from(importTable)
-      .where(baseWhere);
+      const [header] = await this.db
+        .select({
+          total_animals: sql<number>`coalesce(sum(${importTable.actual_animal_count}), 0)`,
+          warm_mass_kg: sql<number>`coalesce(sum(${importTable.actual_warm_mass_kg}), 0)`,
+          cold_mass_kg: sql<number>`coalesce(sum(${importTable.actual_cold_mass_kg}), 0)`,
+          reported_product_value: sql<number>`coalesce(sum(${importTable.reported_product_value}), 0)`,
+        })
+        .from(importTable)
+        .where(baseWhere);
 
-    const totalAnimals = Number(header?.total_animals ?? 0);
-    const warmMass = Number(Number(header?.warm_mass_kg ?? 0).toFixed(2));
-    const coldMass = Number(Number(header?.cold_mass_kg ?? 0).toFixed(2));
-    const reportedValue = Number(Number(header?.reported_product_value ?? 0).toFixed(3));
-    const avgWeight = totalAnimals > 0 ? Number((coldMass / totalAnimals).toFixed(2)) : null;
+      const totalAnimals = Number(header?.total_animals ?? 0);
+      const warmMass = Number(Number(header?.warm_mass_kg ?? 0).toFixed(2));
+      const coldMass = Number(Number(header?.cold_mass_kg ?? 0).toFixed(2));
+      const reportedValue = Number(
+        Number(header?.reported_product_value ?? 0).toFixed(3),
+      );
+      const avgWeight =
+        totalAnimals > 0 ? Number((coldMass / totalAnimals).toFixed(2)) : null;
 
-    if (totalAnimals === 0) {
-      return {
-        total_animals: 0,
-        warm_mass_kg: 0,
-        cold_mass_kg: 0,
-        average_carcass_weight_kg: null,
-        reported_product_value: 0,
-        grades: [],
-        sexes: [],
-        sick_codes: [],
-        by_company: [],
-        by_farm: [],
-        trends: [],
-        product_categories: [],
-      };
-    }
+      if (totalAnimals === 0) {
+        return {
+          total_animals: 0,
+          warm_mass_kg: 0,
+          cold_mass_kg: 0,
+          average_carcass_weight_kg: null,
+          reported_product_value: 0,
+          grades: [],
+          sexes: [],
+          sick_codes: [],
+          by_company: [],
+          by_farm: [],
+          trends: [],
+          product_categories: [],
+        };
+      }
 
-    const gradeRows = await this.db
-      .select({
-        grade: sql<string>`coalesce(${carcassTable.grade}, 'UNGRADED')`,
-        count: sql<number>`count(*)`,
-        warm_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.warm_mass_kg}), 0), 2)`,
-        cold_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.cold_mass_kg}), 0), 2)`,
-      })
-      .from(carcassTable)
-      .innerJoin(importTable, eq(importTable.import_id, carcassTable.import_id))
-      .where(baseWhere)
-      .groupBy(sql`coalesce(${carcassTable.grade}, 'UNGRADED')`)
-      .orderBy(sql`1`);
+      const gradeRows = await this.db
+        .select({
+          grade: sql<string>`coalesce(${carcassTable.grade}, 'UNGRADED')`,
+          count: sql<number>`count(*)`,
+          warm_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.warm_mass_kg}), 0), 2)`,
+          cold_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.cold_mass_kg}), 0), 2)`,
+        })
+        .from(carcassTable)
+        .innerJoin(
+          importTable,
+          eq(importTable.import_id, carcassTable.import_id),
+        )
+        .where(baseWhere)
+        .groupBy(sql`coalesce(${carcassTable.grade}, 'UNGRADED')`)
+        .orderBy(sql`1`);
 
-    const grades = gradeRows.map((r) => {
-      const count = Number(r.count);
-      return {
-        grade: r.grade,
-        count,
-        percentage: totalAnimals > 0 ? Number(((count / totalAnimals) * 100).toFixed(1)) : 0,
+      const grades = gradeRows.map((r) => {
+        const count = Number(r.count);
+        return {
+          grade: r.grade,
+          count,
+          percentage:
+            totalAnimals > 0
+              ? Number(((count / totalAnimals) * 100).toFixed(1))
+              : 0,
+          warm_mass_kg: Number(r.warm_mass_kg),
+          cold_mass_kg: Number(r.cold_mass_kg),
+        };
+      });
+
+      const sexRows = await this.db
+        .select({
+          sex: sql<string>`coalesce(${carcassTable.sex}, 'UNKNOWN')`,
+          count: sql<number>`count(*)`,
+        })
+        .from(carcassTable)
+        .innerJoin(
+          importTable,
+          eq(importTable.import_id, carcassTable.import_id),
+        )
+        .where(baseWhere)
+        .groupBy(sql`coalesce(${carcassTable.sex}, 'UNKNOWN')`)
+        .orderBy(sql`1`);
+
+      const sexes = sexRows.map((r) => {
+        const count = Number(r.count);
+        return {
+          sex: r.sex,
+          count,
+          percentage:
+            totalAnimals > 0
+              ? Number(((count / totalAnimals) * 100).toFixed(1))
+              : 0,
+        };
+      });
+
+      const sickRows = await this.db
+        .select({
+          sick_code: sql<string>`coalesce(${carcassTable.sick_code}, '0')`,
+          count: sql<number>`count(*)`,
+        })
+        .from(carcassTable)
+        .innerJoin(
+          importTable,
+          eq(importTable.import_id, carcassTable.import_id),
+        )
+        .where(baseWhere)
+        .groupBy(sql`coalesce(${carcassTable.sick_code}, '0')`)
+        .orderBy(sql`1`);
+
+      const sickCodes = sickRows.map((r) => ({
+        sick_code: r.sick_code,
+        count: Number(r.count),
+      }));
+
+      const companyRows = await this.db
+        .select({
+          company_id: importTable.company_id,
+          company_name: companyTable.company_name,
+          animals: sql<number>`coalesce(sum(${importTable.actual_animal_count}), 0)`,
+          warm_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_warm_mass_kg}), 0), 2)`,
+          cold_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_cold_mass_kg}), 0), 2)`,
+        })
+        .from(importTable)
+        .innerJoin(
+          companyTable,
+          eq(companyTable.company_id, importTable.company_id),
+        )
+        .where(baseWhere)
+        .groupBy(importTable.company_id, companyTable.company_name)
+        .orderBy(sql`1`);
+
+      const byCompany = companyRows.map((r) => ({
+        company_id: r.company_id,
+        company_name: r.company_name,
+        animals: Number(r.animals),
         warm_mass_kg: Number(r.warm_mass_kg),
         cold_mass_kg: Number(r.cold_mass_kg),
-      };
-    });
+      }));
 
-    const sexRows = await this.db
-      .select({
-        sex: sql<string>`coalesce(${carcassTable.sex}, 'UNKNOWN')`,
-        count: sql<number>`count(*)`,
-      })
-      .from(carcassTable)
-      .innerJoin(importTable, eq(importTable.import_id, carcassTable.import_id))
-      .where(baseWhere)
-      .groupBy(sql`coalesce(${carcassTable.sex}, 'UNKNOWN')`)
-      .orderBy(sql`1`);
+      const farmRows = await this.db
+        .select({
+          farm_id: importTable.farm_id,
+          farm_name: locationTable.location_name,
+          animals: sql<number>`coalesce(sum(${importTable.actual_animal_count}), 0)`,
+          warm_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_warm_mass_kg}), 0), 2)`,
+          cold_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_cold_mass_kg}), 0), 2)`,
+        })
+        .from(importTable)
+        .innerJoin(
+          locationTable,
+          eq(locationTable.location_id, importTable.farm_id),
+        )
+        .where(baseWhere)
+        .groupBy(importTable.farm_id, locationTable.location_name)
+        .orderBy(sql`1`);
 
-    const sexes = sexRows.map((r) => {
-      const count = Number(r.count);
-      return {
-        sex: r.sex,
-        count,
-        percentage: totalAnimals > 0 ? Number(((count / totalAnimals) * 100).toFixed(1)) : 0,
-      };
-    });
-
-    const sickRows = await this.db
-      .select({
-        sick_code: sql<string>`coalesce(${carcassTable.sick_code}, '0')`,
-        count: sql<number>`count(*)`,
-      })
-      .from(carcassTable)
-      .innerJoin(importTable, eq(importTable.import_id, carcassTable.import_id))
-      .where(baseWhere)
-      .groupBy(sql`coalesce(${carcassTable.sick_code}, '0')`)
-      .orderBy(sql`1`);
-
-    const sickCodes = sickRows.map((r) => ({
-      sick_code: r.sick_code,
-      count: Number(r.count),
-    }));
-
-    const companyRows = await this.db
-      .select({
-        company_id: importTable.company_id,
-        company_name: companyTable.company_name,
-        animals: sql<number>`coalesce(sum(${importTable.actual_animal_count}), 0)`,
-        warm_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_warm_mass_kg}), 0), 2)`,
-        cold_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_cold_mass_kg}), 0), 2)`,
-      })
-      .from(importTable)
-      .innerJoin(companyTable, eq(companyTable.company_id, importTable.company_id))
-      .where(baseWhere)
-      .groupBy(importTable.company_id, companyTable.company_name)
-      .orderBy(sql`1`);
-
-    const byCompany = companyRows.map((r) => ({
-      company_id: r.company_id,
-      company_name: r.company_name,
-      animals: Number(r.animals),
-      warm_mass_kg: Number(r.warm_mass_kg),
-      cold_mass_kg: Number(r.cold_mass_kg),
-    }));
-
-    const farmRows = await this.db
-      .select({
-        farm_id: importTable.farm_id,
-        farm_name: locationTable.location_name,
-        animals: sql<number>`coalesce(sum(${importTable.actual_animal_count}), 0)`,
-        warm_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_warm_mass_kg}), 0), 2)`,
-        cold_mass_kg: sql<number>`round(coalesce(sum(${importTable.actual_cold_mass_kg}), 0), 2)`,
-      })
-      .from(importTable)
-      .innerJoin(locationTable, eq(locationTable.location_id, importTable.farm_id))
-      .where(baseWhere)
-      .groupBy(importTable.farm_id, locationTable.location_name)
-      .orderBy(sql`1`);
-
-    const byFarm = farmRows.map((r) => ({
-      farm_id: r.farm_id,
-      farm_name: r.farm_name,
-      animals: Number(r.animals),
-      warm_mass_kg: Number(r.warm_mass_kg),
-      cold_mass_kg: Number(r.cold_mass_kg),
-    }));
-
-    const trendRows = await this.db
-      .select({
-        date: sql<string>`coalesce(date(${carcassTable.slaughtered_at}), date(${importTable.confirmed_at}), date(${importTable.created_at}))`,
-        animals: sql<number>`count(*)`,
-        warm_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.warm_mass_kg}), 0), 2)`,
-        cold_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.cold_mass_kg}), 0), 2)`,
-      })
-      .from(carcassTable)
-      .innerJoin(importTable, eq(importTable.import_id, carcassTable.import_id))
-      .where(baseWhere)
-      .groupBy(sql`coalesce(date(${carcassTable.slaughtered_at}), date(${importTable.confirmed_at}), date(${importTable.created_at}))`)
-      .orderBy(sql`1`);
-
-    const trends = trendRows.map((r) => ({
-      date: String(r.date),
-      animals: Number(r.animals),
-      warm_mass_kg: Number(r.warm_mass_kg),
-      cold_mass_kg: Number(r.cold_mass_kg),
-    }));
-
-    const categoryRows = await this.db
-      .select({
-        category: sql<string>`coalesce(${productTable.category}, 'Uncategorized')`,
-        quantity: sql<number>`round(coalesce(sum(${productTable.quantity}), 0), 0)`,
-        warm_mass_kg: sql<number>`round(coalesce(sum(${productTable.warm_mass_kg}), 0), 2)`,
-        cold_mass_kg: sql<number>`round(coalesce(sum(${productTable.cold_mass_kg}), 0), 2)`,
-        reported_value: sql<number>`round(coalesce(sum(${productTable.reported_value}), 0), 3)`,
-      })
-      .from(productTable)
-      .innerJoin(importTable, eq(importTable.import_id, productTable.import_id))
-      .where(baseWhere)
-      .groupBy(sql`coalesce(${productTable.category}, 'Uncategorized')`)
-      .orderBy(sql`1`);
-
-    const productCategories = categoryRows.map((r) => {
-      const quantity = Number(r.quantity);
-      const cold = Number(r.cold_mass_kg);
-      return {
-        category: r.category,
-        quantity,
+      const byFarm = farmRows.map((r) => ({
+        farm_id: r.farm_id,
+        farm_name: r.farm_name,
+        animals: Number(r.animals),
         warm_mass_kg: Number(r.warm_mass_kg),
-        cold_mass_kg: cold,
-        average_mass_kg: quantity > 0 ? Number((cold / quantity).toFixed(2)) : 0,
-        reported_value: Number(r.reported_value),
-      };
-    });
+        cold_mass_kg: Number(r.cold_mass_kg),
+      }));
 
-    return {
-      total_animals: totalAnimals,
-      warm_mass_kg: warmMass,
-      cold_mass_kg: coldMass,
-      average_carcass_weight_kg: avgWeight,
-      reported_product_value: reportedValue,
-      grades,
-      sexes,
-      sick_codes: sickCodes,
-      by_company: byCompany,
-      by_farm: byFarm,
-      trends,
-      product_categories: productCategories,
-    };
+      const trendRows = await this.db
+        .select({
+          date: sql<string>`coalesce(date(${carcassTable.slaughtered_at}), date(${importTable.confirmed_at}), date(${importTable.created_at}))`,
+          animals: sql<number>`count(*)`,
+          warm_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.warm_mass_kg}), 0), 2)`,
+          cold_mass_kg: sql<number>`round(coalesce(sum(${carcassTable.cold_mass_kg}), 0), 2)`,
+        })
+        .from(carcassTable)
+        .innerJoin(
+          importTable,
+          eq(importTable.import_id, carcassTable.import_id),
+        )
+        .where(baseWhere)
+        .groupBy(
+          sql`coalesce(date(${carcassTable.slaughtered_at}), date(${importTable.confirmed_at}), date(${importTable.created_at}))`,
+        )
+        .orderBy(sql`1`);
+
+      const trends = trendRows.map((r) => ({
+        date: String(r.date),
+        animals: Number(r.animals),
+        warm_mass_kg: Number(r.warm_mass_kg),
+        cold_mass_kg: Number(r.cold_mass_kg),
+      }));
+
+      const categoryRows = await this.db
+        .select({
+          category: sql<string>`coalesce(${productTable.category}, 'Uncategorized')`,
+          quantity: sql<number>`round(coalesce(sum(${productTable.quantity}), 0), 0)`,
+          warm_mass_kg: sql<number>`round(coalesce(sum(${productTable.warm_mass_kg}), 0), 2)`,
+          cold_mass_kg: sql<number>`round(coalesce(sum(${productTable.cold_mass_kg}), 0), 2)`,
+          reported_value: sql<number>`round(coalesce(sum(${productTable.reported_value}), 0), 3)`,
+        })
+        .from(productTable)
+        .innerJoin(
+          importTable,
+          eq(importTable.import_id, productTable.import_id),
+        )
+        .where(baseWhere)
+        .groupBy(sql`coalesce(${productTable.category}, 'Uncategorized')`)
+        .orderBy(sql`1`);
+
+      const productCategories = categoryRows.map((r) => {
+        const quantity = Number(r.quantity);
+        const cold = Number(r.cold_mass_kg);
+        return {
+          category: r.category,
+          quantity,
+          warm_mass_kg: Number(r.warm_mass_kg),
+          cold_mass_kg: cold,
+          average_mass_kg:
+            quantity > 0 ? Number((cold / quantity).toFixed(2)) : 0,
+          reported_value: Number(r.reported_value),
+        };
+      });
+
+      return {
+        total_animals: totalAnimals,
+        warm_mass_kg: warmMass,
+        cold_mass_kg: coldMass,
+        average_carcass_weight_kg: avgWeight,
+        reported_product_value: reportedValue,
+        grades,
+        sexes,
+        sick_codes: sickCodes,
+        by_company: byCompany,
+        by_farm: byFarm,
+        trends,
+        product_categories: productCategories,
+      };
     } catch (err: any) {
       if (
         err?.code === 'ER_NO_SUCH_TABLE' ||

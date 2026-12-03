@@ -45,6 +45,10 @@ import { assertDayNotCosted } from '../../finance/bio-costing/bio-costing-data-e
 import { herdCarryingAccount, herdClassAccount, lotWipAccount, pigletLotAccount } from './herd-account';
 import { BatchDayReversalService } from './batch-day-reversal.service';
 import {
+  healthOpeningHeadQuery,
+  healthRecordsQuery,
+} from './batch-health-records';
+import {
   animalOutputEvent,
   parsePoolIds,
   type AnimalOutputEvent,
@@ -128,9 +132,9 @@ export function splitLots(
   lots: Array<{ lotNo: string; quantity: number }> | undefined,
   firstQuantity: number,
 ): [
-  Array<{ lotNo: string; quantity: number }> | undefined,
-  Array<{ lotNo: string; quantity: number }> | undefined,
-] {
+    Array<{ lotNo: string; quantity: number }> | undefined,
+    Array<{ lotNo: string; quantity: number }> | undefined,
+  ] {
   if (!lots?.length) return [undefined, undefined];
   const first: Array<{ lotNo: string; quantity: number }> = [];
   const rest: Array<{ lotNo: string; quantity: number }> = [];
@@ -170,7 +174,7 @@ export class BatchService {
     private readonly animalBookValue: AnimalBookValueService,
     private readonly bioCostingExit: BioCostingExitService,
     private readonly bioCostingScheduler: BioCostingSchedulerService,
-  ) {}
+  ) { }
 
   private get db(): MySql2Database<typeof schema> {
     const tenantDb = this.cls.get<MySql2Database<typeof schema>>('tenantDb');
@@ -434,8 +438,8 @@ export class BatchService {
                     if (sourceBatch) {
                       const availQty = Number(
                         sourceBatch.closing_quantity ??
-                          sourceBatch.opening_quantity ??
-                          0,
+                        sourceBatch.opening_quantity ??
+                        0,
                       );
                       if (availQty < lineQty) {
                         throw new BadRequestException(
@@ -477,7 +481,8 @@ export class BatchService {
       // The animals of an animal-wise batch enter the stage chosen for it (below): refuse one it does not fit before
       // anything is written.
       if (trackingMode === 'ANIMAL_WISE') {
-        for (const animal of animalWiseAnimals) assertStageFitsAnimal(stage, animal);
+        for (const animal of animalWiseAnimals)
+          assertStageFitsAnimal(stage, animal);
       }
     } else if (dto.lob_id && !dto.animal_ids?.length) {
       try {
@@ -525,8 +530,8 @@ export class BatchService {
     const placementLocationId = dto.shed_id || dto.location_id;
     const derivedFarmId = placementLocationId
       ? (await farmOfLocation(this.db, placementLocationId)) ||
-        scope.farmId ||
-        null
+      scope.farmId ||
+      null
       : scope.farmId || null;
     const batchHeaderValues = {
       batch_id: batchId,
@@ -758,11 +763,11 @@ export class BatchService {
       const stageIdsToSchedule = chosenStageId
         ? [chosenStageId]
         : [
-            ...new Set([
-              ...(distinctStageIds.length ? distinctStageIds : rawStageIds),
-              ...(entryStageId ? [entryStageId] : []),
-            ]),
-          ];
+          ...new Set([
+            ...(distinctStageIds.length ? distinctStageIds : rawStageIds),
+            ...(entryStageId ? [entryStageId] : []),
+          ]),
+        ];
 
       for (const stageId of stageIdsToSchedule) {
         await this.schedulerHeaderService.createForStage(
@@ -1426,28 +1431,28 @@ export class BatchService {
         input_lines: dto.input_lines,
         standard: source.standard
           ? {
-              // std_output_quantity is deliberately NOT carried forward — it's
-              // re-derived from the new opening_quantity × breed mortality%
-              // by create() itself, the same way a fresh batch would.
-              std_output_cost_per_unit: source.standard.std_output_cost_per_unit
-                ? Number(source.standard.std_output_cost_per_unit)
-                : undefined,
-              std_overhead_rate_per_unit: source.standard
-                .std_overhead_rate_per_unit
-                ? Number(source.standard.std_overhead_rate_per_unit)
-                : undefined,
-              consumption_lines: (source.standard.consumption_lines || []).map(
-                (l: {
-                  item_id: string;
-                  std_qty_per_unit_per_day: string | number;
-                  std_rate?: string | number | null;
-                }) => ({
-                  item_id: l.item_id,
-                  std_qty_per_unit_per_day: Number(l.std_qty_per_unit_per_day),
-                  std_rate: l.std_rate ? Number(l.std_rate) : undefined,
-                }),
-              ),
-            }
+            // std_output_quantity is deliberately NOT carried forward — it's
+            // re-derived from the new opening_quantity × breed mortality%
+            // by create() itself, the same way a fresh batch would.
+            std_output_cost_per_unit: source.standard.std_output_cost_per_unit
+              ? Number(source.standard.std_output_cost_per_unit)
+              : undefined,
+            std_overhead_rate_per_unit: source.standard
+              .std_overhead_rate_per_unit
+              ? Number(source.standard.std_overhead_rate_per_unit)
+              : undefined,
+            consumption_lines: (source.standard.consumption_lines || []).map(
+              (l: {
+                item_id: string;
+                std_qty_per_unit_per_day: string | number;
+                std_rate?: string | number | null;
+              }) => ({
+                item_id: l.item_id,
+                std_qty_per_unit_per_day: Number(l.std_qty_per_unit_per_day),
+                std_rate: l.std_rate ? Number(l.std_rate) : undefined,
+              }),
+            ),
+          }
           : undefined,
       },
       tenantId,
@@ -1609,9 +1614,9 @@ export class BatchService {
       .limit(1);
     const standardConsumptionLines = standard
       ? await this.db
-          .select()
-          .from(schema.batchStandardConsumptionLine)
-          .where(eq(schema.batchStandardConsumptionLine.batch_id, id))
+        .select()
+        .from(schema.batchStandardConsumptionLine)
+        .where(eq(schema.batchStandardConsumptionLine.batch_id, id))
       : [];
     const variances = await this.db
       .select()
@@ -1625,32 +1630,32 @@ export class BatchService {
       .limit(1);
     const bioAssetEntries = bioAssetState
       ? await this.db
-          .select()
-          .from(schema.bioAssetLedger)
-          .where(eq(schema.bioAssetLedger.batch_id, id))
+        .select()
+        .from(schema.bioAssetLedger)
+        .where(eq(schema.bioAssetLedger.batch_id, id))
       : [];
 
     // The batch's current-stage scheduler_header — one row per (batch_id, stage_id),
     // auto-created by SchedulerHeaderService.createForStage() on transferStage().
     const [schedulerHeader] = batch.stage_id
       ? await this.db
-          .select()
-          .from(schema.schedulerHeader)
-          .where(
-            and(
-              eq(schema.schedulerHeader.batch_id, id),
-              eq(schema.schedulerHeader.stage_id, batch.stage_id),
-            ),
-          )
-          .limit(1)
+        .select()
+        .from(schema.schedulerHeader)
+        .where(
+          and(
+            eq(schema.schedulerHeader.batch_id, id),
+            eq(schema.schedulerHeader.stage_id, batch.stage_id),
+          ),
+        )
+        .limit(1)
       : [];
     const schedulerLines = schedulerHeader
       ? await this.db
-          .select()
-          .from(schema.schedulerLine)
-          .where(
-            eq(schema.schedulerLine.scheduler_id, schedulerHeader.scheduler_id),
-          )
+        .select()
+        .from(schema.schedulerLine)
+        .where(
+          eq(schema.schedulerLine.scheduler_id, schedulerHeader.scheduler_id),
+        )
       : [];
     const alerts = await this.db
       .select()
@@ -1820,7 +1825,7 @@ export class BatchService {
           : new Date(batch.start_date);
         const daysPassed = Math.floor(
           (new Date(eventDate).getTime() - stageEntryDate.getTime()) /
-            (1000 * 60 * 60 * 24),
+          (1000 * 60 * 60 * 24),
         );
 
         if (
@@ -1950,9 +1955,9 @@ export class BatchService {
     const stageStillOccupied =
       batch.tracking_mode === 'ANIMAL_WISE' && batch.stage_id
         ? (await this.schedulerHeaderService.countLiveAnimalsAtStage(
-            id,
-            batch.stage_id,
-          )) > 0
+          id,
+          batch.stage_id,
+        )) > 0
         : false;
     if (batch.stage_id && !stageStillOccupied) {
       await this.db
@@ -2002,6 +2007,19 @@ export class BatchService {
    * A page of batches inside the user's farm scope, filtered by company, status, line of business and search text.
    * An open batch's `wip_value` is what it has accumulated so far; a closed batch's is its posted total.
    */
+  /**
+   * The Mortality & Health register: deaths and treatments across every batch in the user's scope, with the head
+   * those batches opened with. See batch-health-records.ts.
+   */
+  async healthRecords(companyId: string, tenantId: string) {
+    const scope = farmScope(this.cls);
+    const [records, [head]] = await Promise.all([
+      healthRecordsQuery(this.db, companyId, tenantId, scope),
+      healthOpeningHeadQuery(this.db, companyId, tenantId, scope),
+    ]);
+    return { records, opening_head: Number(head?.opening_head ?? 0) };
+  }
+
   async findAll(query: QueryBatchDto, tenantId: string) {
     const scope = farmScope(this.cls);
     const conditions: SQL[] = [
@@ -2127,30 +2145,30 @@ export class BatchService {
       breedIds.length === 0
         ? new Map<string, string>()
         : new Map(
-            (
-              await this.db
-                .select({
-                  breed_id: schema.breedMaster.breed_id,
-                  breed_name: schema.breedMaster.breed_name,
-                })
-                .from(schema.breedMaster)
-                .where(inArray(schema.breedMaster.breed_id, breedIds))
-            ).map((b) => [b.breed_id, b.breed_name]),
-          );
+          (
+            await this.db
+              .select({
+                breed_id: schema.breedMaster.breed_id,
+                breed_name: schema.breedMaster.breed_name,
+              })
+              .from(schema.breedMaster)
+              .where(inArray(schema.breedMaster.breed_id, breedIds))
+          ).map((b) => [b.breed_id, b.breed_name]),
+        );
     const stageNames =
       stageIds.length === 0
         ? new Map<string, string>()
         : new Map(
-            (
-              await this.db
-                .select({
-                  stage_id: schema.stageMaster.stage_id,
-                  stage_name: schema.stageMaster.stage_name,
-                })
-                .from(schema.stageMaster)
-                .where(inArray(schema.stageMaster.stage_id, stageIds))
-            ).map((st) => [st.stage_id, st.stage_name]),
-          );
+          (
+            await this.db
+              .select({
+                stage_id: schema.stageMaster.stage_id,
+                stage_name: schema.stageMaster.stage_name,
+              })
+              .from(schema.stageMaster)
+              .where(inArray(schema.stageMaster.stage_id, stageIds))
+          ).map((st) => [st.stage_id, st.stage_name]),
+        );
 
     // A litter's piglet lot is shown as the litter it holds, not by its number: "Litter of PIG-2025-0013, farrowed 2026-05-29 (LOT-00004)".
     const litterIds = rows
@@ -2160,30 +2178,30 @@ export class BatchService {
       litterIds.length === 0
         ? new Map<string, string>()
         : new Map(
-            (
-              await this.db
-                .select({
-                  batch_id: schema.farrowingRecord.piglet_batch_id,
-                  sow: schema.animalRegister.animal_code,
-                  farrowed: schema.farrowingRecord.farrowing_date,
-                  lot_no: schema.farrowingRecord.piglet_lot_no,
-                })
-                .from(schema.farrowingRecord)
-                .innerJoin(
-                  schema.animalRegister,
-                  eq(
-                    schema.animalRegister.animal_id,
-                    schema.farrowingRecord.sow_animal_id,
-                  ),
-                )
-                .where(
-                  inArray(schema.farrowingRecord.piglet_batch_id, litterIds),
-                )
-            ).map((l) => [
-              l.batch_id as string,
-              `Litter of ${l.sow}, farrowed ${String(l.farrowed).slice(0, 10)}${l.lot_no ? ` (${l.lot_no})` : ''}`,
-            ]),
-          );
+          (
+            await this.db
+              .select({
+                batch_id: schema.farrowingRecord.piglet_batch_id,
+                sow: schema.animalRegister.animal_code,
+                farrowed: schema.farrowingRecord.farrowing_date,
+                lot_no: schema.farrowingRecord.piglet_lot_no,
+              })
+              .from(schema.farrowingRecord)
+              .innerJoin(
+                schema.animalRegister,
+                eq(
+                  schema.animalRegister.animal_id,
+                  schema.farrowingRecord.sow_animal_id,
+                ),
+              )
+              .where(
+                inArray(schema.farrowingRecord.piglet_batch_id, litterIds),
+              )
+          ).map((l) => [
+            l.batch_id as string,
+            `Litter of ${l.sow}, farrowed ${String(l.farrowed).slice(0, 10)}${l.lot_no ? ` (${l.lot_no})` : ''}`,
+          ]),
+        );
 
     // For the picker of a born-on-farm animal's litter: the lot number, the sow, and the piglets still held.
     const litterInfo = new Map<
@@ -2230,14 +2248,14 @@ export class BatchService {
         sowBatchIds.length === 0
           ? []
           : (
-              await this.db
-                .select({
-                  batch_id: schema.batchHeader.batch_id,
-                  batch_no: schema.batchHeader.batch_no,
-                })
-                .from(schema.batchHeader)
-                .where(inArray(schema.batchHeader.batch_id, sowBatchIds))
-            ).map((b) => [b.batch_id, b.batch_no] as [string, string]),
+            await this.db
+              .select({
+                batch_id: schema.batchHeader.batch_id,
+                batch_no: schema.batchHeader.batch_no,
+              })
+              .from(schema.batchHeader)
+              .where(inArray(schema.batchHeader.batch_id, sowBatchIds))
+          ).map((b) => [b.batch_id, b.batch_no] as [string, string]),
       );
       for (const f of farrowings) {
         const sowBatchId = f.sow_batch_id ?? f.sow_current_batch_id;
@@ -2260,11 +2278,11 @@ export class BatchService {
       display_name: litterNames.get(r.batch_id) ?? r.batch_no,
       ...(query.litterLotsOnly
         ? {
-            sow_batch_no:
-              litterInfo.get(r.batch_id)?.sow_batch_no || r.batch_no,
-            sow_code: litterInfo.get(r.batch_id)?.sow_code ?? '',
-            piglets_label: litterInfo.get(r.batch_id)?.piglets_label ?? '',
-          }
+          sow_batch_no:
+            litterInfo.get(r.batch_id)?.sow_batch_no || r.batch_no,
+          sow_code: litterInfo.get(r.batch_id)?.sow_code ?? '',
+          piglets_label: litterInfo.get(r.batch_id)?.piglets_label ?? '',
+        }
         : {}),
     }));
   }
@@ -2421,8 +2439,8 @@ export class BatchService {
         // A head-count batch starts holding its opening head; left empty, every screen that reads the closing figure
         // showed nothing until the first death or transfer wrote one.
         ...(batch.tracking_mode !== 'ANIMAL_WISE' &&
-        batch.closing_quantity == null &&
-        batch.opening_quantity != null
+          batch.closing_quantity == null &&
+          batch.opening_quantity != null
           ? { closing_quantity: String(batch.opening_quantity) }
           : {}),
         updated_by: userPayload?.userId || null,
@@ -2520,7 +2538,7 @@ export class BatchService {
         if (!(derived > 0)) {
           throw new BadRequestException(
             `Batch ${batch.batch_no} has no carrying value on its bio-asset ledger, so its mature herd cannot be opened. ` +
-              'Record the acquisition (or the opening value) for this batch first.',
+            'Record the acquisition (or the opening value) for this batch first.',
           );
         }
         openingValue = derived.toFixed(4);
@@ -2643,12 +2661,23 @@ export class BatchService {
     },
     tenantId: string,
   ): Promise<string | undefined> {
-    return herdCarryingAccount(this.db, this.glPostingService, batch, 'PREMATURE', tenantId);
+    return herdCarryingAccount(
+      this.db,
+      this.glPostingService,
+      batch,
+      'PREMATURE',
+      tenantId,
+    );
   }
 
   /** The account a farrowing's piglet lot is carried in (the birth journal's debit), or undefined for any other batch or when births are not journalled. */
   private async litterLotAccount(
-    batch: { batch_id: string; company_id: string; nob_id?: string | null; lob_id?: string | null },
+    batch: {
+      batch_id: string;
+      company_id: string;
+      nob_id?: string | null;
+      lob_id?: string | null;
+    },
     tenantId: string,
   ): Promise<string | undefined> {
     return pigletLotAccount(this.db, this.glPostingService, batch, tenantId);
@@ -2820,16 +2849,16 @@ export class BatchService {
     const feedSplit =
       isCostCapitalised && params.shares.some((x) => x.animal_id)
         ? await (async () => {
-            const accounts = await this.glPostingService.animalAssetAccountIds(
-              params.shares
-                .map((x) => x.animal_id)
-                .filter((x): x is string => !!x),
-            );
-            return params.shares.map((x) => ({
-              accountId: (x.animal_id && accounts.get(x.animal_id)) || null,
-              amount: x.quantity,
-            }));
-          })()
+          const accounts = await this.glPostingService.animalAssetAccountIds(
+            params.shares
+              .map((x) => x.animal_id)
+              .filter((x): x is string => !!x),
+          );
+          return params.shares.map((x) => ({
+            accountId: (x.animal_id && accounts.get(x.animal_id)) || null,
+            amount: x.quantity,
+          }));
+        })()
         : undefined;
     await this.glPostingService.postInventoryLedgerEntry(
       ledgerEntry,
@@ -3341,7 +3370,9 @@ export class BatchService {
               remarks: dto.remarks,
               mortality_detail: {
                 ...dto.mortality_detail,
-                weight_kg: dto.animal_weights?.find((w) => w.animal_id === animalId)?.weight_kg ?? dto.mortality_detail?.weight_kg,
+                weight_kg:
+                  dto.animal_weights?.find((w) => w.animal_id === animalId)
+                    ?.weight_kg ?? dto.mortality_detail?.weight_kg,
               },
             } as any,
             tenantId,
@@ -3406,8 +3437,8 @@ export class BatchService {
         Number(bio.current_quantity) > 0
           ? Number(bio.current_quantity)
           : Number(batch.closing_quantity) ||
-            Number(batch.opening_quantity) ||
-            0;
+          Number(batch.opening_quantity) ||
+          0;
       if (params.quantity > headCount + 1e-9) {
         throw new BadRequestException(
           `Batch ${batch.batch_no} holds ${headCount} head; ${params.quantity} cannot be selected from it.`,
@@ -3424,9 +3455,9 @@ export class BatchService {
       // Without one, the last head takes whatever is left, so the figures add up to the batch's value to the cent.
       const releasedValue = hasOwnValuePerHead
         ? Math.min(
-            Math.round(ncaBookValue * 1e4) / 1e4,
-            Math.round(perHead * params.quantity * 1e4) / 1e4,
-          )
+          Math.round(ncaBookValue * 1e4) / 1e4,
+          Math.round(perHead * params.quantity * 1e4) / 1e4,
+        )
         : params.quantity >= headCount - 1e-9
           ? Math.round(ncaBookValue * 1e4) / 1e4
           : Math.round(perHead * params.quantity * 1e4) / 1e4;
@@ -3509,7 +3540,8 @@ export class BatchService {
         entityName: 'batch_header',
         entityId: id,
         newValues: {
-          [params.ledger_codes ? 'released_by' : 'gilt_selection']: params.reference,
+          [params.ledger_codes ? 'released_by' : 'gilt_selection']:
+            params.reference,
           head_released: params.quantity,
           value_released: releasedValue,
           remaining,
@@ -3559,7 +3591,11 @@ export class BatchService {
           `Reason '${reason.reason_name}' is category ${reason.category}, not MORTALITY — a death needs a mortality reason.`,
         );
       }
-      assertDeathNotes(reason.reason_name, [dto.remarks, dto.mortality_detail?.post_mortem_notes, dto.mortality_detail?.cause_of_death]);
+      assertDeathNotes(reason.reason_name, [
+        dto.remarks,
+        dto.mortality_detail?.post_mortem_notes,
+        dto.mortality_detail?.cause_of_death,
+      ]);
     }
 
     if (!dto.animal_id) {
@@ -3600,7 +3636,9 @@ export class BatchService {
     }
     if (
       !animal.is_active ||
-      ['DEAD', 'SOLD', 'CULLED', 'SLAUGHTERED', 'CONVERTED_INV'].includes(animal.status)
+      ['DEAD', 'SOLD', 'CULLED', 'SLAUGHTERED', 'CONVERTED_INV'].includes(
+        animal.status,
+      )
     ) {
       throw new BadRequestException(
         `Animal '${animal.animal_code}' is already ${animal.status.toLowerCase()} and cannot be recorded as dead again.`,
@@ -3635,9 +3673,16 @@ export class BatchService {
           disposal_type: 'DIED',
           disposal_date: dto.transaction_date,
           disposal_reason_id: reason?.reason_id ?? null,
-          ...(Number(dto.mortality_detail?.weight_kg) > 0 ? { exit_weight_kg: String(dto.mortality_detail!.weight_kg) } : {}),
+          ...(Number(dto.mortality_detail?.weight_kg) > 0
+            ? { exit_weight_kg: String(dto.mortality_detail!.weight_kg) }
+            : {}),
           // Where the body went (TDD row 10), on the animal as every other exit records it.
-          ...(dto.mortality_detail?.disposal_method?.trim() ? { disposal_destination: dto.mortality_detail.disposal_method.trim() } : {}),
+          ...(dto.mortality_detail?.disposal_method?.trim()
+            ? {
+              disposal_destination:
+                dto.mortality_detail.disposal_method.trim(),
+            }
+            : {}),
           updated_by: userPayload?.userId || null,
           updated_at: toMysqlTimestamp(),
         })
@@ -3915,12 +3960,12 @@ export class BatchService {
         userPayload?.userId,
         isBioAsset && isCostCapitalised
           ? {
-              debitAccountId: dto.animal_id
-                ? await this.glPostingService.animalAssetAccountId(
-                    dto.animal_id,
-                  )
-                : await this.herdAssetAccount(batch, tenantId),
-            }
+            debitAccountId: dto.animal_id
+              ? await this.glPostingService.animalAssetAccountId(
+                dto.animal_id,
+              )
+              : await this.herdAssetAccount(batch, tenantId),
+          }
           : {},
       );
       ledgerId = ledgerEntry.ledger_id;
@@ -4040,11 +4085,11 @@ export class BatchService {
         // A pre-mature herd's value sits in the pre-mature asset account, so that is what its output leaves, not the mature one the mapping names.
         isBioAsset && bio?.stage === 'PREMATURE'
           ? {
-              creditAccountId: await this.prematureAssetAccount(
-                batch,
-                tenantId,
-              ),
-            }
+            creditAccountId: await this.prematureAssetAccount(
+              batch,
+              tenantId,
+            ),
+          }
           : {},
       );
       ledgerId = ledgerEntry.ledger_id;
@@ -4160,8 +4205,8 @@ export class BatchService {
           Number(bio.current_quantity) > 0
             ? Number(bio.current_quantity)
             : Number(batch.closing_quantity) ||
-              Number(batch.opening_quantity) ||
-              0;
+            Number(batch.opening_quantity) ||
+            0;
         if (dto.quantity > currentQty) {
           throw new BadRequestException(
             `Cannot record mortality of ${dto.quantity} — only ${currentQty} remain in the herd.`,
@@ -4266,17 +4311,17 @@ export class BatchService {
           const [acquired] = dto.animal_id
             ? []
             : await this.db
-                .select({ lot_no: schema.bioAssetLedger.lot_no })
-                .from(schema.bioAssetLedger)
-                .where(
-                  and(
-                    eq(schema.bioAssetLedger.batch_id, id),
-                    bioEventCondition(schema.bioAssetLedger, 'ACQUISITION'),
-                    isNotNull(schema.bioAssetLedger.lot_no),
-                  ),
-                )
-                .orderBy(schema.bioAssetLedger.entry_no)
-                .limit(1);
+              .select({ lot_no: schema.bioAssetLedger.lot_no })
+              .from(schema.bioAssetLedger)
+              .where(
+                and(
+                  eq(schema.bioAssetLedger.batch_id, id),
+                  bioEventCondition(schema.bioAssetLedger, 'ACQUISITION'),
+                  isNotNull(schema.bioAssetLedger.lot_no),
+                ),
+              )
+              .orderBy(schema.bioAssetLedger.entry_no)
+              .limit(1);
           await this.db.insert(schema.bioAssetLedger).values({
             entry_id: randomUUID(),
             tenant_id: tenantId,
@@ -4369,7 +4414,11 @@ export class BatchService {
         // names her (the ledger adds it to her book value), else the herd's own account (herdAssetAccount).
         debitAccountId:
           isBioAsset && isCostCapitalised
-            ? (dto.animal_id ? await this.glPostingService.animalAssetAccountId(dto.animal_id) : undefined) ?? (await this.herdAssetAccount(batch, tenantId))
+            ? ((dto.animal_id
+              ? await this.glPostingService.animalAssetAccountId(
+                dto.animal_id,
+              )
+              : undefined) ?? (await this.herdAssetAccount(batch, tenantId)))
             : undefined,
         userId: userPayload?.userId,
       });
@@ -4679,7 +4728,7 @@ export class BatchService {
     const dayOfStage =
       Math.floor(
         (date.getTime() - new Date(header.effective_from).getTime()) /
-          (1000 * 60 * 60 * 24),
+        (1000 * 60 * 60 * 24),
       ) + 1;
     if (dayOfStage < 1) return [];
 
@@ -4688,9 +4737,9 @@ export class BatchService {
       .map((l) => l.line_id);
     const customDays = customLineIds.length
       ? await this.db
-          .select()
-          .from(schema.schedulerLineCustomDays)
-          .where(inArray(schema.schedulerLineCustomDays.line_id, customLineIds))
+        .select()
+        .from(schema.schedulerLineCustomDays)
+        .where(inArray(schema.schedulerLineCustomDays.line_id, customLineIds))
       : [];
 
     const isoWeekday = ((date.getDay() + 6) % 7) + 1; // 1=Monday..7=Sunday, matching scheduler_line.day_of_week
@@ -4738,7 +4787,11 @@ export class BatchService {
   ): number {
     // A KPI line (service target, born alive, farrowing rate ...) carries its target in std_value, not a per-head quantity:
     // its Expected is that target as it stands, never multiplied by the animals.
-    if (line.standard_qty == null && line.kpi_metric && line.std_value != null) {
+    if (
+      line.standard_qty == null &&
+      line.kpi_metric &&
+      line.std_value != null
+    ) {
       return Number(line.std_value);
     }
     if (line.standard_qty == null) return 0;
@@ -5085,12 +5138,12 @@ export class BatchService {
         auto_transition_due: autoTransitionDue,
         next_stage: nextStage
           ? {
-              stage_id: nextStage.stage_id,
-              stage_code: nextStage.stage_code,
-              stage_name: nextStage.stage_name,
-              stage_sequence: nextStage.stage_sequence,
-              typical_duration_days: nextStage.typical_duration_days,
-            }
+            stage_id: nextStage.stage_id,
+            stage_code: nextStage.stage_code,
+            stage_name: nextStage.stage_name,
+            stage_sequence: nextStage.stage_sequence,
+            typical_duration_days: nextStage.typical_duration_days,
+          }
           : null,
         valid_next_stages: validNextStages.map((s) => ({
           stage_id: s.stage_id,
@@ -5158,16 +5211,16 @@ export class BatchService {
     const lockInfo =
       activeStageId || batch.stage_id
         ? await this.getLockInfo(
-            id,
-            (activeStageId || batch.stage_id)!,
-            dateStr,
-          )
+          id,
+          (activeStageId || batch.stage_id)!,
+          dateStr,
+        )
         : {
-            lock_status: null,
-            locked_by: null,
-            locked_at: null,
-            reopen_reason: null,
-          };
+          lock_status: null,
+          locked_by: null,
+          locked_at: null,
+          reopen_reason: null,
+        };
 
     const scheduledStages = await this.loadBatchScheduledStages(
       batch,
@@ -5542,14 +5595,14 @@ export class BatchService {
     const memberStage = new Map(members.map((m) => [m.animal_id, m.stage_id]));
     const memberRows = members.length
       ? await this.db
-          .select()
-          .from(schema.animalRegister)
-          .where(
-            inArray(
-              schema.animalRegister.animal_id,
-              members.map((m) => m.animal_id),
-            ),
-          )
+        .select()
+        .from(schema.animalRegister)
+        .where(
+          inArray(
+            schema.animalRegister.animal_id,
+            members.map((m) => m.animal_id),
+          ),
+        )
       : [];
     const liveAnimals = memberRows.map((a) => ({
       ...a,
@@ -5566,9 +5619,9 @@ export class BatchService {
 
     const animalStageRows = animalStageIds.length
       ? await this.db
-          .select()
-          .from(schema.stageMaster)
-          .where(inArray(schema.stageMaster.stage_id, animalStageIds))
+        .select()
+        .from(schema.stageMaster)
+        .where(inArray(schema.stageMaster.stage_id, animalStageIds))
       : [];
 
     const rawStageIdToCode = new Map(
@@ -5630,9 +5683,9 @@ export class BatchService {
     ];
     const schedulerStageRows = schedulerStageIds.length
       ? await this.db
-          .select()
-          .from(schema.stageMaster)
-          .where(inArray(schema.stageMaster.stage_id, schedulerStageIds))
+        .select()
+        .from(schema.stageMaster)
+        .where(inArray(schema.stageMaster.stage_id, schedulerStageIds))
       : [];
     const schedulerStageMap = new Map(
       schedulerStageRows.map((s) => [s.stage_id, s]),
@@ -5740,12 +5793,12 @@ export class BatchService {
     ];
     const currentStageRows = currentStageIds.length
       ? await this.db
-          .select({
-            stage_id: schema.stageMaster.stage_id,
-            stage_code: schema.stageMaster.stage_code,
-          })
-          .from(schema.stageMaster)
-          .where(inArray(schema.stageMaster.stage_id, currentStageIds))
+        .select({
+          stage_id: schema.stageMaster.stage_id,
+          stage_code: schema.stageMaster.stage_code,
+        })
+        .from(schema.stageMaster)
+        .where(inArray(schema.stageMaster.stage_id, currentStageIds))
       : [];
     const currentCodeById = new Map(
       currentStageRows.map((r) => [r.stage_id, r.stage_code]),
@@ -5753,7 +5806,8 @@ export class BatchService {
     const currentCountByCode = new Map<string, number>();
     for (const row of currentRows) {
       const code = row.stage_id ? currentCodeById.get(row.stage_id) : null;
-      if (code) currentCountByCode.set(code, (currentCountByCode.get(code) ?? 0) + 1);
+      if (code)
+        currentCountByCode.set(code, (currentCountByCode.get(code) ?? 0) + 1);
     }
 
     // Build progress with ONLY scheduled stages, in lifecycle sequence order
@@ -5844,21 +5898,21 @@ export class BatchService {
 
       const stageAnimalEntries = animals.length
         ? await this.db
-            .select({
-              animal_id: schema.batchDailyData.animal_id,
-              posted: schema.batchDailyData.posted,
-            })
-            .from(schema.batchDailyData)
-            .where(
-              and(
-                eq(schema.batchDailyData.batch_id, batch.batch_id),
-                eq(schema.batchDailyData.entry_date, dateStr),
-                inArray(
-                  schema.batchDailyData.animal_id,
-                  animals.map((a) => a.animal_id),
-                ),
+          .select({
+            animal_id: schema.batchDailyData.animal_id,
+            posted: schema.batchDailyData.posted,
+          })
+          .from(schema.batchDailyData)
+          .where(
+            and(
+              eq(schema.batchDailyData.batch_id, batch.batch_id),
+              eq(schema.batchDailyData.entry_date, dateStr),
+              inArray(
+                schema.batchDailyData.animal_id,
+                animals.map((a) => a.animal_id),
               ),
-            )
+            ),
+          )
         : [];
       const animalHasDrafts = new Set(
         stageAnimalEntries
@@ -5924,10 +5978,10 @@ export class BatchService {
           lines: built.lines,
           output_event: hasOutputLine
             ? await animalOutputEvent(
-                this.db,
-                animal.animal_id,
-                header.stage_id,
-              )
+              this.db,
+              animal.animal_id,
+              header.stage_id,
+            )
             : null,
         });
       }
@@ -6006,14 +6060,14 @@ export class BatchService {
     ).filter((m) => m.stage_id === stageId);
     const allStageAnimals = stageMembers.length
       ? await this.db
-          .select()
-          .from(schema.animalRegister)
-          .where(
-            inArray(
-              schema.animalRegister.animal_id,
-              stageMembers.map((m) => m.animal_id),
-            ),
-          )
+        .select()
+        .from(schema.animalRegister)
+        .where(
+          inArray(
+            schema.animalRegister.animal_id,
+            stageMembers.map((m) => m.animal_id),
+          ),
+        )
       : [];
     if (!allStageAnimals.length) {
       throw new BadRequestException(
@@ -6529,7 +6583,7 @@ export class BatchService {
       Math.floor(
         (new Date(dateStr).getTime() -
           new Date(header.effective_from).getTime()) /
-          (1000 * 60 * 60 * 24),
+        (1000 * 60 * 60 * 24),
       ) + 1;
 
     if (!activePairs.length) {
@@ -6599,9 +6653,9 @@ export class BatchService {
     ];
     const itemRows = itemIds.length
       ? await this.db
-          .select()
-          .from(schema.itemMaster)
-          .where(inArray(schema.itemMaster.item_id, itemIds))
+        .select()
+        .from(schema.itemMaster)
+        .where(inArray(schema.itemMaster.item_id, itemIds))
       : [];
     // Checkpoint 28: a feed the lifecycle rows give out in bags asks for an empty-bag count on the entry.
     const consumptionItemIds = [
@@ -6614,18 +6668,18 @@ export class BatchService {
     ];
     const baggedRows = consumptionItemIds.length
       ? await this.db
-          .select({ item_id: schema.breedLifecycleStages.feed_item_id })
-          .from(schema.breedLifecycleStages)
-          .where(
-            and(
-              inArray(
-                schema.breedLifecycleStages.feed_item_id,
-                consumptionItemIds,
-              ),
-              eq(schema.breedLifecycleStages.feed_form, 'BAGGED'),
-              isNull(schema.breedLifecycleStages.retired_at),
+        .select({ item_id: schema.breedLifecycleStages.feed_item_id })
+        .from(schema.breedLifecycleStages)
+        .where(
+          and(
+            inArray(
+              schema.breedLifecycleStages.feed_item_id,
+              consumptionItemIds,
             ),
-          )
+            eq(schema.breedLifecycleStages.feed_form, 'BAGGED'),
+            isNull(schema.breedLifecycleStages.retired_at),
+          ),
+        )
       : [];
     const baggedItemIds = new Set((baggedRows ?? []).map((r) => r.item_id));
     const itemLabel = (itemId: string | null) => {
@@ -6657,9 +6711,9 @@ export class BatchService {
     ];
     const resourceRows = resourceIds.length
       ? await this.db
-          .select()
-          .from(schema.resourceMaster)
-          .where(inArray(schema.resourceMaster.resource_id, resourceIds))
+        .select()
+        .from(schema.resourceMaster)
+        .where(inArray(schema.resourceMaster.resource_id, resourceIds))
       : [];
 
     // Items are priced in their own stock unit, which is not always the unit the
@@ -6923,12 +6977,12 @@ export class BatchService {
     // that doesn't reconcile is rejected outright, nothing gets written.
     const varianceLines = standard
       ? await this.computeVarianceLines(
-          id,
-          batch,
-          standard,
-          closingQuantity,
-          actualEndDate,
-        )
+        id,
+        batch,
+        standard,
+        closingQuantity,
+        actualEndDate,
+      )
       : [];
 
     if (stdOutputCostPerUnit !== null) {
@@ -6940,7 +6994,7 @@ export class BatchService {
       if (Math.abs(residual) > 0.01) {
         throw new BadRequestException(
           `Batch cannot close — cost does not reconcile (${residual.toFixed(2)} unaccounted for). ` +
-            `This usually means a consumption transaction has no matching standard-cost line, or a standard rate is unset for an item that was consumed. Review the batch's transactions before retrying.`,
+          `This usually means a consumption transaction has no matching standard-cost line, or a standard rate is unset for an item that was consumed. Review the batch's transactions before retrying.`,
         );
       }
     }
@@ -7316,7 +7370,7 @@ export class BatchService {
     if (Number(row?.n ?? 0) > 0) {
       throw new BadRequestException(
         `${action} is not done on batch ${batch.batch_no}: its animals are costed one by one by their items' costing terms. ` +
-          'Use Finance > Bio-Asset Costing Runs, so no animal is charged twice.',
+        'Use Finance > Bio-Asset Costing Runs, so no animal is charged twice.',
       );
     }
   }
@@ -7703,8 +7757,16 @@ export class BatchService {
         ? { debitAccountId: await this.prematureAssetAccount(batch, tenantId) }
         : {}),
       // The fair value account swaps sides with a loss, so a gain names the gain account and a loss the loss account.
-      ...((gainLoss >= 0 ? accounts?.gainAccountId : (accounts?.lossAccountId ?? accounts?.gainAccountId))
-        ? { creditAccountId: (gainLoss >= 0 ? accounts?.gainAccountId : (accounts?.lossAccountId ?? accounts?.gainAccountId))! }
+      ...((
+        gainLoss >= 0
+          ? accounts?.gainAccountId
+          : (accounts?.lossAccountId ?? accounts?.gainAccountId)
+      )
+        ? {
+          creditAccountId: (gainLoss >= 0
+            ? accounts?.gainAccountId
+            : (accounts?.lossAccountId ?? accounts?.gainAccountId))!,
+        }
         : {}),
       reverseDirection: gainLoss < 0,
     });
@@ -7736,10 +7798,10 @@ export class BatchService {
       newRate =
         remainingRuns > 0
           ? (
-              Math.max(0, newNca - residualTotal) /
-              remainingRuns /
-              currentQty
-            ).toFixed(6)
+            Math.max(0, newNca - residualTotal) /
+            remainingRuns /
+            currentQty
+          ).toFixed(6)
           : '0.000000';
     }
     await this.db
@@ -7839,11 +7901,11 @@ export class BatchService {
         userPayload?.userId,
         bioState.stage === 'PREMATURE'
           ? {
-              creditAccountId: await this.prematureAssetAccount(
-                batch,
-                tenantId,
-              ),
-            }
+            creditAccountId: await this.prematureAssetAccount(
+              batch,
+              tenantId,
+            ),
+          }
           : {},
       );
     } else {
@@ -8126,13 +8188,13 @@ export class BatchService {
         let batch:
           | Awaited<ReturnType<BatchService['findOne']>>
           | {
-              batch_id: string;
-              opening_quantity: number;
-              current_stage_code?: string;
-              closing_quantity?: string | null;
-              remarks?: string | null;
-              breed_id?: string | null;
-            };
+            batch_id: string;
+            opening_quantity: number;
+            current_stage_code?: string;
+            closing_quantity?: string | null;
+            remarks?: string | null;
+            breed_id?: string | null;
+          };
         try {
           batch = await this.findOne(row.batch_id);
         } catch (err) {
@@ -8424,14 +8486,14 @@ export class BatchService {
         // A reversed row (a reopened day, a reversed death) is not part of what happened.
         animalId
           ? and(
-              eq(schema.batchTransaction.batch_id, batchId),
-              eq(schema.batchTransaction.animal_id, animalId),
-              isNull(schema.batchTransaction.reversed_at),
-            )
+            eq(schema.batchTransaction.batch_id, batchId),
+            eq(schema.batchTransaction.animal_id, animalId),
+            isNull(schema.batchTransaction.reversed_at),
+          )
           : and(
-              eq(schema.batchTransaction.batch_id, batchId),
-              isNull(schema.batchTransaction.reversed_at),
-            ),
+            eq(schema.batchTransaction.batch_id, batchId),
+            isNull(schema.batchTransaction.reversed_at),
+          ),
       )
       .orderBy(schema.batchTransaction.transaction_date);
 
@@ -8444,14 +8506,14 @@ export class BatchService {
       .where(eq(schema.schedulerHeader.batch_id, batchId));
     const schedulerLines = schedulerHeaders.length
       ? await this.db
-          .select()
-          .from(schema.schedulerLine)
-          .where(
-            inArray(
-              schema.schedulerLine.scheduler_id,
-              schedulerHeaders.map((h) => h.scheduler_id),
-            ),
-          )
+        .select()
+        .from(schema.schedulerLine)
+        .where(
+          inArray(
+            schema.schedulerLine.scheduler_id,
+            schedulerHeaders.map((h) => h.scheduler_id),
+          ),
+        )
       : [];
     const lineForDate = (date: Date, lineType: string) => {
       const header = schedulerHeaders.find((h) => {
@@ -8463,7 +8525,7 @@ export class BatchService {
       const dayOfStage =
         Math.floor(
           (date.getTime() - new Date(header.effective_from).getTime()) /
-            (1000 * 60 * 60 * 24),
+          (1000 * 60 * 60 * 24),
         ) + 1;
       return (
         schedulerLines.find(
@@ -8487,7 +8549,7 @@ export class BatchService {
       const dayOfStage =
         Math.floor(
           (date.getTime() - new Date(header.effective_from).getTime()) /
-            (1000 * 60 * 60 * 24),
+          (1000 * 60 * 60 * 24),
         ) + 1;
       return schedulerLines.filter(
         (l) =>
@@ -8503,15 +8565,15 @@ export class BatchService {
     // Also fetch breed lifecycle stages for reference
     const lifecycleStandards = batch.breed_id
       ? await this.db
-          .select()
-          .from(schema.breedLifecycleStages)
-          .where(
-            and(
-              eq(schema.breedLifecycleStages.breed_id, batch.breed_id),
-              eq(schema.breedLifecycleStages.is_active, true),
-            ),
-          )
-          .orderBy(schema.breedLifecycleStages.period_from)
+        .select()
+        .from(schema.breedLifecycleStages)
+        .where(
+          and(
+            eq(schema.breedLifecycleStages.breed_id, batch.breed_id),
+            eq(schema.breedLifecycleStages.is_active, true),
+          ),
+        )
+        .orderBy(schema.breedLifecycleStages.period_from)
       : [];
 
     let breedName: string | null = null;
