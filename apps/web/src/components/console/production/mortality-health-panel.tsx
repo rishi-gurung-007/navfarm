@@ -167,7 +167,9 @@ export default function MortalityHealthPanel() {
   const [vaccineList, setVaccineList] = useState<VaccinationItem[]>([]);
   // The summary reads its own first batches; the two batch pickers page the
   // whole list, and a lookup by number sees both.
-  const [summaryBatches, setBatches] = useState<{ id: string; no: string }[]>([]);
+  const [summaryBatches, setBatches] = useState<{ id: string; no: string }[]>(
+    [],
+  );
   const pagedBatches = usePagedOptions({
     path: '/batch',
     params: { companyId: getActiveCompanyId() },
@@ -591,7 +593,10 @@ export default function MortalityHealthPanel() {
               animal_ids: selectedAnimals,
               animal_weights: selectedAnimals
                 .filter((id) => Number(deathWeights[id]) > 0)
-                .map((id) => ({ animal_id: id, weight_kg: Number(deathWeights[id]) })),
+                .map((id) => ({
+                  animal_id: id,
+                  weight_kg: Number(deathWeights[id]),
+                })),
             }
           : { quantity: qty }),
         remarks: penNote ? `Recorded in ${penNote}` : undefined,
@@ -1342,7 +1347,12 @@ export default function MortalityHealthPanel() {
                         placeholder={t('mhWeightAtDeath')}
                         value={deathWeights[a.animal_id] ?? ''}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setDeathWeights((w) => ({ ...w, [a.animal_id]: e.target.value }))}
+                        onChange={(e) =>
+                          setDeathWeights((w) => ({
+                            ...w,
+                            [a.animal_id]: e.target.value,
+                          }))
+                        }
                         className="nf-input ml-auto h-7 w-32 text-[12px]"
                       />
                     )}

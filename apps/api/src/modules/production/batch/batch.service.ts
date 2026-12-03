@@ -41,7 +41,11 @@ import { farmStoreOf } from '../../../common/farm-store';
 import { isCurrentBioLot } from './current-bio-lot';
 import { nextPendingEntryDate } from './next-pending-entry-date';
 import { assertDayNotCosted } from '../../finance/bio-costing/bio-costing-data-entry';
-import { herdCarryingAccount, lotWipAccount, pigletLotAccount } from './herd-account';
+import {
+  herdCarryingAccount,
+  lotWipAccount,
+  pigletLotAccount,
+} from './herd-account';
 import { BatchDayReversalService } from './batch-day-reversal.service';
 import {
   animalOutputEvent,
@@ -476,7 +480,8 @@ export class BatchService {
       // The animals of an animal-wise batch enter the stage chosen for it (below): refuse one it does not fit before
       // anything is written.
       if (trackingMode === 'ANIMAL_WISE') {
-        for (const animal of animalWiseAnimals) assertStageFitsAnimal(stage, animal);
+        for (const animal of animalWiseAnimals)
+          assertStageFitsAnimal(stage, animal);
       }
     } else if (dto.lob_id && !dto.animal_ids?.length) {
       try {
@@ -2642,12 +2647,23 @@ export class BatchService {
     },
     tenantId: string,
   ): Promise<string | undefined> {
-    return herdCarryingAccount(this.db, this.glPostingService, batch, 'PREMATURE', tenantId);
+    return herdCarryingAccount(
+      this.db,
+      this.glPostingService,
+      batch,
+      'PREMATURE',
+      tenantId,
+    );
   }
 
   /** The account a farrowing's piglet lot is carried in (the birth journal's debit), or undefined for any other batch or when births are not journalled. */
   private async litterLotAccount(
-    batch: { batch_id: string; company_id: string; nob_id?: string | null; lob_id?: string | null },
+    batch: {
+      batch_id: string;
+      company_id: string;
+      nob_id?: string | null;
+      lob_id?: string | null;
+    },
     tenantId: string,
   ): Promise<string | undefined> {
     return pigletLotAccount(this.db, this.glPostingService, batch, tenantId);
@@ -3356,7 +3372,9 @@ export class BatchService {
               remarks: dto.remarks,
               mortality_detail: {
                 ...dto.mortality_detail,
-                weight_kg: dto.animal_weights?.find((w) => w.animal_id === animalId)?.weight_kg ?? dto.mortality_detail?.weight_kg,
+                weight_kg:
+                  dto.animal_weights?.find((w) => w.animal_id === animalId)
+                    ?.weight_kg ?? dto.mortality_detail?.weight_kg,
               },
             } as any,
             tenantId,
@@ -3524,7 +3542,8 @@ export class BatchService {
         entityName: 'batch_header',
         entityId: id,
         newValues: {
-          [params.ledger_codes ? 'released_by' : 'gilt_selection']: params.reference,
+          [params.ledger_codes ? 'released_by' : 'gilt_selection']:
+            params.reference,
           head_released: params.quantity,
           value_released: releasedValue,
           remaining,
@@ -3574,7 +3593,11 @@ export class BatchService {
           `Reason '${reason.reason_name}' is category ${reason.category}, not MORTALITY — a death needs a mortality reason.`,
         );
       }
-      assertDeathNotes(reason.reason_name, [dto.remarks, dto.mortality_detail?.post_mortem_notes, dto.mortality_detail?.cause_of_death]);
+      assertDeathNotes(reason.reason_name, [
+        dto.remarks,
+        dto.mortality_detail?.post_mortem_notes,
+        dto.mortality_detail?.cause_of_death,
+      ]);
     }
 
     if (!dto.animal_id) {
@@ -3615,7 +3638,9 @@ export class BatchService {
     }
     if (
       !animal.is_active ||
-      ['DEAD', 'SOLD', 'CULLED', 'SLAUGHTERED', 'CONVERTED_INV'].includes(animal.status)
+      ['DEAD', 'SOLD', 'CULLED', 'SLAUGHTERED', 'CONVERTED_INV'].includes(
+        animal.status,
+      )
     ) {
       throw new BadRequestException(
         `Animal '${animal.animal_code}' is already ${animal.status.toLowerCase()} and cannot be recorded as dead again.`,
@@ -3650,9 +3675,16 @@ export class BatchService {
           disposal_type: 'DIED',
           disposal_date: dto.transaction_date,
           disposal_reason_id: reason?.reason_id ?? null,
-          ...(Number(dto.mortality_detail?.weight_kg) > 0 ? { exit_weight_kg: String(dto.mortality_detail!.weight_kg) } : {}),
+          ...(Number(dto.mortality_detail?.weight_kg) > 0
+            ? { exit_weight_kg: String(dto.mortality_detail!.weight_kg) }
+            : {}),
           // Where the body went (TDD row 10), on the animal as every other exit records it.
-          ...(dto.mortality_detail?.disposal_method?.trim() ? { disposal_destination: dto.mortality_detail.disposal_method.trim() } : {}),
+          ...(dto.mortality_detail?.disposal_method?.trim()
+            ? {
+                disposal_destination:
+                  dto.mortality_detail.disposal_method.trim(),
+              }
+            : {}),
           updated_by: userPayload?.userId || null,
           updated_at: toMysqlTimestamp(),
         })
@@ -4384,7 +4416,11 @@ export class BatchService {
         // names her (the ledger adds it to her book value), else the herd's own account (herdAssetAccount).
         debitAccountId:
           isBioAsset && isCostCapitalised
-            ? (dto.animal_id ? await this.glPostingService.animalAssetAccountId(dto.animal_id) : undefined) ?? (await this.herdAssetAccount(batch, tenantId))
+            ? ((dto.animal_id
+                ? await this.glPostingService.animalAssetAccountId(
+                    dto.animal_id,
+                  )
+                : undefined) ?? (await this.herdAssetAccount(batch, tenantId)))
             : undefined,
         userId: userPayload?.userId,
       });
@@ -4753,7 +4789,11 @@ export class BatchService {
   ): number {
     // A KPI line (service target, born alive, farrowing rate ...) carries its target in std_value, not a per-head quantity:
     // its Expected is that target as it stands, never multiplied by the animals.
-    if (line.standard_qty == null && line.kpi_metric && line.std_value != null) {
+    if (
+      line.standard_qty == null &&
+      line.kpi_metric &&
+      line.std_value != null
+    ) {
       return Number(line.std_value);
     }
     if (line.standard_qty == null) return 0;
@@ -5768,7 +5808,8 @@ export class BatchService {
     const currentCountByCode = new Map<string, number>();
     for (const row of currentRows) {
       const code = row.stage_id ? currentCodeById.get(row.stage_id) : null;
-      if (code) currentCountByCode.set(code, (currentCountByCode.get(code) ?? 0) + 1);
+      if (code)
+        currentCountByCode.set(code, (currentCountByCode.get(code) ?? 0) + 1);
     }
 
     // Build progress with ONLY scheduled stages, in lifecycle sequence order
@@ -7677,8 +7718,16 @@ export class BatchService {
         ? { debitAccountId: await this.prematureAssetAccount(batch, tenantId) }
         : {}),
       // The fair value account swaps sides with a loss, so a gain names the gain account and a loss the loss account.
-      ...((gainLoss >= 0 ? accounts?.gainAccountId : (accounts?.lossAccountId ?? accounts?.gainAccountId))
-        ? { creditAccountId: (gainLoss >= 0 ? accounts?.gainAccountId : (accounts?.lossAccountId ?? accounts?.gainAccountId))! }
+      ...((
+        gainLoss >= 0
+          ? accounts?.gainAccountId
+          : (accounts?.lossAccountId ?? accounts?.gainAccountId)
+      )
+        ? {
+            creditAccountId: (gainLoss >= 0
+              ? accounts?.gainAccountId
+              : (accounts?.lossAccountId ?? accounts?.gainAccountId))!,
+          }
         : {}),
       reverseDirection: gainLoss < 0,
     });
