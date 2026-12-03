@@ -70,15 +70,11 @@ describe('LogisticsReportService.documentExpiry', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('returns an empty report without reading when no company is in scope or requested', async () => {
+  it('refuses a report with no company in scope or requested, before reading anything', async () => {
     const { service, db } = makeService({ companyId: null });
-    const out = await service.documentExpiry({}, TENANT, TODAY);
-    expect(out).toMatchObject({
-      rows: [],
-      left_out: 0,
-      totals: { expired: 0, within_7: 0, within_30: 0 },
-      currency: null,
-    });
+    await expect(service.documentExpiry({}, TENANT, TODAY)).rejects.toThrow(
+      /Select a company/,
+    );
     expect(db.select).not.toHaveBeenCalled();
   });
 
@@ -91,6 +87,21 @@ describe('LogisticsReportService.documentExpiry', () => {
     );
     expect(out.rows.map((r) => r.document_id)).toEqual(['ok']);
     expect(out.left_out).toBe(2);
+  });
+
+  it('does not count a paper with a valid date far in the future as left out', async () => {
+    docs = [
+      doc('ok', '2026-12-10'),
+      doc('far', '2130-01-01'),
+      doc('bad', 'garbage'),
+    ];
+    const out = await makeService({ companyId: CO }).service.documentExpiry(
+      {},
+      TENANT,
+      TODAY,
+    );
+    expect(out.rows.map((r) => r.document_id)).toEqual(['ok']);
+    expect(out.left_out).toBe(1); // only the paper with no usable date
   });
 
   it('turns a Date expiry from the driver into its calendar day', async () => {
@@ -230,10 +241,11 @@ describe('LogisticsReportService.maintenanceDue', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('returns an empty report without reading when no company is in scope or requested', async () => {
+  it('refuses a report with no company in scope or requested, before reading anything', async () => {
     const { service, db, checks } = makeService({ companyId: null });
-    const out = await service.maintenanceDue({}, TENANT, TODAY);
-    expect(out).toMatchObject({ rows: [], left_out: 0, currency: null });
+    await expect(service.maintenanceDue({}, TENANT, TODAY)).rejects.toThrow(
+      /Select a company/,
+    );
     expect(db.select).not.toHaveBeenCalled();
     expect(checks.statusOfVehicles).not.toHaveBeenCalled();
   });
@@ -432,15 +444,11 @@ describe('LogisticsReportService.tripRegister', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('returns an empty report without reading when no company is in scope or requested', async () => {
+  it('refuses a report with no company in scope or requested, before reading anything', async () => {
     const { service, db } = makeService({ companyId: null });
-    const out = await service.tripRegister(Q, TENANT);
-    expect(out).toMatchObject({
-      rows: [],
-      left_out: 0,
-      currency: null,
-      totals: { trips: 0, estimated_cost: null, actual_cost: null },
-    });
+    await expect(service.tripRegister(Q, TENANT)).rejects.toThrow(
+      /Select a company/,
+    );
     expect(db.select).not.toHaveBeenCalled();
   });
 
@@ -491,6 +499,26 @@ describe('LogisticsReportService.tripRegister', () => {
         'PLANNED',
       ]),
     );
+  });
+
+  it('pins the exact conditions: the date window, the estimate flag and the cancelled status', async () => {
+    trips = [trip('a')];
+    await makeService({ companyId: CO }).service.tripRegister(Q, TENANT);
+    // A trip is in the range by its actual departure day, else its planned day: from, then to, in that order.
+    const t = reads.find((x) => x.table === schema.logisticsTrip)!;
+    expect(t.sql).toMatch(
+      /date\(coalesce\(`logistics_trip`\.`actual_departure`, `logistics_trip`\.`planned_departure`\)\) between \? and \?/,
+    );
+    const from = t.params.indexOf('2026-12-01');
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(t.params[from + 1]).toBe('2026-12-31');
+    // The actual cost counts a line that is NOT an estimate (= false), is active (= true) and is not deleted.
+    const c = reads.find((x) => x.table === schema.logisticsTripCost)!;
+    expect(c.sql).toMatch(/`is_estimate` = \?/);
+    expect(c.sql).toMatch(/`is_active` = \?/);
+    expect(c.sql).toMatch(/`deleted_at` is null/);
+    const flags = c.params.filter((x) => typeof x === 'boolean');
+    expect(flags).toEqual([false, true]);
   });
 
   it('turns decimal strings into numbers and sums only active, non-estimate, non-deleted cost lines per trip', async () => {
@@ -685,11 +713,11 @@ describe('LogisticsReportService.estimateVsActual', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('returns an empty report without reading when no company is in scope or requested', async () => {
+  it('refuses a report with no company in scope or requested, before reading anything', async () => {
     const { service, db } = makeService({ companyId: null });
-    const out = await service.estimateVsActual(Q, TENANT);
-    expect(out).toMatchObject({ rows: [], left_out: 0, currency: null });
-    expect(out.totals).toMatchObject({ estimated: null, threshold_pct: null });
+    await expect(service.estimateVsActual(Q, TENANT)).rejects.toThrow(
+      /Select a company/,
+    );
     expect(db.select).not.toHaveBeenCalled();
   });
 
@@ -1010,15 +1038,11 @@ describe('LogisticsReportService.costPerFarm', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('returns an empty report without reading when no company is in scope or requested', async () => {
+  it('refuses a report with no company in scope or requested, before reading anything', async () => {
     const { service, db } = makeService({ companyId: null });
-    const out = await service.costPerFarm(Q, TENANT);
-    expect(out).toMatchObject({
-      rows: [],
-      left_out: 0,
-      currency: null,
-      totals: { amount: null, trips: 0, weight_kg: null },
-    });
+    await expect(service.costPerFarm(Q, TENANT)).rejects.toThrow(
+      /Select a company/,
+    );
     expect(db.select).not.toHaveBeenCalled();
   });
 
@@ -1067,6 +1091,20 @@ describe('LogisticsReportService.costPerFarm', () => {
     const l = reads.find((x) => x.table === schema.logisticsTripLine)!;
     expect(l.sql).toContain('`deleted_at` is null');
     expect(l.params).toEqual(expect.arrayContaining([TENANT, 'a']));
+  });
+
+  it('pins the voucher statuses: exactly SUBMITTED and POSTED, in that list, never REJECTED', async () => {
+    trips = [trip('a', { costs_submitted_at: '2026-12-05 10:00:00' })];
+    await makeService({ companyId: CO }).service.costPerFarm(Q, TENANT);
+    const v = reads.find((x) => x.table === schema.expenseDocument)!;
+    expect(v.sql).toMatch(/`status` in \(\?, \?\)/);
+    const i = v.params.indexOf('SUBMITTED');
+    expect(v.params.slice(i, i + 2)).toEqual(['SUBMITTED', 'POSTED']);
+    expect(
+      v.params.filter((x) =>
+        ['DRAFT', 'REJECTED', 'CANCELLED'].includes(String(x)),
+      ),
+    ).toEqual([]);
   });
 
   it('reads the vouchers of submitted trips only: tenant, company, not deleted, SUBMITTED or POSTED', async () => {
@@ -1331,14 +1369,11 @@ describe('LogisticsReportService.vehicleUtilisation', () => {
     expect(db.select).not.toHaveBeenCalled();
   });
 
-  it('returns an empty report without reading when no company is in scope or requested', async () => {
+  it('refuses a report with no company in scope or requested, before reading anything', async () => {
     const { service, db } = makeService({ companyId: null });
-    const out = await service.vehicleUtilisation(Q, TENANT);
-    expect(out).toMatchObject({
-      rows: [],
-      left_out: 0,
-      totals: { trips: 0, km: 0, days_on_road: 0, days_in_maintenance: 0 },
-    });
+    await expect(service.vehicleUtilisation(Q, TENANT)).rejects.toThrow(
+      /Select a company/,
+    );
     expect(db.select).not.toHaveBeenCalled();
   });
 
@@ -1355,14 +1390,18 @@ describe('LogisticsReportService.vehicleUtilisation', () => {
     );
   });
 
-  it('with no truck found reads no trips or work orders', async () => {
+  it('with no truck found reads no work orders', async () => {
     trucks = [];
     const out = await makeService({ companyId: CO }).service.vehicleUtilisation(
       Q,
       TENANT,
     );
     expect(out.rows).toEqual([]);
-    expect(reads.map((x) => x.table)).toEqual([schema.logisticsVehicle]);
+    // The trips come first, then the trucks (active ones and those that have a trip); nothing is left to read after that.
+    expect(reads.map((x) => x.table)).toEqual([
+      schema.logisticsTrip,
+      schema.logisticsVehicle,
+    ]);
   });
 
   it('reads departed, not cancelled, non-deleted trips of those trucks in the range, and work orders not cancelled or deleted', async () => {
@@ -1375,7 +1414,6 @@ describe('LogisticsReportService.vehicleUtilisation', () => {
       expect.arrayContaining([
         TENANT,
         CO,
-        'v1',
         '2026-12-01',
         '2026-12-31',
         'CANCELLED',
@@ -1399,6 +1437,76 @@ describe('LogisticsReportService.vehicleUtilisation', () => {
     expect(t.params).toEqual(
       expect.arrayContaining(['2026-12-01', '2026-12-31']),
     );
+  });
+
+  it('also reads a truck that is no longer active when it has a trip on the road in the range', async () => {
+    trucks = [
+      {
+        vehicle_id: 'v-old',
+        registration_no: 'REG-OLD',
+        ownership: 'OWN',
+        vehicle_type: 'LIVESTOCK',
+      },
+    ];
+    trips = [
+      {
+        vehicle_id: 'v-old',
+        status: 'RETURNED',
+        actual_departure: '2026-12-02 08:00:00',
+        planned_departure: null,
+        returned_at: '2026-12-02 18:00:00',
+        actual_arrival: null,
+        distance_km: '90',
+      },
+    ];
+    const out = await makeService({ companyId: CO }).service.vehicleUtilisation(
+      Q,
+      TENANT,
+    );
+    const v = reads.find((x) => x.table === schema.logisticsVehicle)!;
+    // Active trucks, or any truck of the company with such a trip; deleted trucks stay out.
+    expect(v.sql).toContain('`is_active`');
+    expect(v.sql).toContain(' or ');
+    expect(v.sql).toContain('`deleted_at` is null');
+    expect(v.params).toEqual(expect.arrayContaining(['v-old']));
+    expect(out.rows.map((r) => [r.registration_no, r.trips, r.km])).toEqual([
+      ['REG-OLD', 1, 90],
+    ]);
+    const w = reads.find((x) => x.table === schema.logisticsWorkOrder)!;
+    expect(w.params).toEqual(expect.arrayContaining(['v-old']));
+  });
+
+  it('leaves a trip that has no truck out of the truck read', async () => {
+    trips = [
+      {
+        vehicle_id: null,
+        status: 'RETURNED',
+        actual_departure: '2026-12-02 08:00:00',
+        planned_departure: null,
+        returned_at: null,
+        actual_arrival: null,
+        distance_km: '10',
+      },
+    ];
+    await makeService({ companyId: CO }).service.vehicleUtilisation(Q, TENANT);
+    const v = reads.find((x) => x.table === schema.logisticsVehicle)!;
+    expect(v.params).not.toContain(null);
+    expect(v.sql).not.toContain('in ()');
+  });
+
+  it('pins the overlap test: left on or before the last day, back on or after the first, never a cancelled trip', async () => {
+    await makeService({ companyId: CO }).service.vehicleUtilisation(Q, TENANT);
+    const t = reads.find((x) => x.table === schema.logisticsTrip)!;
+    expect(t.sql).toMatch(/date\(`logistics_trip`\.`actual_departure`\) <= \?/);
+    expect(t.sql).toMatch(
+      /date\(greatest\(coalesce\(`logistics_trip`\.`returned_at`, `logistics_trip`\.`actual_arrival`, `logistics_trip`\.`actual_departure`\), `logistics_trip`\.`actual_departure`\)\) >= \?/,
+    );
+    // The last day is the operand of `<=` and comes first; the first day is the operand of `>=`.
+    expect(t.params.indexOf('2026-12-31')).toBeLessThan(
+      t.params.indexOf('2026-12-01'),
+    );
+    expect(t.sql).toMatch(/`status` <> \?/);
+    expect(t.params).toContain('CANCELLED');
   });
 
   it('builds the rows, the totals and the left-out count from trips, route distance and work orders', async () => {
