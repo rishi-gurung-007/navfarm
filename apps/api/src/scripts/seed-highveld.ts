@@ -9,7 +9,7 @@
  *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --apply
  *   HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --stage4
  *
- * --stage4 adds only stage 4 (the company's accounting months, customers, diseases, alert rules, GM budget, treatments, forecast runs), after the
+ * --stage4 adds only stage 4 (the company's accounting months, kill sheets, customers, diseases, alert rules, GM budget, treatments, forecast runs), after the
  * history (seed-triplec-history.ts with HISTORY_LAYOUT=highveld) has been played.
  *
  * Plan: docs/superpowers/plans/2026-12-03-highveld-piggery-showcase.md. The API must be running (NAVFARM_API_URL).
@@ -47,6 +47,7 @@ import {
   HV_FORECAST_FARMS,
   HV_HEAD_OF_FARM_GRANTS,
 } from './lib/highveld-seed-data';
+import { buildKillSheet, HV_ABATTOIR } from './lib/highveld-kill-sheets';
 
 const API = (
   process.env.NAVFARM_API_URL || 'http://localhost:2877/api/v1'
@@ -1140,6 +1141,74 @@ async function ensureHeadOfFarmAccess(): Promise<void> {
   );
 }
 
+/**
+ * A Sable Ridge kill sheet for each finisher batch sold (lib/highveld-kill-sheets.ts), filed under the selling farm
+ * and killed on the day of the sale: uploaded to preview with its product summary, then confirmed. A batch whose
+ * sheet is already imported is skipped; one left at preview is confirmed.
+ */
+async function ensureKillSheets(): Promise<void> {
+  const sold = await rows(
+    `SELECT b.batch_id, b.batch_no, b.farm_id, DATE_FORMAT(e.posting_date, '%Y-%m-%d') sold_on, -SUM(e.quantity) head
+       FROM bio_asset_ledger e JOIN batch_header b ON b.batch_id = e.batch_id
+      WHERE e.document_type = 'BATCH_DISPOSAL' AND e.transaction_type = 'SALES'
+      GROUP BY b.batch_id, b.batch_no, b.farm_id, sold_on ORDER BY sold_on`,
+  );
+  const existing = new Map(
+    (
+      await rows(
+        `SELECT batch_id, import_id, status FROM kill_sheet_import ORDER BY status = 'IMPORTED'`,
+      )
+    ).map((r) => [r.batch_id, r]),
+  );
+  let imported = 0;
+  let head = 0;
+  for (const b of sold) {
+    const have = existing.get(b.batch_id);
+    if (have?.status === 'IMPORTED') continue;
+    let importId = have?.import_id as string | undefined;
+    if (!importId) {
+      const sheet = buildKillSheet(
+        b.batch_no,
+        b.sold_on,
+        Math.round(Number(b.head)),
+        470000000 + Number(String(b.batch_no).replace(/\D/g, '')) * 1000,
+      );
+      const form = new FormData();
+      form.append('farm_id', b.farm_id);
+      form.append('batch_id', b.batch_id);
+      form.append(
+        'individual',
+        new Blob([sheet.individual]),
+        sheet.individualName,
+      );
+      form.append('summary', new Blob([sheet.summary]), sheet.summaryName);
+      const res = await fetch(`${API}/kill-sheets/preview`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      const data = await res.json().catch(() => null);
+      const preview = payload({ data });
+      if (!res.ok || !preview?.import_id)
+        throw new Error(
+          `Kill sheet ${b.batch_no}: ${why({ data })} ${preview?.reconciliation ?? ''} ${JSON.stringify(preview?.issues ?? '')}`,
+        );
+      if (preview.reconciliation_status !== 'MATCHED')
+        throw new Error(
+          `Kill sheet ${b.batch_no} did not reconcile (${preview.reconciliation_status}); left at preview.`,
+        );
+      importId = preview.import_id;
+    }
+    const r = await call('POST', `/kill-sheets/${importId}/confirm`, {});
+    if (!ok(r)) throw new Error(`Confirm kill sheet ${b.batch_no}: ${why(r)}`);
+    imported += 1;
+    head += Math.round(Number(b.head));
+  }
+  console.log(
+    `  kill sheets: ${imported} imported from ${HV_ABATTOIR} (${head} carcasses), of ${sold.length} batches sold`,
+  );
+}
+
 async function stage4(): Promise<void> {
   console.log(`Highveld stage 4 on tenant ${TENANT_CODE}, against ${API}`);
   await login();
@@ -1150,6 +1219,7 @@ async function stage4(): Promise<void> {
   await ensureTreatments();
   await ensureForecastRuns();
   await ensureHeadOfFarmAccess();
+  await ensureKillSheets();
   const count = async (sql: string) => Number((await rows(sql))[0].n);
   console.log('\nRead back from MySQL:');
   for (const [label, sql] of [
@@ -1157,6 +1227,11 @@ async function stage4(): Promise<void> {
       'company accounting months',
       'SELECT COUNT(*) n FROM accounting_period WHERE company_id IS NOT NULL AND deleted_at IS NULL',
     ],
+    [
+      'kill sheets imported',
+      "SELECT COUNT(*) n FROM kill_sheet_import WHERE status = 'IMPORTED'",
+    ],
+    ['carcasses', 'SELECT COUNT(*) n FROM kill_sheet_carcass'],
     [
       'customers',
       'SELECT COUNT(*) n FROM customer_master WHERE deleted_at IS NULL',
