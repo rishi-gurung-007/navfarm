@@ -48,6 +48,10 @@ import {
 } from './herd-account';
 import { BatchDayReversalService } from './batch-day-reversal.service';
 import {
+  healthOpeningHeadQuery,
+  healthRecordsQuery,
+} from './batch-health-records';
+import {
   animalOutputEvent,
   parsePoolIds,
   type AnimalOutputEvent,
@@ -2006,6 +2010,19 @@ export class BatchService {
    * A page of batches inside the user's farm scope, filtered by company, status, line of business and search text.
    * An open batch's `wip_value` is what it has accumulated so far; a closed batch's is its posted total.
    */
+  /**
+   * The Mortality & Health register: deaths and treatments across every batch in the user's scope, with the head
+   * those batches opened with. See batch-health-records.ts.
+   */
+  async healthRecords(companyId: string, tenantId: string) {
+    const scope = farmScope(this.cls);
+    const [records, [head]] = await Promise.all([
+      healthRecordsQuery(this.db, companyId, tenantId, scope),
+      healthOpeningHeadQuery(this.db, companyId, tenantId, scope),
+    ]);
+    return { records, opening_head: Number(head?.opening_head ?? 0) };
+  }
+
   async findAll(query: QueryBatchDto, tenantId: string) {
     const scope = farmScope(this.cls);
     const conditions: SQL[] = [

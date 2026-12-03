@@ -108,6 +108,24 @@ export class BatchController {
     };
   }
 
+  // Declared before ':id', or Nest would read "health-records" as a batch id.
+  @Get('health-records')
+  @RequirePermission('PRODUCTION', 'BATCH', 'view')
+  @ApiOperation({
+    summary:
+      "Deaths and treatments across every batch in the user's scope, with the head those batches opened with",
+  })
+  async healthRecords(@Query('companyId') companyId: string, @Req() req: any) {
+    const tenantId = req.user?.tenantId || req['tenantId'];
+    if (!companyId) throw new BadRequestException('companyId is required.');
+    const result = await this.batchService.healthRecords(companyId, tenantId);
+    return {
+      success: true,
+      message: 'Health records retrieved.',
+      data: result,
+    };
+  }
+
   @Get(':id')
   @RequirePermission('PRODUCTION', 'BATCH', 'view')
   @ApiOperation({

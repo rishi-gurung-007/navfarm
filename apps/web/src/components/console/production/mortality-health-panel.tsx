@@ -386,12 +386,6 @@ export default function MortalityHealthPanel() {
           no: b.batch_no,
         }));
         setBatches(bList);
-        setOpeningHead(
-          list.reduce(
-            (sum: number, b: any) => sum + Number(b.opening_quantity || 0),
-            0,
-          ),
-        );
         if (bList.length > 0) {
           setNewMortality((prev) => ({ ...prev, batch_no: bList[0].no }));
           setNewTreatment((prev) => ({ ...prev, batch_no: bList[0].no }));
@@ -401,95 +395,90 @@ export default function MortalityHealthPanel() {
         const mortalities: MortalityRecord[] = [];
         const treatments: TreatmentRecord[] = [];
 
-        await Promise.all(
-          list.slice(0, 10).map(async (b: any) => {
-            try {
-              const bDetails = await api
-                .get(`/batch/${b.batch_id}`)
-                .catch(() => null);
-              const txs: any[] =
-                bDetails?.transactions || bDetails?.data?.transactions || [];
-              txs.forEach((t: any) => {
-                if (t.transaction_type === 'MORTALITY') {
-                  // Structured columns win; the remarks parse only covers rows
-                  // written before batch_mortality_detail existed.
-                  const legacy = parseMortalityRemarks(t.remarks);
-                  mortalities.push({
-                    id: t.transaction_id || `m-${Date.now()}`,
-                    record_date: t.transaction_date || '',
-                    batch_id: b.batch_id,
-                    batch_no: b.batch_no,
-                    rfid_tag: t.animal_rfid_tag || t.animal_code || undefined,
-                    animal_id: t.animal_id || undefined,
-                    pen_location: t.pen_location_name || legacy.pen || NA,
-                    head_count: Number(t.quantity || 1),
-                    cause_of_death: t.cause_of_death || legacy.cause,
-                    post_mortem_notes:
-                      t.post_mortem_notes || legacy.postMortem || NA,
-                    disposal_method: t.disposal_method || legacy.disposal || NA,
-                    recorded_by: t.created_by_name || NA,
-                  });
-                } else if (
-                  t.transaction_type === 'CONSUMPTION' &&
-                  (t.route != null ||
-                    t.withdrawal_days != null ||
-                    t.diagnosis != null ||
-                    t.veterinarian != null ||
-                    t.uom === 'ML' ||
-                    t.uom === 'DOSES' ||
-                    (t.remarks &&
-                      (t.remarks.toLowerCase().includes('vaccine') ||
-                        t.remarks.toLowerCase().includes('pcv2') ||
-                        t.remarks.toLowerCase().includes('dewormer') ||
-                        t.remarks.toLowerCase().includes('iron') ||
-                        t.remarks.toLowerCase().includes('antibiotic') ||
-                        t.remarks.toLowerCase().includes('dextran') ||
-                        t.remarks.toLowerCase().includes('ivermectin'))))
-                ) {
-                  const legacy = parseTreatmentRemarks(t.remarks);
-                  const withdrawalDays =
-                    t.withdrawal_days ?? legacy.withdrawalDays;
-                  const today = new Date().toISOString().slice(0, 10);
-                  const elapsed = t.transaction_date
-                    ? daysBetween(t.transaction_date, today)
-                    : null;
-                  // A case is only "active" while the recorded withdrawal period
-                  // is still running — it used to be hardcoded ACTIVE forever.
-                  const stillWithdrawing =
-                    withdrawalDays != null &&
-                    elapsed != null &&
-                    elapsed < withdrawalDays;
-                  treatments.push({
-                    id: t.transaction_id || `t-${Date.now()}`,
-                    treatment_date: t.transaction_date || '',
-                    rfid_tag:
-                      t.animal_rfid_tag || t.animal_code || 'Batch Herd Cohort',
-                    animal_id: t.animal_id || undefined,
-                    batch_no: b.batch_no,
-                    diagnosis:
-                      t.diagnosis || legacy.diagnosis || t.remarks || NA,
-                    medicine_name:
-                      t.item_name || t.item_code || legacy.medicine || NA,
-                    dosage:
-                      legacy.dosage ||
-                      (t.item_name && t.remarks?.startsWith(`${t.item_name} — `)
-                        ? t.remarks.slice(`${t.item_name} — `.length)
-                        : `${formatQuantity(t.quantity, t.uom)} ${t.uom || ''}`.trim()),
-                    route: t.route || legacy.route || NA,
-                    withdrawal_days: withdrawalDays ?? null,
-                    status:
-                      withdrawalDays == null
-                        ? 'UNDER_OBSERVATION'
-                        : stillWithdrawing
-                          ? 'ACTIVE'
-                          : 'RECOVERED',
-                    veterinarian: t.veterinarian || legacy.vet || NA,
-                  });
-                }
-              });
-            } catch {}
-          }),
-        );
+        // Every batch in the user's scope, litter lots included, in one read. Until 3 Dec this read the first 10
+        // batches' transactions, so a company with more batches showed none of the rest of its deaths.
+        const health = await api
+          .get(`/batch/health-records?companyId=${companyId}`)
+          .catch(() => null);
+        const healthData = health?.records ? health : (health?.data ?? {});
+        setOpeningHead(Number(healthData.opening_head ?? 0));
+        const txs: any[] = healthData.records ?? [];
+        txs.forEach((t: any) => {
+          const b = { batch_id: t.batch_id, batch_no: t.batch_no };
+          if (t.transaction_type === 'MORTALITY') {
+            // Structured columns win; the remarks parse only covers rows
+            // written before batch_mortality_detail existed.
+            const legacy = parseMortalityRemarks(t.remarks);
+            mortalities.push({
+              id: t.transaction_id || `m-${Date.now()}`,
+              record_date: t.transaction_date || '',
+              batch_id: b.batch_id,
+              batch_no: b.batch_no,
+              rfid_tag: t.animal_rfid_tag || t.animal_code || undefined,
+              animal_id: t.animal_id || undefined,
+              pen_location: t.pen_location_name || legacy.pen || NA,
+              head_count: Number(t.quantity || 1),
+              cause_of_death: t.cause_of_death || legacy.cause,
+              post_mortem_notes: t.post_mortem_notes || legacy.postMortem || NA,
+              disposal_method: t.disposal_method || legacy.disposal || NA,
+              recorded_by: t.created_by_name || NA,
+            });
+          } else if (
+            t.transaction_type === 'CONSUMPTION' &&
+            (t.route != null ||
+              t.withdrawal_days != null ||
+              t.diagnosis != null ||
+              t.veterinarian != null ||
+              t.uom === 'ML' ||
+              t.uom === 'DOSES' ||
+              (t.remarks &&
+                (t.remarks.toLowerCase().includes('vaccine') ||
+                  t.remarks.toLowerCase().includes('pcv2') ||
+                  t.remarks.toLowerCase().includes('dewormer') ||
+                  t.remarks.toLowerCase().includes('iron') ||
+                  t.remarks.toLowerCase().includes('antibiotic') ||
+                  t.remarks.toLowerCase().includes('dextran') ||
+                  t.remarks.toLowerCase().includes('ivermectin'))))
+          ) {
+            const legacy = parseTreatmentRemarks(t.remarks);
+            const withdrawalDays = t.withdrawal_days ?? legacy.withdrawalDays;
+            const today = new Date().toISOString().slice(0, 10);
+            const elapsed = t.transaction_date
+              ? daysBetween(t.transaction_date, today)
+              : null;
+            // A case is only "active" while the recorded withdrawal period
+            // is still running — it used to be hardcoded ACTIVE forever.
+            const stillWithdrawing =
+              withdrawalDays != null &&
+              elapsed != null &&
+              elapsed < withdrawalDays;
+            treatments.push({
+              id: t.transaction_id || `t-${Date.now()}`,
+              treatment_date: t.transaction_date || '',
+              rfid_tag:
+                t.animal_rfid_tag || t.animal_code || 'Batch Herd Cohort',
+              animal_id: t.animal_id || undefined,
+              batch_no: b.batch_no,
+              diagnosis: t.diagnosis || legacy.diagnosis || t.remarks || NA,
+              medicine_name:
+                t.item_name || t.item_code || legacy.medicine || NA,
+              dosage:
+                legacy.dosage ||
+                (t.item_name && t.remarks?.startsWith(`${t.item_name} — `)
+                  ? t.remarks.slice(`${t.item_name} — `.length)
+                  : `${formatQuantity(t.quantity, t.uom)} ${t.uom || ''}`.trim()),
+              route: t.route || legacy.route || NA,
+              withdrawal_days: withdrawalDays ?? null,
+              status:
+                withdrawalDays == null
+                  ? 'UNDER_OBSERVATION'
+                  : stillWithdrawing
+                    ? 'ACTIVE'
+                    : 'RECOVERED',
+              veterinarian: t.veterinarian || legacy.vet || NA,
+            });
+          }
+        });
 
         setMortalityList(mortalities);
         setTreatmentList(treatments);
