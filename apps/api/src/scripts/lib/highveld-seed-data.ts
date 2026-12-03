@@ -1190,3 +1190,29 @@ export const HV_ALERT_RULES = [
 /** The day stage 4 is entered, and the farms a feed forecast run is saved for. */
 export const HV_STAGE4_DAY = '2026-12-03';
 export const HV_FORECAST_FARMS = ['LOC-002', 'LOC-003'];
+
+/**
+ * The Head of Farm's permissions (Kudzai Mhlanga, Hillside): the farm's day-to-day piggery work, plus the logistics
+ * second approval the role was made for. His user's farm (Hillside) keeps him to Hillside's data. Company setup
+ * (customers, alert rules, budget lines, master data) stays with the company admin.
+ */
+type HvGrant = [string, string, string];
+export const HV_HEAD_OF_FARM_GRANTS: HvGrant[] = [
+  ['LOGISTICS', 'HOF_APPROVAL', 'view,approve'],
+  ['PIGGERY', 'ANIMAL', 'view,create,edit'],
+  ['PIGGERY', 'BUDGET', 'view'],
+  ['PRODUCTION', 'BATCH', 'view,create,edit'],
+  ['PRODUCTION', 'BATCH_ENTRY', 'view,create'],
+  ['PRODUCTION', 'BATCH_SCHEDULE', 'view'],
+  ['PRODUCTION', 'STAGE', 'view'],
+  ['PRODUCTION', 'PARAMETER', 'view'],
+  ['INVENTORY', 'LEDGER', 'view'],
+  ['INVENTORY', 'BIO_ASSET_LEDGER', 'view'],
+  ['INVENTORY', 'GOODS_RECEIPT', 'view'],
+  ['INVENTORY', 'STOCK_TRANSFER', 'view'],
+  ['INVENTORY', 'STOCK_COUNT', 'view,create'],
+  ['PROCUREMENT', 'REQUISITION', 'view,create'],
+  ['REPORTS', 'FARROWING', 'view'],
+  ['REPORTS', 'MONTHLY_OPS', 'view'],
+  ['MASTER_DATA', 'DISEASE', 'view'],
+];

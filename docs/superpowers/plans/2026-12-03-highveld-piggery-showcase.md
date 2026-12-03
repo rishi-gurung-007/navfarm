@@ -171,7 +171,7 @@ Backup from before: `exports/nf_example-before-highveld-stage4-2026-12-03.sql.gz
 - Farai and Chipo open every piggery screen (Monthly Ops since the fix below).
 - Tatenda (Accountant) opens batches, feed forecast, customers, alerts and journals.
 - Blessing (Logistics Manager) opens only the trip register.
-- Kudzai (Head of Farm, Hillside) is refused every piggery screen.
+- Kudzai (Head of Farm, Hillside) was refused every piggery screen (fixed below).
 
 **Monthly Ops, fixed 3 Dec:** it found no fiscal year. The accounting months from the logistics build were
 tenant-wide (`company_id` NULL), and the report reads only the company's own months. `--stage4` now adds the
@@ -180,9 +180,15 @@ accounting months, so postings are unaffected, and the 13 tenant-wide months are
 for 2026-27 matches the farrowing records month by month. Riverside's report has no rows, because it has no sows.
 Backup from before: `exports/nf_example-before-accounting-months-2026-12-03.sql.gz`.
 
+**Kudzai's piggery access, added 3 Dec:** `--stage4` now saves the Head of Farm role with Hillside's
+day-to-day piggery work (`HV_HEAD_OF_FARM_GRANTS`, 17 permissions) and keeps the logistics second approval it was
+made for. Only Kudzai holds the role. His user's farm keeps him to Hillside: 40 of the 58 batches, Hillside's 100
+budget lines, only Hillside on the GM dashboard, and Riverside's forecast and reports refused. He still cannot open
+customers, alert rules, journals or the logistics reports. Backup from before:
+`exports/nf_example-before-kudzai-piggery-2026-12-03.sql.gz`.
+
 **Found, not changed:**
 
-- **Kudzai's role has no piggery permissions.** It was built for the second voucher approval only.
 - **Sales:** kg sold a sow, carcass weight and the slaughter panel stay empty. They come from abattoir kill-sheet
   files, and Highveld has none.
 - **Dashboard actuals are high:** cost of sales is about 45 a pig against the 247.80 sale value (margin 82%). No

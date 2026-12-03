@@ -45,6 +45,7 @@ import {
   HV_ALERT_RULES,
   HV_STAGE4_DAY,
   HV_FORECAST_FARMS,
+  HV_HEAD_OF_FARM_GRANTS,
 } from './lib/highveld-seed-data';
 
 const API = (
@@ -1083,6 +1084,62 @@ async function ensureAccountingMonths(company: string): Promise<void> {
   console.log(`  accounting months: ${created} created for the company`);
 }
 
+/**
+ * Kudzai Mhlanga's Head of Farm role gets Hillside's piggery work (HV_HEAD_OF_FARM_GRANTS). Saving a role replaces
+ * its whole list, so the logistics approval it was made for is sent with it. Skipped when the role already holds
+ * exactly this list.
+ */
+async function ensureHeadOfFarmAccess(): Promise<void> {
+  const [role] = await rows(
+    `SELECT role_id FROM role_master WHERE role_code = 'HEAD_OF_FARM'`,
+  );
+  if (!role) throw new Error('No Head of Farm role on this tenant.');
+  const ACTIONS = [
+    'view',
+    'create',
+    'edit',
+    'delete',
+    'approve',
+    'export',
+    'print',
+  ];
+  const key = (m: string, r: string, a: string[]) =>
+    `${m}.${r}:${[...a].sort().join(',')}`;
+  const want = HV_HEAD_OF_FARM_GRANTS.map(([m, r, a]) =>
+    key(m, r, a.split(',')),
+  ).sort();
+  const have = (
+    await rows(`SELECT * FROM role_permissions WHERE role_id = ?`, [
+      role.role_id,
+    ])
+  )
+    .map((p) =>
+      key(
+        p.module_code,
+        p.resource,
+        ACTIONS.filter((a) => Number(p[`can_${a}`]) === 1),
+      ),
+    )
+    .sort();
+  if (JSON.stringify(have) === JSON.stringify(want)) {
+    console.log(
+      '  Head of Farm role: already holds the Hillside piggery access',
+    );
+    return;
+  }
+  const r = await call('POST', `/role/permissions/${role.role_id}`, {
+    permissions: HV_HEAD_OF_FARM_GRANTS.map(([module_code, resource, a]) => ({
+      module_code,
+      resource,
+      ...Object.fromEntries(a.split(',').map((x) => [`can_${x}`, true])),
+    })),
+  });
+  if (!ok(r)) throw new Error(`Head of Farm permissions: ${why(r)}`);
+  console.log(
+    `  Head of Farm role: ${HV_HEAD_OF_FARM_GRANTS.length} permission rows (was ${have.length})`,
+  );
+}
+
 async function stage4(): Promise<void> {
   console.log(`Highveld stage 4 on tenant ${TENANT_CODE}, against ${API}`);
   await login();
@@ -1092,6 +1149,7 @@ async function stage4(): Promise<void> {
   await ensureBudget();
   await ensureTreatments();
   await ensureForecastRuns();
+  await ensureHeadOfFarmAccess();
   const count = async (sql: string) => Number((await rows(sql))[0].n);
   console.log('\nRead back from MySQL:');
   for (const [label, sql] of [
