@@ -77,11 +77,49 @@ tenant-provisioning steps change.
   `HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --apply`
   from `apps/api`, with the API running.
 
-### Next: stage 2, opening herd
+### Stage 2, opening herd: done 3 Dec 2026
 
-About 120 TN70 sows, 6 Tempo boars and replacement gilts, placed on 1 Jun 2026. See how `seed-triplec.ts`
-`ensureHerd` / `spreadAndActivateBatches` register animals and batches, and keep feed in the Hillside store
-from 31 May.
+- **What was placed on 1 Jun 2026:**
+  - 136 TN70 females, each registered as an animal: 120 sows across service, gestation, farrowing and lactation,
+    plus 16 replacement gilts.
+  - 1,206 weaners, growers and finishers in counted batches.
+  - Together these make 17 batches and 1,342 head.
+  - Tags HVG1nnn/HVG2nnn (gilts) and HVS1nnn–HVS6nnn (sows).
+  - Sow and gilt houses:
+
+    | House | Animals | Stage |
+    |---|---|---|
+    | Gilt Development Unit | 12 | gilt rearing |
+    | Service House | 4 | flush |
+    | Service House | 8 | insemination |
+    | Service House | 2 | weaned |
+    | Gestation 1 and 2 | 42 each | gestation |
+    | Farrowing 1 | 6 | farrowing |
+    | Farrowing 2 | 20 | lactation |
+
+  - Counted batches, three of each:
+    - Hillside weaner houses 1–3: 140, 138 and 142.
+    - Riverside grower houses 1–3: 132, 134 and 136.
+    - Riverside finisher houses 1–3: 126, 128 and 130.
+- **No boars.** Service is by AI (the semen item), and the app has no boar stage. The plan's "6 Tempo boars" was
+  dropped.
+- **How it was written:** through the API as Chipo Ndlovu, the way `seed-triplec.ts` does it.
+  - The sows and gilts came in as living assets on 8 posted goods receipts (GR-000003..10) into the Hillside store,
+    at 320 a gilt and 380 a sow. Journals JE-000085..92 balance.
+  - Each animal was registered against its receipt, then the batches were created and activated.
+  - Activation created the 17 scheduler headers (82 lines). No separate generate call was needed.
+- **No feed stock was added here.** The history engine buys feed in as it draws (stage 3).
+- **Checks:**
+  - MySQL holds 136 ACTIVE animals in the right houses and 17 ACTIVE batches.
+  - Listed through the API as Chipo: 17 batches, 136 animals, 17 schedulers.
+  - A second run creates nothing.
+- **Backup:** `exports/nf_example-before-highveld-stage2-2026-12-03.sql.gz`.
+
+### Next: stage 3, history from 1 Jun 2026
+
+`seed-triplec-history.ts` is hard-wired to Triple C: SERVICE_SHED, STAGE_HOUSE, HOUSES, store `MST1`, the admin login,
+the `REARING` stage code and the DOUBLE_STOCK/GROWER cohort moves. It needs a layout it reads, with Triple C as the
+default, then a short `SIM_END` trial before the full June-to-yesterday run.
 
 ## Risks and how they are handled
 

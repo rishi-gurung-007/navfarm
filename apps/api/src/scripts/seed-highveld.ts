@@ -19,6 +19,8 @@ import { seedActivitiesForTenant } from './seed-activity-master';
 import { BBP_STAGE_SEED } from '../core/database/piggery-bbp-stage-seed';
 import {
   HV_EXTRA_STAGES,
+  HV_HERD_START,
+  HV_OPENING_BATCHES,
   HV_FARMS,
   HV_ITEM_CATEGORIES,
   HV_ITEMS,
@@ -531,6 +533,174 @@ async function ensureLifecycle(company: string): Promise<void> {
   );
 }
 
+/** Living assets are received into a store before an animal can be registered from them. */
+const HERD_STORE = 'LOC-002/STORE-001'; // HILLSIDE STORE
+const AREA_CODE = 'PIG';
+
+const addDays = (date: string, days: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000)
+    .toISOString()
+    .slice(0, 10);
+
+/**
+ * Stage 2: the opening herd on HV_HERD_START. Breeding stock is bought in on one posted receipt a batch (the only
+ * place the app reads an animal's cost from) and registered head by head into an animal-wise batch; the young pigs
+ * already on the farm are home-bred counted batches with a nil acquisition. Every batch is then activated and its
+ * schedulers generated from the lifecycle standards.
+ */
+async function ensureHerd(company: string): Promise<void> {
+  const [area] = await rows(
+    'SELECT area_id FROM operational_area_master WHERE area_code = ? AND deleted_at IS NULL',
+    [AREA_CODE],
+  );
+  if (!area) throw new Error(`Operational area ${AREA_CODE} is missing.`);
+  const [breed] = await rows(
+    'SELECT breed_id FROM breed_master WHERE company_id = ? AND UPPER(breed_code) = UPPER(?) AND deleted_at IS NULL',
+    [company, HV_SOW_BREED],
+  );
+  const stages = new Map(
+    (
+      await rows(
+        'SELECT stage_code, stage_id FROM stage_master WHERE company_id = ? AND deleted_at IS NULL',
+        [company],
+      )
+    ).map((s) => [s.stage_code, s.stage_id]),
+  );
+  const items = new Map(
+    (
+      await rows(
+        'SELECT item_code, item_id FROM item_master WHERE company_id = ? AND deleted_at IS NULL',
+        [company],
+      )
+    ).map((i) => [i.item_code, i.item_id]),
+  );
+  const places = await locationIds();
+  const store = places.get(HERD_STORE);
+  if (!store) throw new Error(`Store ${HERD_STORE} is missing.`);
+  const made = new Set(
+    (
+      await rows('SELECT remarks FROM batch_header WHERE deleted_at IS NULL')
+    ).map((b) => String(b.remarks ?? '')),
+  );
+
+  let batches = 0;
+  let animals = 0;
+  for (const plan of HV_OPENING_BATCHES) {
+    if (made.has(plan.key)) continue;
+    const stageId = stages.get(plan.stage);
+    const shed = places.get(plan.shed);
+    const itemId = items.get(plan.itemCode);
+    if (!stageId || !shed || !itemId)
+      throw new Error(`${plan.key}: stage, house or item missing.`);
+    const common = {
+      company_id: company,
+      lob_id: LOB_PIGGERY,
+      operational_area_id: area.area_id,
+      costing_method: 'BIO_ASSET',
+      breed_id: breed.breed_id,
+      stage_id: stageId,
+      shed_id: shed.location_id,
+      start_date: HV_HERD_START,
+      uom: 'HEAD',
+      remarks: plan.key,
+    };
+    let body: Json;
+    if (plan.animalWise) {
+      const receipt = await call('POST', '/goods-receipt', {
+        company_id: company,
+        warehouse_id: store.location_id,
+        posting_date: HV_HERD_START,
+        remarks: `Breeding stock bought in for ${plan.key}`,
+        lines: [
+          {
+            item_id: itemId,
+            quantity: plan.head,
+            uom: 'HEAD',
+            rate: plan.rate,
+          },
+        ],
+      });
+      const receiptId = payload(receipt)?.receipt_id;
+      if (!ok(receipt) || !receiptId)
+        throw new Error(`${plan.key} receipt: ${why(receipt)}`);
+      const posted = await call('POST', `/goods-receipt/${receiptId}/post`, {});
+      if (!ok(posted))
+        throw new Error(`${plan.key} receipt post: ${why(posted)}`);
+      const ids: string[] = [];
+      for (let n = 1; n <= plan.head; n += 1) {
+        const code = `${plan.tagPrefix}${String(n).padStart(3, '0')}`;
+        const r = await call('POST', '/animal', {
+          company_id: company,
+          nob_id: NOB_LIVESTOCK,
+          lob_id: LOB_PIGGERY,
+          animal_code: code,
+          animal_type: plan.animalType,
+          breed_id: breed.breed_id,
+          gender: 'F',
+          // A few days apart, so the gilts reach service on different days.
+          dob: addDays(HV_HERD_START, -(plan.ageDays + n * 3)),
+          entry_type: 'PURCHASED_LOCAL',
+          entry_date: HV_HERD_START,
+          source_receipt_id: receiptId,
+          item_id: itemId,
+          current_stage_id: stageId,
+          current_location_id: shed.location_id,
+          no_of_teats: 14,
+          rfid_tag: code,
+        });
+        const id = payload(r)?.animal_id;
+        if (!ok(r) || !id) throw new Error(`Animal ${code}: ${why(r)}`);
+        ids.push(id);
+        animals += 1;
+      }
+      body = { ...common, tracking_mode: 'ANIMAL_WISE', animal_ids: ids };
+    } else {
+      body = {
+        ...common,
+        tracking_mode: 'BATCH_WISE',
+        opening_quantity: plan.head,
+        input_lines: [
+          { item_id: itemId, quantity: plan.head, uom: 'HEAD', rate: 0 },
+        ],
+      };
+    }
+    const b = await call('POST', '/batch', body);
+    if (!ok(b)) throw new Error(`Batch ${plan.key}: ${why(b)}`);
+    batches += 1;
+  }
+  console.log(
+    `  opening herd: ${batches} batches created of ${HV_OPENING_BATCHES.length}, ${animals} breeding animals registered`,
+  );
+
+  const opened = await rows(
+    `SELECT batch_id, batch_no, status, remarks FROM batch_header WHERE deleted_at IS NULL AND remarks LIKE 'HV-OPEN-%'`,
+  );
+  let activated = 0;
+  for (const b of opened.filter((x) => x.status !== 'ACTIVE')) {
+    const r = await call('POST', `/batch/${b.batch_id}/activate`, {});
+    if (!ok(r))
+      throw new Error(`Activate ${b.batch_no} (${b.remarks}): ${why(r)}`);
+    activated += 1;
+  }
+  let scheduled = 0;
+  for (const b of opened) {
+    const [{ n }] = await rows(
+      'SELECT COUNT(*) n FROM scheduler_header WHERE batch_id = ?',
+      [b.batch_id],
+    );
+    if (Number(n) > 0) continue;
+    const r = await call('POST', '/scheduler-header/generate', {
+      batch_id: b.batch_id,
+    });
+    if (!ok(r))
+      throw new Error(`Schedulers for ${b.batch_no} (${b.remarks}): ${why(r)}`);
+    scheduled += 1;
+  }
+  console.log(
+    `  batches activated: ${activated}; schedulers generated for ${scheduled} batches that had none`,
+  );
+}
+
 async function report(): Promise<void> {
   const count = async (sql: string) => Number((await rows(sql))[0].n);
   console.log('\nRead back from MySQL:');
@@ -561,11 +731,23 @@ async function report(): Promise<void> {
   console.log(
     `  KPI metrics           ${await count('SELECT COUNT(*) n FROM kpi_metric_master')}`,
   );
+  console.log(
+    `  breeding animals      ${await count(`SELECT COUNT(*) n FROM animal_register WHERE status = 'ACTIVE'`)}`,
+  );
+  console.log(
+    `  active batches        ${await count(`SELECT COUNT(*) n FROM batch_header WHERE status = 'ACTIVE' AND deleted_at IS NULL`)}`,
+  );
+  console.log(
+    `  opening head          ${await count('SELECT COALESCE(SUM(opening_quantity), 0) n FROM batch_header WHERE deleted_at IS NULL')}`,
+  );
+  console.log(
+    `  scheduler headers     ${await count('SELECT COUNT(*) n FROM scheduler_header')}`,
+  );
 }
 
 async function apply(): Promise<void> {
   console.log(
-    `Highveld stage 1 (masters) on tenant ${TENANT_CODE}, against ${API}`,
+    `Highveld masters and opening herd on tenant ${TENANT_CODE}, against ${API}`,
   );
   await login();
   const company = await companyId();
@@ -578,6 +760,7 @@ async function apply(): Promise<void> {
   await ensureReportingPeriods(company);
   await ensureKpiMetrics(company);
   await ensureLifecycle(company);
+  await ensureHerd(company);
   await report();
 }
 

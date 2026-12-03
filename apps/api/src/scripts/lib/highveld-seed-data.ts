@@ -823,3 +823,209 @@ export const HV_RESOURCES = [
 
 /** Reporting periods: one a month, April 2026 to March 2027 (the fiscal year), each ending on its last Saturday. */
 export const HV_REPORTING_MONTHS = { first: '2026-04', months: 12 };
+
+/** Stage 2: the herd on the day the history begins. */
+export const HV_HERD_START = '2026-06-01';
+
+export interface HvOpeningBatch {
+  /** Kept in batch_header.remarks so a second run finds the batch. */
+  key: string;
+  stage: string;
+  shed: string;
+  head: number;
+  /** ANIMAL_WISE: each animal registered and bought in. BATCH_WISE: home-bred, counted by head. */
+  animalWise: boolean;
+  itemCode: string;
+  animalType?: 'SOW' | 'GILT';
+  tagPrefix?: string;
+  /** Purchase price a head (DEMO), for the bought-in breeding stock. */
+  rate?: number;
+  /** Age in days on the start date: the animals' date of birth, and for a counted batch the cohort's age. */
+  ageDays: number;
+}
+
+/**
+ * About 120 TN70 sows, spread over a 146-day cycle (115 in pig, 26 nursing, 5 to the next service) as a working
+ * herd would stand on any one day, with 16 replacement gilts. The young pigs already on the farm are counted
+ * batches: three weaner cohorts at Hillside, three grower and three finisher cohorts at Riverside, a fortnight
+ * apart in age. Service is by bought-in Tempo AI doses, so no boars are kept.
+ */
+export const HV_OPENING_BATCHES: HvOpeningBatch[] = [
+  {
+    key: 'HV-OPEN-GILT-REARING',
+    stage: 'GILT_REARING',
+    shed: 'HS-GDU',
+    head: 12,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-GILT',
+    animalType: 'GILT',
+    tagPrefix: 'HVG1',
+    rate: 320,
+    ageDays: 150,
+  },
+  {
+    key: 'HV-OPEN-GILT-FLUSH',
+    stage: 'FLUSH',
+    shed: 'HS-SVC',
+    head: 4,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-GILT',
+    animalType: 'GILT',
+    tagPrefix: 'HVG2',
+    rate: 320,
+    ageDays: 190,
+  },
+  {
+    key: 'HV-OPEN-SERVICE',
+    stage: 'INSEMINATION',
+    shed: 'HS-SVC',
+    head: 8,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-SOW',
+    animalType: 'SOW',
+    tagPrefix: 'HVS1',
+    rate: 380,
+    ageDays: 640,
+  },
+  {
+    key: 'HV-OPEN-WEANED',
+    stage: 'PRODUCTIVE_SOW',
+    shed: 'HS-SVC',
+    head: 2,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-SOW',
+    animalType: 'SOW',
+    tagPrefix: 'HVS2',
+    rate: 380,
+    ageDays: 720,
+  },
+  {
+    key: 'HV-OPEN-GESTATION-1',
+    stage: 'GESTATION',
+    shed: 'HS-GST1',
+    head: 42,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-SOW',
+    animalType: 'SOW',
+    tagPrefix: 'HVS3',
+    rate: 380,
+    ageDays: 760,
+  },
+  {
+    key: 'HV-OPEN-GESTATION-2',
+    stage: 'GESTATION',
+    shed: 'HS-GST2',
+    head: 42,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-SOW',
+    animalType: 'SOW',
+    tagPrefix: 'HVS4',
+    rate: 380,
+    ageDays: 900,
+  },
+  {
+    key: 'HV-OPEN-FARROWING',
+    stage: 'FARROWING',
+    shed: 'HS-FAR1',
+    head: 6,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-SOW',
+    animalType: 'SOW',
+    tagPrefix: 'HVS5',
+    rate: 380,
+    ageDays: 820,
+  },
+  {
+    key: 'HV-OPEN-LACTATION',
+    stage: 'LACTATION',
+    shed: 'HS-FAR2',
+    head: 20,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-SOW',
+    animalType: 'SOW',
+    tagPrefix: 'HVS6',
+    rate: 380,
+    ageDays: 860,
+  },
+  {
+    key: 'HV-OPEN-WEANER-1',
+    stage: 'WEANER',
+    shed: 'HS-WEA1',
+    head: 140,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 63,
+  },
+  {
+    key: 'HV-OPEN-WEANER-2',
+    stage: 'WEANER',
+    shed: 'HS-WEA2',
+    head: 138,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 49,
+  },
+  {
+    key: 'HV-OPEN-WEANER-3',
+    stage: 'WEANER',
+    shed: 'HS-WEA3',
+    head: 142,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 35,
+  },
+  {
+    key: 'HV-OPEN-GROWER-1',
+    stage: 'GROWER',
+    shed: 'RS-GRO1',
+    head: 132,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 105,
+  },
+  {
+    key: 'HV-OPEN-GROWER-2',
+    stage: 'GROWER',
+    shed: 'RS-GRO2',
+    head: 134,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 91,
+  },
+  {
+    key: 'HV-OPEN-GROWER-3',
+    stage: 'GROWER',
+    shed: 'RS-GRO3',
+    head: 136,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 77,
+  },
+  {
+    key: 'HV-OPEN-FINISHER-1',
+    stage: 'FINISHER',
+    shed: 'RS-FIN1',
+    head: 126,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 147,
+  },
+  {
+    key: 'HV-OPEN-FINISHER-2',
+    stage: 'FINISHER',
+    shed: 'RS-FIN2',
+    head: 128,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 133,
+  },
+  {
+    key: 'HV-OPEN-FINISHER-3',
+    stage: 'FINISHER',
+    shed: 'RS-FIN3',
+    head: 130,
+    animalWise: false,
+    itemCode: 'BIO-SWINE-GROWER',
+    ageDays: 119,
+  },
+];
