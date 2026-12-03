@@ -5087,7 +5087,7 @@ Source: BBP-2 S.NO.6 (cost to week 17, fair value from week 18, monthly, per bat
 1. **The calendar is the lot's item's Fair Value Rates**, the setup that already exists on the item card (farm or every farm, from which week of age, expected weight, price per kg, effective date, costs to sell). The user edits it in Master Data; nothing is in code and nothing is seeded.
 2. **The run** (`LotFairValueService`; `POST /batch/lot-fair-value/preview` changes nothing, `POST /batch/lot-fair-value/post` posts; body `{ period_key: 'YYYY-MM', batch_id? }`; a month must have ended to post). An eligible lot is an active head-count bio-asset batch that is a litter's piglet lot or in the Weaner, Grower or Finisher stage (`isCurrentBioLot`). Per lot: its age in weeks at the period end counted from the day the lot was made; the item's start age (birth plus its start weeks and days, the animals' rule) decides whether fair value has started; the rate comes from the same picker the animals use (the lot's farm beats every farm, then the highest age band reached, then the latest effective date); fair value = head x expected weight x price per kg, less costs to sell where given. A lot with no rate, no head, an item that is not a fair value item, or already revalued in the month is reported with its reason and left alone: never valued at nil.
 3. **Posting** reuses the batch's own revaluation (`BatchService.recordFairValue`), so the journal, the ledger row and the carrying value agree. One revaluation per lot and month. **A change to that posting:** a pre-mature herd's revaluation now moves the herd's own account (a piglet lot's 170400, since the 11 Nov rule) as its sale already did; before it debited the mapping's pre-mature account whatever the herd was carried in.
-4. **Found while building:** the demo's litter lots are made of the *Suckling Live Piglet (0-4 Wks)* item, which has no costing terms, not of PIGLETS. A lot is valued by its own item, so for a company's weaners to be valued its lots' item needs fair value terms and rates (or the weaners must be moved into a batch of the PIGLETS item). Until then the run reports those lots as "not a fair value item". Which item the weaners should be is for the client.
+4. **Found while building:** the demo's litter lots are made of the _Suckling Live Piglet (0-4 Wks)_ item, which has no costing terms, not of PIGLETS. A lot is valued by its own item, so for a company's weaners to be valued its lots' item needs fair value terms and rates (or the weaners must be moved into a batch of the PIGLETS item). Until then the run reports those lots as "not a fair value item". Which item the weaners should be is for the client.
 5. **Not built:** a Finance screen for the run (it is API only), and a reversal of a lot's revaluation (a wrong one is corrected by another revaluation through the batch screen).
 
 **Proved** by `pnpm nx run api:verify-lot-fair-value` (rolls back, nothing kept) on nf_devco, with the lots' item given terms and two TEST rates only inside the rehearsal (30 kg x 2.00, then 30 kg x 1.50 from October): 28 of 30 lots were revalued for September at head x 60 (the preview wrote nothing), a second September run revalued nothing, October took each lot down to head x 45 as a loss, every journal balanced, a gain was Dr 170400 / Cr the fair value account and a loss the reverse, and the lot account's net movement equalled the lots' carrying value movement. 12 of 12 checks passed. The live routes were also called read-only: a bad key and a month that has not ended were refused.
@@ -5154,7 +5154,7 @@ Looked at in the browser on nf_devco as the company admin: the closed STO-2026-0
 
 Two defects found in Phase 0 of the semen supply-chain plan (D2, D3 in `docs/superpowers/plans/2026-11-24-semen-supply-chain-master-plan.md`). Fixed, proved on the running API against nf_devco, data removed by tag. Not committed.
 
-- **D2: the cause was the date, not QC.** `semenCostPeriod` took the boar's last lot *strictly before* the collection date, so a second lot the same day (LOT-00055/56/57, PIG-2024-0016, all 2026-11-23) found no earlier lot and charged the whole period again. Whether QC held or failed the earlier lot never mattered: the query does not read `inventory_posted`. **Rule now (G7 read literally, "since his last collection"):** the collection itself closes his period. A lot recorded when he already has a lot on the same day, or a later one (back-dated entry), covers no period (`period_from`/`period_to` NULL) and carries no cost, since those costs are already on that lot. `semenCostPeriodOf` in `semen-cost.ts`. Proved: PIG-2024-0019 collected twice on 2026-11-23 → first lot 659.10 for 2025-09-14 to 2026-11-23, second lot NULL period, 0.00.
+- **D2: the cause was the date, not QC.** `semenCostPeriod` took the boar's last lot _strictly before_ the collection date, so a second lot the same day (LOT-00055/56/57, PIG-2024-0016, all 2026-11-23) found no earlier lot and charged the whole period again. Whether QC held or failed the earlier lot never mattered: the query does not read `inventory_posted`. **Rule now (G7 read literally, "since his last collection"):** the collection itself closes his period. A lot recorded when he already has a lot on the same day, or a later one (back-dated entry), covers no period (`period_from`/`period_to` NULL) and carries no cost, since those costs are already on that lot. `semenCostPeriodOf` in `semen-cost.ts`. Proved: PIG-2024-0019 collected twice on 2026-11-23 → first lot 659.10 for 2025-09-14 to 2026-11-23, second lot NULL period, 0.00.
 - **D3: a semen lot is shipped at its own cost.** The 8 Oct rule (cost follows the item's method, never the lot) priced a lot transfer from the item's oldest receipt: TR-000001 moved LOT-00057 at 47.93 from LOT-00053's receipt. A semen lot has its own cost, and a mating already issues from the lot's own receipt (`issueDoses`), so a transfer now does the same. A stock-transfer line whose lot is a `semen_batch` lot of that item is costed from the receipts at the From store carrying that lot (`costFromLot`, `lotCostLayers` in `lot-balance.ts`). If those receipts no longer hold the quantity (an older draw costed them away), it falls back to the ordinary order. Every other lot still follows the 8 Oct rule. Both shipment paths (`ship()` and `/shipment`) proved: 4 + 2 doses of a 65.91-a-dose lot went out at 65.91, applied to the lot's own receipt (10 → 4 remaining, equal to the lot quantity left), and were received at POR100 at the same rate, with GL equal to the ledger.
 - **Not changed (needs the owner):** LOT-00055/56/57 still carry the double-counted 1,199.23, and LOT-00057's receipt still shows 4 remaining after TR-000001 drew LOT-00053's layer instead. Rewriting posted lots is the owner's call.
 
@@ -5224,7 +5224,7 @@ Rishi pointed at `tenant.admin@cccshow.local` / `company.admin@cccshow.local` (p
 `nf_ccc`. One company "Triple C" (company_id intentionally the zero UUID, per the known signup pattern), 1,481
 locations, 1,828 animal records, 3,062 head of live population across 75 active batches on 2 farms (Grasmere Farm
 Norton, Porta Farm) — more activity than `nf_ccc` (894 head / 42 batches), and its GM Dashboard carries real figures
-for the *current* reporting period (2026-11, "2 of 2 farms reporting"), where `nf_ccc` was only complete through
+for the _current_ reporting period (2026-11, "2 of 2 farms reporting"), where `nf_ccc` was only complete through
 October.
 
 1. **GM Dashboard clickable items.** Clicking the Pigs to Slaughter month figure navigated to
@@ -5250,6 +5250,7 @@ the page's own accessibility tree rather than clicking blind, and a representati
 MySQL/page-data cross-check.
 
 **Every link matched the plan's routing table exactly**, in both All Farms and farm-scoped view:
+
 - `pigs_to_slaughter`, `cost_of_sales`, `gross_margin`, `gross_margin_pct` → Bio-Asset Ledger, `salesOnly=true`.
 - `avg_cdm`, `cos_per_tonne` ("COS $/kg CDM"), `kg_sold_per_sow_year` → Kill Sheets, `status=IMPORTED`.
 - `other_overheads` / `staff_overheads` → Journal, `accounts=4600` / `4610`.
@@ -5264,6 +5265,7 @@ MySQL/page-data cross-check.
   render identically (same chevron) but are plain text, confirmed in a screenshot, not links.
 
 **Cross-checks against the data itself** (not just the API's own numbers):
+
 - Pigs to Slaughter (580) = the Bio-Asset Ledger's own listed quantities (165+64+187+164). Cost of Sales (1,423) =
   its listed cost amounts (1,325.28+98.07+0+0). Same arithmetic held at farm scope (64+164=228 for Grasmere).
 - Total Born/Litter (13.74) and Born Alive/Litter (12.94) for Grasmere matched the Farrowing Report's own Farm Total
@@ -5349,7 +5351,7 @@ item's gender at registration). Rather than re-cost her history, Arun chose a ne
 3. **Seen on the way, not changed:** the costing scheduler made the August and September runs itself (SCHEDULED) but not October, which the
    script calculated (MANUAL); the AI mating posted a BIO_SEMEN_USE journal of 0.00 because LOT-00007 carries no cost.
 
-## 3 Dec 2026 — A litter takes all of its sow's cost at the weaning, over the piglets weaned (Arun's decision, in session; replaces the move at birth)
+## 3 Dec 2026 — A litter takes all of its sow's cost at the weaning, over the piglets weaned (Arun's decision, in session; approved by Rishi the same day; replaces the move at birth)
 
 Arun: "when litters weaning then all sow cost goes to the weaned piglets", and, offered a company setting, "replace outright".
 
@@ -5369,5 +5371,6 @@ Arun: "when litters weaning then all sow cost goes to the weaned piglets", and, 
 6. **Proof:** unit specs (358 pass in litter cost, breeding, gilt selection); `tsc --noEmit` clean; on `nf_devco`,
    `db-seed-test-sow-ggp-imp-f -- --verify --code PIG-2026-T04 --wean` built a sow through farrowing (no move, book value 3,037.7687, lot nil) and a
    weaning of 9 of 10 on 3 Dec (51.25 capitalised + 98.75 expensed moved, 16.6667 a piglet, book value 2,986.5187, the lost piglet at nil), rolled
-   back (binary log position unchanged). The dev API bundle carries the change. **Not yet updated:** `verify-costing-test` (L3-L5) and
-   `verify-project-full` (L1, K5) still expect the cost at birth; they check rebuilt demo databases.
+   back (binary log position unchanged). The dev API bundle carries the change. `verify-costing-test` (L3-L5) and `verify-project-full` (L1, K5)
+   expect the move at the weaning; they check rebuilt demo databases.
+7. **Approved by Rishi (3 Dec 2026),** knowing it departs from BBP-2. The 2 Dec parity rule above was not part of this approval.
