@@ -1,12 +1,38 @@
 import { withTenantTransaction } from '../../../common/tenant-transaction';
-import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  Optional,
+} from '@nestjs/common';
 import { MySql2Database } from 'drizzle-orm/mysql2';
-import { eq, and, like, or, isNull, count, sql, inArray, desc, asc } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  like,
+  or,
+  isNull,
+  count,
+  sql,
+  inArray,
+  desc,
+  asc,
+} from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { ClsService } from 'nestjs-cls';
 import * as schema from '../../../core/database/schema';
-import { assertCompanyInScope, farmScope, locationReferenceScopeConditions, assertLocationOnActiveFarm, restrictedScopeConditions } from '../../../common/farm-scope';
-import { CreateGoodsReceiptDto, UpdateGoodsReceiptDto, QueryGoodsReceiptDto } from './dto/goods-receipt.dto';
+import {
+  assertCompanyInScope,
+  farmScope,
+  locationReferenceScopeConditions,
+  assertLocationOnActiveFarm,
+  restrictedScopeConditions,
+} from '../../../common/farm-scope';
+import {
+  CreateGoodsReceiptDto,
+  UpdateGoodsReceiptDto,
+  QueryGoodsReceiptDto,
+} from './dto/goods-receipt.dto';
 import { AuditLogService } from '../../system/audit-log/audit-log.service';
 import { InventoryLedgerService } from '../inventory-ledger/inventory-ledger.service';
 import { hasSerial } from '../inventory-ledger/serial-utils';
@@ -17,7 +43,10 @@ import { NumberSeriesService } from '../../system/number-series/number-series.se
 import { QcInspectionService } from '../qc-inspection/qc-inspection.service';
 import { itemKindOf } from '../../../common/item-kinds';
 import { itemKindCondition } from '../../master-data/item/item-kind-filter';
-import { bioCodes, bioEventCondition } from '../bio-asset-ledger/bio-asset-ledger.types';
+import {
+  bioCodes,
+  bioEventCondition,
+} from '../bio-asset-ledger/bio-asset-ledger.types';
 
 /** The Number Series master's "Applies To" key for GRNs, and the code of the series made when a company has none. */
 const GOODS_RECEIPT_SERIES = 'GOODS_RECEIPT';
@@ -41,7 +70,7 @@ export class GoodsReceiptService {
     // An item marked QC required is not written to the ledger here: an inspection is raised and the entry is written when it is accepted.
     private readonly qcInspections: QcInspectionService,
     @Optional() private readonly feedAlerts?: FeedAlertService,
-  ) { }
+  ) {}
 
   private get db(): MySql2Database<typeof schema> {
     const tenantDb = this.cls.get<MySql2Database<typeof schema>>('tenantDb');
@@ -65,7 +94,10 @@ export class GoodsReceiptService {
    */
   private async assertWarehouseActive(warehouseId: string): Promise<void> {
     const [row] = await this.db
-      .select({ is_active: schema.locationMaster.is_active, deleted_at: schema.locationMaster.deleted_at })
+      .select({
+        is_active: schema.locationMaster.is_active,
+        deleted_at: schema.locationMaster.deleted_at,
+      })
       .from(schema.locationMaster)
       .where(eq(schema.locationMaster.location_id, warehouseId))
       .limit(1);
@@ -87,7 +119,12 @@ export class GoodsReceiptService {
    * the same item from two silos — and `assertCanReceive` is what holds it.
    */
   private async assertSiloDestination(
-    receipt: { company_id: string; warehouse_id: string; external_reference_no?: string | null; remarks?: string | null },
+    receipt: {
+      company_id: string;
+      warehouse_id: string;
+      external_reference_no?: string | null;
+      remarks?: string | null;
+    },
     lines: { item_id: string }[],
     tenantId: string,
   ): Promise<void> {
@@ -105,22 +142,36 @@ export class GoodsReceiptService {
     // Workbook checkpoint 47: feed reaches a silo only through the Transfer
     // Order receipt. A GRN of a FEED item straight into a silo is refused;
     // other items and other locations are unchanged. Demo seed receipts (starting with DEMO) are exempt.
-    const isDemoReceipt = Boolean(receipt.external_reference_no?.startsWith('DEMO') || receipt.remarks?.includes('DEMO'));
+    const isDemoReceipt = Boolean(
+      receipt.external_reference_no?.startsWith('DEMO') ||
+      receipt.remarks?.includes('DEMO'),
+    );
     if (!isDemoReceipt) {
       const itemIds = [...new Set(lines.map((l) => l.item_id))];
-      const itemTypes = itemIds.length === 0 ? [] : await this.db
-        .select({
-          item_code: schema.itemMaster.item_code,
-          type_code: schema.itemMaster.item_type,
-          type_name: schema.itemTypeMaster.type_name,
-        })
-        .from(schema.itemMaster)
-        .leftJoin(schema.itemTypeMaster, and(
-          eq(schema.itemTypeMaster.type_code, schema.itemMaster.item_type),
-          eq(schema.itemTypeMaster.tenant_id, tenantId),
-        ))
-        .where(inArray(schema.itemMaster.item_id, itemIds));
-      const feed = itemTypes.find((i) => itemKindOf(i.type_code, i.type_name) === 'FEED');
+      const itemTypes =
+        itemIds.length === 0
+          ? []
+          : await this.db
+              .select({
+                item_code: schema.itemMaster.item_code,
+                type_code: schema.itemMaster.item_type,
+                type_name: schema.itemTypeMaster.type_name,
+              })
+              .from(schema.itemMaster)
+              .leftJoin(
+                schema.itemTypeMaster,
+                and(
+                  eq(
+                    schema.itemTypeMaster.type_code,
+                    schema.itemMaster.item_type,
+                  ),
+                  eq(schema.itemTypeMaster.tenant_id, tenantId),
+                ),
+              )
+              .where(inArray(schema.itemMaster.item_id, itemIds));
+      const feed = itemTypes.find(
+        (i) => itemKindOf(i.type_code, i.type_name) === 'FEED',
+      );
       if (feed) {
         throw new BadRequestException(
           `Cannot post this GRN — '${feed.item_code}' is a feed item and silo '${destination.location_name || destination.location_id}' is a silo. Feed reaches a silo only through the Transfer Order receipt; receive the feed into a store and transfer it.`,
@@ -147,13 +198,33 @@ export class GoodsReceiptService {
    * (it reads and may insert on the connection, not the transaction); generateNext then locks the series row
    * inside the transaction until the receipt is inserted. Returns the series code to draw from.
    */
-  private resolveReceiptSeries(tenantId: string, companyId: string): Promise<string> {
+  private resolveReceiptSeries(
+    tenantId: string,
+    companyId: string,
+  ): Promise<string> {
     return this.numberSeriesService.seriesCodeForDocument(
       tenantId,
       companyId,
-      { seriesCode: GOODS_RECEIPT_SERIES, seriesName: 'Goods Receipt Number', documentType: GOODS_RECEIPT_SERIES, prefix: 'GR', separator: '-', seqLength: 6 },
-      async () => (await this.db.select({ no: schema.goodsReceipt.receipt_no }).from(schema.goodsReceipt)
-        .where(and(eq(schema.goodsReceipt.tenant_id, tenantId), eq(schema.goodsReceipt.company_id, companyId)))).map((r) => r.no),
+      {
+        seriesCode: GOODS_RECEIPT_SERIES,
+        seriesName: 'Goods Receipt Number',
+        documentType: GOODS_RECEIPT_SERIES,
+        prefix: 'GR',
+        separator: '-',
+        seqLength: 6,
+      },
+      async () =>
+        (
+          await this.db
+            .select({ no: schema.goodsReceipt.receipt_no })
+            .from(schema.goodsReceipt)
+            .where(
+              and(
+                eq(schema.goodsReceipt.tenant_id, tenantId),
+                eq(schema.goodsReceipt.company_id, companyId),
+              ),
+            )
+        ).map((r) => r.no),
     );
   }
 
@@ -162,31 +233,66 @@ export class GoodsReceiptService {
    * series does not move, and another user saving first takes the number (the form says so). With no series yet
    * it is the number the first save would make — the one after the highest receipt the company holds.
    */
-  async previewReceiptNo(companyId: string, tenantId: string): Promise<{ receipt_no: string }> {
+  async previewReceiptNo(
+    companyId: string,
+    tenantId: string,
+  ): Promise<{ receipt_no: string }> {
     assertCompanyInScope(farmScope(this.cls), companyId);
-    const preview: any = await this.numberSeriesService.previewCode({ master: GOODS_RECEIPT_SERIES } as any, tenantId, companyId);
-    if (preview?.generated && preview.preview) return { receipt_no: preview.preview };
+    const preview: any = await this.numberSeriesService.previewCode(
+      { master: GOODS_RECEIPT_SERIES } as any,
+      tenantId,
+      companyId,
+    );
+    if (preview?.generated && preview.preview)
+      return { receipt_no: preview.preview };
     const [row] = await this.db
-      .select({ maxSeq: sql<number>`COALESCE(MAX(CAST(SUBSTRING(${schema.goodsReceipt.receipt_no}, 4) AS UNSIGNED)), 0)` })
+      .select({
+        maxSeq: sql<number>`COALESCE(MAX(CAST(SUBSTRING(${schema.goodsReceipt.receipt_no}, 4) AS UNSIGNED)), 0)`,
+      })
       .from(schema.goodsReceipt)
-      .where(and(eq(schema.goodsReceipt.tenant_id, tenantId), eq(schema.goodsReceipt.company_id, companyId), like(schema.goodsReceipt.receipt_no, 'GR-%')));
-    return { receipt_no: `GR-${String(Number(row?.maxSeq || 0) + 1).padStart(6, '0')}` };
+      .where(
+        and(
+          eq(schema.goodsReceipt.tenant_id, tenantId),
+          eq(schema.goodsReceipt.company_id, companyId),
+          like(schema.goodsReceipt.receipt_no, 'GR-%'),
+        ),
+      );
+    return {
+      receipt_no: `GR-${String(Number(row?.maxSeq || 0) + 1).padStart(6, '0')}`,
+    };
   }
 
   /**
    * Creates a DRAFT Goods Receipt Note with a number from the receipt series. The warehouse must be active and on the user's farm.
    * Stock and the journal are written only when the receipt is posted.
    */
-  async create(dto: CreateGoodsReceiptDto, tenantId: string, userPayload?: any) {
+  async create(
+    dto: CreateGoodsReceiptDto,
+    tenantId: string,
+    userPayload?: any,
+  ) {
     assertCompanyInScope(farmScope(this.cls), dto.company_id);
-    await assertLocationOnActiveFarm(this.db, farmScope(this.cls), dto.warehouse_id, 'Location');
+    await assertLocationOnActiveFarm(
+      this.db,
+      farmScope(this.cls),
+      dto.warehouse_id,
+      'Location',
+    );
     await this.assertWarehouseActive(dto.warehouse_id);
     return withTenantTransaction(this.cls, async () => {
       const receiptId = randomUUID();
       let receiptNo = '';
-      const seriesCode = await this.resolveReceiptSeries(tenantId, dto.company_id);
+      const seriesCode = await this.resolveReceiptSeries(
+        tenantId,
+        dto.company_id,
+      );
       await this.db.transaction(async (tx) => {
-        receiptNo = await this.numberSeriesService.generateNext(seriesCode, tenantId, dto.company_id, tx);
+        receiptNo = await this.numberSeriesService.generateNext(
+          seriesCode,
+          tenantId,
+          dto.company_id,
+          tx,
+        );
         await tx.insert(schema.goodsReceipt).values({
           receipt_id: receiptId,
           tenant_id: tenantId,
@@ -201,7 +307,13 @@ export class GoodsReceiptService {
           created_by: userPayload?.userId || null,
           updated_by: userPayload?.userId || null,
         });
-        await this.insertLines(receiptId, dto.lines, dto.company_id, tenantId, tx);
+        await this.insertLines(
+          receiptId,
+          dto.lines,
+          dto.company_id,
+          tenantId,
+          tx,
+        );
       });
 
       await this.auditService.log({
@@ -241,11 +353,17 @@ export class GoodsReceiptService {
           eq(schema.inventoryLedger.tenant_id, tenantId),
           eq(schema.inventoryLedger.item_id, itemId),
           eq(schema.inventoryLedger.entry_type, 'POSITIVE'),
-          or(...serials.map((s) => like(schema.inventoryLedger.serial_no, `%${s}%`)))!,
+          or(
+            ...serials.map((s) =>
+              like(schema.inventoryLedger.serial_no, `%${s}%`),
+            ),
+          )!,
         ),
       )
       .limit(1000);
-    const existingLedger = narrowed.filter((row) => serials.some((s) => hasSerial(row.serial_no, s))).slice(0, 1);
+    const existingLedger = narrowed
+      .filter((row) => serials.some((s) => hasSerial(row.serial_no, s)))
+      .slice(0, 1);
     if (existingLedger.length > 0) {
       throw new BadRequestException(
         `Serial number from '${existingLedger[0].serial_no}' has already been received for item '${itemCode}'.`,
@@ -275,16 +393,22 @@ export class GoodsReceiptService {
         .limit(1);
 
       if (!item) {
-        throw new BadRequestException(`Item with ID '${line.item_id}' not found.`);
+        throw new BadRequestException(
+          `Item with ID '${line.item_id}' not found.`,
+        );
       }
 
       if (item.is_blocked) {
-        throw new BadRequestException(`Item '${item.item_code}' is blocked and cannot be received.`);
+        throw new BadRequestException(
+          `Item '${item.item_code}' is blocked and cannot be received.`,
+        );
       }
 
       const quantityNum = Number(line.quantity);
       if (Number.isNaN(quantityNum) || quantityNum <= 0) {
-        throw new BadRequestException(`Quantity for item '${item.item_code}' must be a positive number.`);
+        throw new BadRequestException(
+          `Quantity for item '${item.item_code}' must be a positive number.`,
+        );
       }
 
       if (item.is_lot_tracked) {
@@ -297,13 +421,14 @@ export class GoodsReceiptService {
           }
           // Taken, not previewed: two receipts saved at the same moment must not both be handed LOT-00007.
           // The draw is inside this save's transaction, so a save that fails gives the number back.
-          const generated = await this.numberSeriesService.generateNextNumbersById(
-            item.tracking_series_id,
-            1,
-            tenantId,
-            companyId,
-            executor,
-          );
+          const generated =
+            await this.numberSeriesService.generateNextNumbersById(
+              item.tracking_series_id,
+              1,
+              tenantId,
+              companyId,
+              executor,
+            );
           lotNo = generated.next_number;
         }
 
@@ -330,7 +455,11 @@ export class GoodsReceiptService {
         const serialCount = Math.round(quantityNum);
 
         let serials: string[] = [];
-        if (line.serials && Array.isArray(line.serials) && line.serials.length > 0) {
+        if (
+          line.serials &&
+          Array.isArray(line.serials) &&
+          line.serials.length > 0
+        ) {
           serials = line.serials.map((s) => String(s).trim()).filter(Boolean);
         } else if (line.serial_no?.trim()) {
           serials = line.serial_no
@@ -348,25 +477,34 @@ export class GoodsReceiptService {
           const seen = new Set<string>();
           for (const s of serials) {
             if (seen.has(s)) {
-              throw new BadRequestException(`Duplicate serial number '${s}' in GRN.`);
+              throw new BadRequestException(
+                `Duplicate serial number '${s}' in GRN.`,
+              );
             }
             seen.add(s);
           }
 
-          await this.assertSerialsNotReceived(executor, tenantId, item.item_id, item.item_code, serials);
+          await this.assertSerialsNotReceived(
+            executor,
+            tenantId,
+            item.item_id,
+            item.item_code,
+            serials,
+          );
         } else {
           if (!item.tracking_series_id) {
             throw new BadRequestException(
               `Item '${item.item_code}' is serial-tracked — Serial No.(s) are required or a Tracking No. Series must be assigned.`,
             );
           }
-          const generatedSerials = await this.numberSeriesService.generateNextNumbersById(
-            item.tracking_series_id,
-            serialCount,
-            tenantId,
-            companyId,
-            executor,
-          );
+          const generatedSerials =
+            await this.numberSeriesService.generateNextNumbersById(
+              item.tracking_series_id,
+              serialCount,
+              tenantId,
+              companyId,
+              executor,
+            );
           serials = generatedSerials.numbers;
         }
 
@@ -412,9 +550,21 @@ export class GoodsReceiptService {
    */
   async findOne(id: string) {
     const scope = farmScope(this.cls);
-    const conditions = [eq(schema.goodsReceipt.receipt_id, id), isNull(schema.goodsReceipt.deleted_at)];
-    conditions.push(...locationReferenceScopeConditions(scope, schema.goodsReceipt.warehouse_id));
-    conditions.push(...restrictedScopeConditions(scope, { companyId: schema.goodsReceipt.company_id }));
+    const conditions = [
+      eq(schema.goodsReceipt.receipt_id, id),
+      isNull(schema.goodsReceipt.deleted_at),
+    ];
+    conditions.push(
+      ...locationReferenceScopeConditions(
+        scope,
+        schema.goodsReceipt.warehouse_id,
+      ),
+    );
+    conditions.push(
+      ...restrictedScopeConditions(scope, {
+        companyId: schema.goodsReceipt.company_id,
+      }),
+    );
 
     const [receipt] = await this.db
       .select()
@@ -437,9 +587,21 @@ export class GoodsReceiptService {
     if (receipt.status === 'POSTED' && lines.length) {
       const B = schema.bioAssetLedger;
       const entries = await this.db
-        .select({ line: B.document_line_id, quantity: B.quantity, remaining: B.remaining_quantity })
+        .select({
+          line: B.document_line_id,
+          quantity: B.quantity,
+          remaining: B.remaining_quantity,
+        })
         .from(B)
-        .where(and(bioEventCondition(B, 'PURCHASE'), inArray(B.document_line_id, lines.map((l) => l.line_id))));
+        .where(
+          and(
+            bioEventCondition(B, 'PURCHASE'),
+            inArray(
+              B.document_line_id,
+              lines.map((l) => l.line_id),
+            ),
+          ),
+        );
       for (const e of entries) {
         if (!e.line) continue;
         const t = owed.get(e.line) ?? { received: 0, awaiting: 0 };
@@ -451,9 +613,23 @@ export class GoodsReceiptService {
     // A line of a QC-required item has no ledger entry until its inspection is accepted: say where it stands.
     const inspections = lines.length
       ? await this.db
-          .select({ line: schema.qcInspection.source_line_id, id: schema.qcInspection.inspection_id, no: schema.qcInspection.inspection_no, status: schema.qcInspection.status, result: schema.qcInspection.result })
+          .select({
+            line: schema.qcInspection.source_line_id,
+            id: schema.qcInspection.inspection_id,
+            no: schema.qcInspection.inspection_no,
+            status: schema.qcInspection.status,
+            result: schema.qcInspection.result,
+          })
           .from(schema.qcInspection)
-          .where(and(eq(schema.qcInspection.source_doc_type, 'GOODS_RECEIPT'), inArray(schema.qcInspection.source_line_id, lines.map((l) => l.line_id))))
+          .where(
+            and(
+              eq(schema.qcInspection.source_doc_type, 'GOODS_RECEIPT'),
+              inArray(
+                schema.qcInspection.source_line_id,
+                lines.map((l) => l.line_id),
+              ),
+            ),
+          )
       : [];
     const inspectionOf = new Map(inspections.map((i) => [i.line, i]));
     return {
@@ -474,19 +650,39 @@ export class GoodsReceiptService {
    * A page of receipts in the user's scope. With `animalItemId` it instead lists posted receipts that still have animals left to register.
    */
   async findAll(query: QueryGoodsReceiptDto, tenantId: string) {
-    const conditions: any[] = [eq(schema.goodsReceipt.tenant_id, tenantId), isNull(schema.goodsReceipt.deleted_at)];
+    const conditions: any[] = [
+      eq(schema.goodsReceipt.tenant_id, tenantId),
+      isNull(schema.goodsReceipt.deleted_at),
+    ];
 
     const scope = farmScope(this.cls);
-    conditions.push(...locationReferenceScopeConditions(scope, schema.goodsReceipt.warehouse_id));
-    conditions.push(...restrictedScopeConditions(scope, { companyId: schema.goodsReceipt.company_id }));
+    conditions.push(
+      ...locationReferenceScopeConditions(
+        scope,
+        schema.goodsReceipt.warehouse_id,
+      ),
+    );
+    conditions.push(
+      ...restrictedScopeConditions(scope, {
+        companyId: schema.goodsReceipt.company_id,
+      }),
+    );
 
-    if (query.companyId) conditions.push(eq(schema.goodsReceipt.company_id, query.companyId));
-    if (query.status) conditions.push(eq(schema.goodsReceipt.status, query.status));
-    if (query.warehouseId) conditions.push(eq(schema.goodsReceipt.warehouse_id, query.warehouseId));
+    if (query.companyId)
+      conditions.push(eq(schema.goodsReceipt.company_id, query.companyId));
+    if (query.status)
+      conditions.push(eq(schema.goodsReceipt.status, query.status));
+    if (query.warehouseId)
+      conditions.push(eq(schema.goodsReceipt.warehouse_id, query.warehouseId));
     // Animal Register's Source GRN filter (19 Nov): any receipt with at least one line whose item is of
     // this kind, not just the one item a draft animal is being entered against — animalItemId above.
     if (query.itemType) {
-      const kindCondition = itemKindCondition(query.itemType, tenantId, this.cls, query.companyId);
+      const kindCondition = itemKindCondition(
+        query.itemType,
+        tenantId,
+        this.cls,
+        query.companyId,
+      );
       conditions.push(sql`${schema.goodsReceipt.receipt_id} IN (
         SELECT ${schema.goodsReceiptLine.receipt_id} FROM ${schema.goodsReceiptLine}
         INNER JOIN ${schema.itemMaster} ON ${schema.itemMaster.item_id} = ${schema.goodsReceiptLine.item_id}
@@ -497,8 +693,8 @@ export class GoodsReceiptService {
       conditions.push(
         or(
           like(schema.goodsReceipt.receipt_no, `%${query.search}%`),
-          like(schema.goodsReceipt.external_reference_no, `%${query.search}%`)
-        )
+          like(schema.goodsReceipt.external_reference_no, `%${query.search}%`),
+        ),
       );
     }
 
@@ -511,22 +707,61 @@ export class GoodsReceiptService {
       // next animal is taken from (the GRN's first line of the item that still has one).
       const bioLedger = schema.bioAssetLedger;
       const entries = await this.db
-        .select({ receipt: schema.goodsReceipt, remaining: bioLedger.remaining_quantity, quantity: bioLedger.quantity, rate: bioLedger.cost_amount_each_unit })
+        .select({
+          receipt: schema.goodsReceipt,
+          remaining: bioLedger.remaining_quantity,
+          quantity: bioLedger.quantity,
+          rate: bioLedger.cost_amount_each_unit,
+        })
         .from(schema.goodsReceipt)
-        .innerJoin(schema.goodsReceiptLine, and(
-          eq(schema.goodsReceiptLine.receipt_id, schema.goodsReceipt.receipt_id),
-          eq(schema.goodsReceiptLine.item_id, query.animalItemId),
-        ))
-        .innerJoin(bioLedger, and(eq(bioLedger.document_line_id, schema.goodsReceiptLine.line_id), bioEventCondition(bioLedger, 'PURCHASE')))
+        .innerJoin(
+          schema.goodsReceiptLine,
+          and(
+            eq(
+              schema.goodsReceiptLine.receipt_id,
+              schema.goodsReceipt.receipt_id,
+            ),
+            eq(schema.goodsReceiptLine.item_id, query.animalItemId),
+          ),
+        )
+        .innerJoin(
+          bioLedger,
+          and(
+            eq(bioLedger.document_line_id, schema.goodsReceiptLine.line_id),
+            bioEventCondition(bioLedger, 'PURCHASE'),
+          ),
+        )
         .where(and(...conditions, eq(schema.goodsReceipt.status, 'POSTED')))
-        .orderBy(desc(schema.goodsReceipt.created_at), desc(schema.goodsReceipt.receipt_no), schema.goodsReceiptLine.line_no);
-      const byReceipt = new Map<string, { receipt: typeof entries[number]['receipt']; left: number; received: number; unitCost: number | null }>();
+        .orderBy(
+          desc(schema.goodsReceipt.created_at),
+          desc(schema.goodsReceipt.receipt_no),
+          schema.goodsReceiptLine.line_no,
+        );
+      const byReceipt = new Map<
+        string,
+        {
+          receipt: (typeof entries)[number]['receipt'];
+          left: number;
+          received: number;
+          unitCost: number | null;
+        }
+      >();
       for (const ledgerEntry of entries) {
-        const receiptTotals = byReceipt.get(ledgerEntry.receipt.receipt_id) ?? { receipt: ledgerEntry.receipt, left: 0, received: 0, unitCost: null };
+        const receiptTotals = byReceipt.get(ledgerEntry.receipt.receipt_id) ?? {
+          receipt: ledgerEntry.receipt,
+          left: 0,
+          received: 0,
+          unitCost: null,
+        };
         const left = Math.floor(Number(ledgerEntry.remaining ?? 0));
         receiptTotals.left += left;
         receiptTotals.received += Math.floor(Number(ledgerEntry.quantity ?? 0));
-        if (receiptTotals.unitCost === null && left >= 1 && ledgerEntry.rate != null) receiptTotals.unitCost = Number(ledgerEntry.rate);
+        if (
+          receiptTotals.unitCost === null &&
+          left >= 1 &&
+          ledgerEntry.rate != null
+        )
+          receiptTotals.unitCost = Number(ledgerEntry.rate);
         byReceipt.set(ledgerEntry.receipt.receipt_id, receiptTotals);
       }
       return [...byReceipt.values()]
@@ -546,13 +781,18 @@ export class GoodsReceiptService {
       .where(and(...conditions))
       // Newest document first. receipt_no is zero-padded (GR-000123), so it breaks
       // ties between receipts created in the same second.
-      .orderBy(desc(schema.goodsReceipt.created_at), desc(schema.goodsReceipt.receipt_no))
+      .orderBy(
+        desc(schema.goodsReceipt.created_at),
+        desc(schema.goodsReceipt.receipt_no),
+      )
       .limit(limit)
       .offset(offset);
 
     // A posted receipt of a QC-required item has its stock held on a QC inspection: the list names each one, so the receipt can be
     // seen to be awaiting QC and its inspection opened from the row (client, 9 Nov).
-    const posted = receipts.filter((r) => r.status === 'POSTED').map((r) => r.receipt_id);
+    const posted = receipts
+      .filter((r) => r.status === 'POSTED')
+      .map((r) => r.receipt_id);
     const inspections = posted.length
       ? await this.db
           .select({
@@ -563,8 +803,19 @@ export class GoodsReceiptService {
             result: schema.qcInspection.result,
           })
           .from(schema.qcInspection)
-          .innerJoin(schema.goodsReceiptLine, eq(schema.goodsReceiptLine.line_id, schema.qcInspection.source_line_id))
-          .where(and(eq(schema.qcInspection.source_doc_type, 'GOODS_RECEIPT'), inArray(schema.goodsReceiptLine.receipt_id, posted)))
+          .innerJoin(
+            schema.goodsReceiptLine,
+            eq(
+              schema.goodsReceiptLine.line_id,
+              schema.qcInspection.source_line_id,
+            ),
+          )
+          .where(
+            and(
+              eq(schema.qcInspection.source_doc_type, 'GOODS_RECEIPT'),
+              inArray(schema.goodsReceiptLine.receipt_id, posted),
+            ),
+          )
           .orderBy(asc(schema.qcInspection.inspection_no))
       : [];
     return receipts.map((r) => ({
@@ -580,18 +831,30 @@ export class GoodsReceiptService {
    */
   private assertDraft(receipt: { status: string }) {
     if (receipt.status !== 'DRAFT') {
-      throw new BadRequestException(`GRN cannot be modified — it is already ${receipt.status}.`);
+      throw new BadRequestException(
+        `GRN cannot be modified — it is already ${receipt.status}.`,
+      );
     }
   }
 
   /**
    * Edits a DRAFT receipt's header, and replaces its lines with the full set the Edit panel sends.
    */
-  async update(id: string, dto: UpdateGoodsReceiptDto, tenantId: string, userPayload?: any) {
+  async update(
+    id: string,
+    dto: UpdateGoodsReceiptDto,
+    tenantId: string,
+    userPayload?: any,
+  ) {
     const receipt = await this.findOne(id);
     this.assertDraft(receipt);
     if (dto.warehouse_id !== undefined) {
-      await assertLocationOnActiveFarm(this.db, farmScope(this.cls), dto.warehouse_id, 'Location');
+      await assertLocationOnActiveFarm(
+        this.db,
+        farmScope(this.cls),
+        dto.warehouse_id,
+        'Location',
+      );
       await this.assertWarehouseActive(dto.warehouse_id);
     }
 
@@ -602,7 +865,8 @@ export class GoodsReceiptService {
     if (dto.warehouse_id !== undefined) updates.warehouse_id = dto.warehouse_id;
     if (dto.posting_date !== undefined) updates.posting_date = dto.posting_date;
     if (dto.supplier_id !== undefined) updates.supplier_id = dto.supplier_id;
-    if (dto.external_reference_no !== undefined) updates.external_reference_no = dto.external_reference_no;
+    if (dto.external_reference_no !== undefined)
+      updates.external_reference_no = dto.external_reference_no;
     if (dto.remarks !== undefined) updates.remarks = dto.remarks;
 
     // The Edit panel always sends the full `lines` array, so every save
@@ -612,11 +876,22 @@ export class GoodsReceiptService {
     // which already run their multi-step writes inside one transaction.
     return withTenantTransaction(this.cls, async () => {
       await this.db.transaction(async (tx) => {
-        await tx.update(schema.goodsReceipt).set(updates).where(eq(schema.goodsReceipt.receipt_id, id));
+        await tx
+          .update(schema.goodsReceipt)
+          .set(updates)
+          .where(eq(schema.goodsReceipt.receipt_id, id));
 
         if (dto.lines) {
-          await tx.delete(schema.goodsReceiptLine).where(eq(schema.goodsReceiptLine.receipt_id, id));
-          await this.insertLines(id, dto.lines, receipt.company_id, tenantId, tx);
+          await tx
+            .delete(schema.goodsReceiptLine)
+            .where(eq(schema.goodsReceiptLine.receipt_id, id));
+          await this.insertLines(
+            id,
+            dto.lines,
+            receipt.company_id,
+            tenantId,
+            tx,
+          );
         }
       });
 
@@ -645,7 +920,11 @@ export class GoodsReceiptService {
 
     await this.db
       .update(schema.goodsReceipt)
-      .set({ status: 'CANCELLED', deleted_at: deletedTime as any, updated_by: userPayload?.userId || null })
+      .set({
+        status: 'CANCELLED',
+        deleted_at: deletedTime as any,
+        updated_by: userPayload?.userId || null,
+      })
       .where(eq(schema.goodsReceipt.receipt_id, id));
 
     await this.auditService.log({
@@ -659,7 +938,10 @@ export class GoodsReceiptService {
       newValues: { status: 'CANCELLED', deleted_at: deletedTime },
     });
 
-    return { success: true, message: `GRN '${receipt.receipt_no}' has been cancelled.` };
+    return {
+      success: true,
+      message: `GRN '${receipt.receipt_no}' has been cancelled.`,
+    };
   }
 
   /**
@@ -688,9 +970,12 @@ export class GoodsReceiptService {
           .from(schema.supplierMaster)
           .where(eq(schema.supplierMaster.supplier_id, receipt.supplier_id))
           .limit(1);
-        if (supplier?.vendor_type === 'ANIMAL_SUPPLIER' && !supplier.health_cert_url) {
+        if (
+          supplier?.vendor_type === 'ANIMAL_SUPPLIER' &&
+          !supplier.health_cert_url
+        ) {
           throw new BadRequestException(
-            `Supplier '${supplier.supplier_name}' is an ANIMAL_SUPPLIER without a health certificate on file — cannot post this receipt.`
+            `Supplier '${supplier.supplier_name}' is an ANIMAL_SUPPLIER without a health certificate on file — cannot post this receipt.`,
           );
         }
       }
@@ -705,42 +990,77 @@ export class GoodsReceiptService {
         .update(schema.goodsReceipt)
         .set({
           status: 'POSTED',
-          posted_at: toMysqlTimestamp() as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: userPayload?.userId || null,
           updated_by: userPayload?.userId || null,
         })
-        .where(and(eq(schema.goodsReceipt.receipt_id, id), eq(schema.goodsReceipt.status, 'DRAFT')));
+        .where(
+          and(
+            eq(schema.goodsReceipt.receipt_id, id),
+            eq(schema.goodsReceipt.status, 'DRAFT'),
+          ),
+        );
 
       if (claim.affectedRows === 0) {
-        throw new BadRequestException('GRN cannot be posted — it was already posted by another request.');
+        throw new BadRequestException(
+          'GRN cannot be posted — it was already posted by another request.',
+        );
       }
 
       // A biological asset is not stock (Rishi, 14 Oct): its line posts no inventory entry and no journal. It is a
       // positive entry in the Bio Asset Ledger instead — the animals it brought in — which each animal registered
       // from this GRN is taken from (its remaining counts down).
-      const lineItemIds = [...new Set(receipt.lines.map((l: { item_id: string }) => l.item_id))] as string[];
+      const lineItemIds = [
+        ...new Set(receipt.lines.map((l: { item_id: string }) => l.item_id)),
+      ] as string[];
       // Items marked QC required are not written to the ledger here: each line raises an inspection instead (see below).
       const qcItemIds = await this.qcInspections.qcRequiredItemIds(lineItemIds);
       let qcSeries: string | null = null;
-      const bioItems = new Map((await this.db
-        .select({ item_id: schema.itemMaster.item_id, nob_id: schema.itemMaster.nob_id, lob_id: schema.itemMaster.lob_id })
-        .from(schema.itemMaster)
-        .where(and(inArray(schema.itemMaster.item_id, lineItemIds), eq(schema.itemMaster.is_biological_asset, true)))).map((r) => [r.item_id, r]));
+      const bioItems = new Map(
+        (
+          await this.db
+            .select({
+              item_id: schema.itemMaster.item_id,
+              nob_id: schema.itemMaster.nob_id,
+              lob_id: schema.itemMaster.lob_id,
+            })
+            .from(schema.itemMaster)
+            .where(
+              and(
+                inArray(schema.itemMaster.item_id, lineItemIds),
+                eq(schema.itemMaster.is_biological_asset, true),
+              ),
+            )
+        ).map((r) => [r.item_id, r]),
+      );
 
       for (const line of receipt.lines) {
         const bioItem = bioItems.get(line.item_id);
-        const [trackedItem] = line.serial_no || line.lot_no
-          ? await this.db
-              .select({ item_code: schema.itemMaster.item_code, tracking_series_id: schema.itemMaster.tracking_series_id })
-              .from(schema.itemMaster)
-              .where(eq(schema.itemMaster.item_id, line.item_id))
-              .limit(1)
-          : [];
+        const [trackedItem] =
+          line.serial_no || line.lot_no
+            ? await this.db
+                .select({
+                  item_code: schema.itemMaster.item_code,
+                  tracking_series_id: schema.itemMaster.tracking_series_id,
+                })
+                .from(schema.itemMaster)
+                .where(eq(schema.itemMaster.item_id, line.item_id))
+                .limit(1)
+            : [];
         // A serial typed or generated on a draft can have been received by another receipt since: the draft check
         // only saw what was in the ledger then. Checked again here, inside the posting transaction.
         if (line.serial_no && !bioItem) {
-          const serialList = line.serial_no.split(/[\n,]+/).map((x: string) => x.trim()).filter(Boolean);
-          await this.assertSerialsNotReceived(this.db, tenantId, line.item_id, trackedItem?.item_code ?? line.item_id, serialList);
+          const serialList = line.serial_no
+            .split(/[\n,]+/)
+            .map((x: string) => x.trim())
+            .filter(Boolean);
+          await this.assertSerialsNotReceived(
+            this.db,
+            tenantId,
+            line.item_id,
+            trackedItem?.item_code ?? line.item_id,
+            serialList,
+          );
         }
         if (bioItem) {
           const quantity = Number(line.quantity);
@@ -769,13 +1089,34 @@ export class GoodsReceiptService {
           // The animals are an asset and are owed for: Dr Biological Assets / Cr Trade Payables for what the receipt says they cost. The animals registered from this
           // receipt post nothing more (it is the receipt's). Where no BIO_ACQUISITION mapping is set up it posts no journal, as before.
           const acquisitionCost = quantity * (rate ?? 0);
-          if (acquisitionCost >= 0.005 && (await this.glPostingService.hasMapping(tenantId, receipt.company_id, 'BIO_ACQUISITION', { nobId: bioItem.nob_id, lobId: bioItem.lob_id }))) {
+          if (
+            acquisitionCost >= 0.005 &&
+            (await this.glPostingService.hasMapping(
+              tenantId,
+              receipt.company_id,
+              'BIO_ACQUISITION',
+              { nobId: bioItem.nob_id, lobId: bioItem.lob_id },
+            ))
+          ) {
             await this.glPostingService.postBatchCostEntry({
-              tenantId, companyId: receipt.company_id, transactionType: 'BIO_ACQUISITION', amount: acquisitionCost, documentNo: receipt.receipt_no,
-              documentLineId: line.line_id, postingDate: receipt.posting_date, description: `Animals received — ${receipt.receipt_no}, ${quantity} head`,
-              nobId: bioItem.nob_id ?? undefined, lobId: bioItem.lob_id ?? undefined, sourceDocumentType: 'GOODS_RECEIPT', userId: userPayload?.userId,
+              tenantId,
+              companyId: receipt.company_id,
+              transactionType: 'BIO_ACQUISITION',
+              amount: acquisitionCost,
+              documentNo: receipt.receipt_no,
+              documentLineId: line.line_id,
+              postingDate: receipt.posting_date,
+              description: `Animals received — ${receipt.receipt_no}, ${quantity} head`,
+              nobId: bioItem.nob_id ?? undefined,
+              lobId: bioItem.lob_id ?? undefined,
+              sourceDocumentType: 'GOODS_RECEIPT',
+              userId: userPayload?.userId,
               // The class account the animals will be carried in, where the profiles that cover this item agree on one.
-              debitAccountId: await this.glPostingService.assetAccountForItem(tenantId, receipt.company_id, line.item_id),
+              debitAccountId: await this.glPostingService.assetAccountForItem(
+                tenantId,
+                receipt.company_id,
+                line.item_id,
+              ),
             });
           }
         } else {
@@ -785,47 +1126,84 @@ export class GoodsReceiptService {
           let stockRate = line.rate ? Number(line.rate) : undefined;
           let priceVariance = 0;
           const [costing] = await this.db
-            .select({ valuation_method: schema.itemMaster.valuation_method, standard_cost: schema.itemMaster.standard_cost })
+            .select({
+              valuation_method: schema.itemMaster.valuation_method,
+              standard_cost: schema.itemMaster.standard_cost,
+            })
             .from(schema.itemMaster)
             .where(eq(schema.itemMaster.item_id, line.item_id))
             .limit(1);
-          const standard = costing?.standard_cost != null ? Number(costing.standard_cost) : null;
-          if (costing?.valuation_method?.toUpperCase() === 'STANDARD' && standard != null && standard > 0 && stockRate !== undefined && Math.abs(stockRate - standard) > 1e-6
-            && (await this.glPostingService.hasMapping(tenantId, receipt.company_id, 'PRICE_VARIANCE'))
-            && (await this.glPostingService.hasMapping(tenantId, receipt.company_id, 'PURCHASE'))) {
+          const standard =
+            costing?.standard_cost != null
+              ? Number(costing.standard_cost)
+              : null;
+          if (
+            costing?.valuation_method?.toUpperCase() === 'STANDARD' &&
+            standard != null &&
+            standard > 0 &&
+            stockRate !== undefined &&
+            Math.abs(stockRate - standard) > 1e-6 &&
+            (await this.glPostingService.hasMapping(
+              tenantId,
+              receipt.company_id,
+              'PRICE_VARIANCE',
+            )) &&
+            (await this.glPostingService.hasMapping(
+              tenantId,
+              receipt.company_id,
+              'PURCHASE',
+            ))
+          ) {
             priceVariance = (stockRate - standard) * Number(line.quantity);
             stockRate = standard;
           }
           if (qcItemIds.has(line.item_id)) {
             // QC required: no ledger entry and no journal yet. The inspection carries the rate and variance worked out above, and the
             // entry is written when it is completed and the quantity accepted. Inside this transaction the series is read on it too.
-            qcSeries ??= await this.qcInspections.resolveSeries(tenantId, receipt.company_id);
+            qcSeries ??= await this.qcInspections.resolveSeries(
+              tenantId,
+              receipt.company_id,
+            );
             await this.qcInspections.raiseForReceiptLine({
-              tenantId, seriesCode: qcSeries, userId: userPayload?.userId, receipt, line, rate: stockRate, priceVariance,
+              tenantId,
+              seriesCode: qcSeries,
+              userId: userPayload?.userId,
+              receipt,
+              line,
+              rate: stockRate,
+              priceVariance,
             });
           } else {
-          const ledgerEntry = await this.ledgerService.writePositiveEntry({
-            tenantId,
-            companyId: receipt.company_id,
-            itemId: line.item_id,
-            documentType: 'GOODS_RECEIPT',
-            documentNo: receipt.receipt_no,
-            documentLineId: line.line_id,
-            postingDate: receipt.posting_date,
-            externalReferenceNo: receipt.external_reference_no || undefined,
-            transactionType: 'PURCHASE',
-            quantity: Number(line.quantity),
-            uom: line.uom,
-            rate: stockRate,
-            lotNo: line.lot_no || undefined,
-            serialNo: line.serial_no || undefined,
-            expiryDate: line.expiry_date || undefined,
-            warehouseId: receipt.warehouse_id,
-            userId: userPayload?.userId,
-          });
+            const ledgerEntry = await this.ledgerService.writePositiveEntry({
+              tenantId,
+              companyId: receipt.company_id,
+              itemId: line.item_id,
+              documentType: 'GOODS_RECEIPT',
+              documentNo: receipt.receipt_no,
+              documentLineId: line.line_id,
+              postingDate: receipt.posting_date,
+              externalReferenceNo: receipt.external_reference_no || undefined,
+              transactionType: 'PURCHASE',
+              quantity: Number(line.quantity),
+              uom: line.uom,
+              rate: stockRate,
+              lotNo: line.lot_no || undefined,
+              serialNo: line.serial_no || undefined,
+              expiryDate: line.expiry_date || undefined,
+              warehouseId: receipt.warehouse_id,
+              userId: userPayload?.userId,
+            });
 
-          await this.glPostingService.postInventoryLedgerEntry(ledgerEntry, userPayload?.userId);
-          if (priceVariance !== 0) await this.glPostingService.postPurchasePriceVariance(ledgerEntry, priceVariance, userPayload?.userId);
+            await this.glPostingService.postInventoryLedgerEntry(
+              ledgerEntry,
+              userPayload?.userId,
+            );
+            if (priceVariance !== 0)
+              await this.glPostingService.postPurchasePriceVariance(
+                ledgerEntry,
+                priceVariance,
+                userPayload?.userId,
+              );
           }
         }
 
@@ -833,11 +1211,23 @@ export class GoodsReceiptService {
           // The numbers on a draft were taken when it was saved, so this only moves the series forward for a
           // number typed in above the counter. A failure to record is logged by the series service.
           if (line.serial_no) {
-            const serialList = line.serial_no.split(/[\n,]+/).map((x: string) => x.trim()).filter(Boolean);
-            const lastSerial = serialList[serialList.length - 1] || line.serial_no;
-            await this.numberSeriesService.recordLastNoUsed(trackedItem.tracking_series_id, lastSerial, this.db);
+            const serialList = line.serial_no
+              .split(/[\n,]+/)
+              .map((x: string) => x.trim())
+              .filter(Boolean);
+            const lastSerial =
+              serialList[serialList.length - 1] || line.serial_no;
+            await this.numberSeriesService.recordLastNoUsed(
+              trackedItem.tracking_series_id,
+              lastSerial,
+              this.db,
+            );
           } else if (line.lot_no) {
-            await this.numberSeriesService.recordLastNoUsed(trackedItem.tracking_series_id, line.lot_no, this.db);
+            await this.numberSeriesService.recordLastNoUsed(
+              trackedItem.tracking_series_id,
+              line.lot_no,
+              this.db,
+            );
           }
         }
       }
@@ -857,7 +1247,10 @@ export class GoodsReceiptService {
     // Ruling M6: once per posting, after the transaction above has committed,
     // and never able to fail it. The header's warehouse is where every line
     // lands (Ruling M5: goods_receipt_line has no warehouse of its own).
-    await this.feedAlerts?.evaluateLevelsSafely([posted.warehouse_id], tenantId);
+    await this.feedAlerts?.evaluateLevelsSafely(
+      [posted.warehouse_id],
+      tenantId,
+    );
     return posted;
   }
 }

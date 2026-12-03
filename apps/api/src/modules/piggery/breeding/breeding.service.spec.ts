@@ -119,9 +119,13 @@ describe('BreedingService', () => {
     semenLots.issueDoses.mockReset().mockResolvedValue(undefined);
     // No rule row for the line or the company unless a test gives one: nothing is checked.
     lineSetups.findEffective.mockReset().mockResolvedValue(null);
-    plans.assertCollectable.mockReset().mockResolvedValue({ plan: { plan_id: 'plan-1' }, warnings: [] });
+    plans.assertCollectable
+      .mockReset()
+      .mockResolvedValue({ plan: { plan_id: 'plan-1' }, warnings: [] });
     plans.markCollected.mockReset().mockResolvedValue(undefined);
-    destination.check.mockReset().mockResolvedValue({ verdict: 'OK', message: null });
+    destination.check
+      .mockReset()
+      .mockResolvedValue({ verdict: 'OK', message: null });
     animals.transitionStage.mockReset().mockResolvedValue({});
     // gender and animal_code are read by the resolveSowAndBoar guard: a fixture
     // without them reads as a non-female animal and refuses before the test's
@@ -186,7 +190,11 @@ describe('BreedingService', () => {
         LitterCostService,
         {
           provide: GlPostingService,
-          useValue: { postBatchCostEntry: jest.fn() },
+          useValue: {
+            postBatchCostEntry: jest.fn(),
+            animalAssetAccountId: jest.fn().mockResolvedValue('acct-sow'),
+            animalAssetAccountIds: jest.fn().mockResolvedValue(new Map()),
+          },
         },
       ],
     }).compile();
@@ -216,24 +224,36 @@ describe('BreedingService', () => {
     beforeEach(() => readySpy.mockRestore());
 
     it('serves an animal in the Insemination stage', async () => {
-      rows.set(schema.stageMaster, [{ stage_code: 'INSEMINATION', stage_name: 'Insemination' }]);
+      rows.set(schema.stageMaster, [
+        { stage_code: 'INSEMINATION', stage_name: 'Insemination' },
+      ]);
       await expect(check(sow())).resolves.toBeUndefined();
     });
 
     it('refuses an animal in any other stage, naming the stage', async () => {
-      rows.set(schema.stageMaster, [{ stage_code: 'GESTATION', stage_name: 'Gestation' }]);
-      await expect(check(sow())).rejects.toThrow('SOW-001 is in the Gestation stage');
+      rows.set(schema.stageMaster, [
+        { stage_code: 'GESTATION', stage_name: 'Gestation' },
+      ]);
+      await expect(check(sow())).rejects.toThrow(
+        'SOW-001 is in the Gestation stage',
+      );
     });
 
     it('refuses an animal with no stage', async () => {
-      await expect(check(sow({ current_stage_id: null }))).rejects.toThrow('has no current stage');
+      await expect(check(sow({ current_stage_id: null }))).rejects.toThrow(
+        'has no current stage',
+      );
     });
 
     it('refuses an immature animal, and serves her once she reaches the breed maturity age', async () => {
-      rows.set(schema.stageMaster, [{ stage_code: 'INSEMINATION', stage_name: 'Insemination' }]);
+      rows.set(schema.stageMaster, [
+        { stage_code: 'INSEMINATION', stage_name: 'Insemination' },
+      ]);
       rows.set(schema.breedMaster, [{ mature_age_months: 8 }]);
       const gilt = sow({ dob: '2026-04-01' });
-      await expect(check(gilt, '2026-11-30')).rejects.toThrow('is immature: her breed is mature at 8 months and she reaches it on 2026-12-01');
+      await expect(check(gilt, '2026-11-30')).rejects.toThrow(
+        'is immature: her breed is mature at 8 months and she reaches it on 2026-12-01',
+      );
       await expect(check(gilt, '2026-12-01')).resolves.toBeUndefined();
     });
   });
@@ -869,21 +889,14 @@ describe('BreedingService', () => {
       ).toEqual({ f1: 1, f2: 0 });
     });
 
-    it("opens the litter at the sow's cost over the piglets born alive, records it as the litter's cost per piglet, and says so", async () => {
+    it("moves none of the sow's cost at the farrowing: the litter opens at nil, with no cost per piglet until the weaning, and says so (3 Dec 2026)", async () => {
       rows.set(schema.animalRegister, [sow]);
       pigletLots.createLot.mockResolvedValue({
         batch_id: 'b-pig',
         batch_no: 'BATCH-000010',
         lot_no: 'LOT-00009',
       });
-      const birth = jest
-        .spyOn((service as any).litterCost, 'allocateAtBirth')
-        .mockResolvedValue({
-          note: ' Litter cost at birth 16.50 moved.',
-          perPiglet: '1.650000',
-          moved: 16.5,
-          journal: 'JE-000140',
-        });
+      const move = jest.spyOn((service as any).litterCost, 'allocate');
       const result: any = await service.recordFarrowing(
         {
           sow_animal_id: 'sow-1',
@@ -893,25 +906,14 @@ describe('BreedingService', () => {
         } as any,
         'tenant-1',
       );
-      expect(birth).toHaveBeenCalledWith(
-        expect.objectContaining({
-          piglet_batch_id: 'b-pig',
-          farrowing_date: '2026-10-09',
-        }),
-        expect.anything(),
-        10,
-        'tenant-1',
-        undefined,
-      );
+      expect(move).not.toHaveBeenCalled();
       const sets = mockDbUpdate.mock.results.flatMap((r) =>
         (r.value.set as jest.Mock).mock.calls.map(([v]) => v),
       );
-      expect(
-        sets.find((v) => v && v.cost_per_piglet === '1.650000'),
-      ).toBeDefined();
-      expect(result.cost_per_piglet).toBe('1.650000');
+      expect(sets.some((v) => v && 'cost_per_piglet' in v)).toBe(false);
+      expect(result.cost_warning).toBeNull();
       expect(result.message).toContain(
-        'Litter cost at birth 16.50 moved. Journal JE-000140 posted (Dr Piglets Inventory / Cr Biological Asset WIP)',
+        "The litter opens at 0.00: SOW-001's cost from her mating moves to the weaned piglets at the weaning.",
       );
     });
 
@@ -1212,9 +1214,12 @@ describe('BreedingService', () => {
           },
         ]);
         rows.set(schema.bioAssetLedger, [{ item_id: 'item-piglet' }]);
+        // The lactation window (from the farrowing) holds `held`; the pregnancy window, also moved at the weaning since 3 Dec 2026, holds nothing here.
         jest
           .spyOn((service as any).litterCost, 'capitalisedLactationCost')
-          .mockResolvedValue(held);
+          .mockImplementation(async (_s: any, _b: any, from: any) =>
+            from === '2026-10-09' ? held : { own: 0, shared: 0 },
+          );
       };
       const allocation = () =>
         mockDbInsert.mock.results
@@ -1249,6 +1254,17 @@ describe('BreedingService', () => {
           .find((v) => v && 'cost_per_piglet' in v);
         expect(Number(farrowSet.cost_per_piglet)).toBeCloseTo(7.5); // 75 over 10 weaned
         expect(result.message).toContain('Lactation cost 75.00 moved');
+        // The GL follows the ledger: her part out of her asset account, her batch's share out of the account the batch's cost went into
+        // (the mapping's own here: no class account for the batch).
+        const posted = (
+          (service as any).litterCost.glPosting.postBatchCostEntry as jest.Mock
+        ).mock.calls
+          .map(([p]) => p)
+          .filter((p) => p.transactionType === 'BIO_LITTER_BIRTH');
+        expect(posted.map((p) => [p.amount, p.creditAccountId])).toEqual([
+          [60, 'acct-sow'],
+          [15, undefined],
+        ]);
       });
 
       it('has nothing to take from her when it was all expensed, so a sow past her costing start hands nothing over', async () => {
@@ -1660,20 +1676,43 @@ describe('BreedingService', () => {
       // What the line's setup puts on the lot (plan 2026-11-02, Phase 5).
       describe('the label, colorant and destination the line puts on a lot', () => {
         const rule = (over: object = {}) => ({
-          setup_id: 's', breed_id: 'b-line', pooling_allowed: true, min_boars_per_lot: null, max_boars_per_lot: null,
-          reference_required: false, reference_label: null,
-          label_template: null, include_year: false, colorant_name: null,
-          destination_rule: 'ANY', destination_farm_ids: null, ...over,
+          setup_id: 's',
+          breed_id: 'b-line',
+          pooling_allowed: true,
+          min_boars_per_lot: null,
+          max_boars_per_lot: null,
+          reference_required: false,
+          reference_label: null,
+          label_template: null,
+          include_year: false,
+          colorant_name: null,
+          destination_rule: 'ANY',
+          destination_farm_ids: null,
+          ...over,
         });
-        const posted = (over: object = {}) => ({ lot_no: 'LOT-1', expiry_date: null, warehouse_id: 'store-1', qr_id: 'qr', pack_no: 'PACK-1', ...over });
+        const posted = (over: object = {}) => ({
+          lot_no: 'LOT-1',
+          expiry_date: null,
+          warehouse_id: 'store-1',
+          qr_id: 'qr',
+          pack_no: 'PACK-1',
+          ...over,
+        });
         const lastPost = () => semenLots.postCollection.mock.calls[0][0];
 
-        it('labels a single-boar lot from the line\'s template: the boar\'s tag and the ISO week (Z-Line: <boar tag>-<week>)', async () => {
-          rows.set(schema.animalRegister, [{ ...boar, rfid_tag: 'BLXA9988', breed_id: 'b-line' }]);
+        it("labels a single-boar lot from the line's template: the boar's tag and the ISO week (Z-Line: <boar tag>-<week>)", async () => {
+          rows.set(schema.animalRegister, [
+            { ...boar, rfid_tag: 'BLXA9988', breed_id: 'b-line' },
+          ]);
           rows.set(schema.breedMaster, [{ code: 'Z-Line' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ label_template: '{BOAR_TAG}-{WEEK}' }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ label_template: '{BOAR_TAG}-{WEEK}' }),
+          );
           semenLots.postCollection.mockResolvedValue(posted());
-          const out: any = await service.recordSemenCollection(collection({ output_item_id: 'item-1' }), 'tenant-1');
+          const out: any = await service.recordSemenCollection(
+            collection({ output_item_id: 'item-1' }),
+            'tenant-1',
+          );
           expect(lastPost().label).toBe('BLXA9988-41');
           expect(lastPost().week).toEqual({ no: 41, year: 2026 });
           expect(out.label).toBe('BLXA9988-41');
@@ -1682,25 +1721,44 @@ describe('BreedingService', () => {
         });
 
         it('labels a pooled lot POOLL-<week> (L-Line), the prefix being plain text', async () => {
-          rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-line' }, { ...boar2, breed_id: 'b-line' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ label_template: 'POOLL-{WEEK}' }));
+          rows.set(schema.animalRegister, [
+            { ...boar, breed_id: 'b-line' },
+            { ...boar2, breed_id: 'b-line' },
+          ]);
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ label_template: 'POOLL-{WEEK}' }),
+          );
           semenLots.postCollection.mockResolvedValue(posted());
-          await service.recordSemenCollection(collection({ output_item_id: 'item-1', pool_boar_animal_ids: ['boar-2'] }), 'tenant-1');
+          await service.recordSemenCollection(
+            collection({
+              output_item_id: 'item-1',
+              pool_boar_animal_ids: ['boar-2'],
+            }),
+            'tenant-1',
+          );
           expect(lastPost().label).toBe('POOLL-41');
         });
 
-        it('falls back to the boar\'s animal code when he has no tag, and puts the year where the template says {YEAR}', async () => {
+        it("falls back to the boar's animal code when he has no tag, and puts the year where the template says {YEAR}", async () => {
           rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-line' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ label_template: '{BOAR_TAG}-{WEEK}-{YEAR}' }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ label_template: '{BOAR_TAG}-{WEEK}-{YEAR}' }),
+          );
           semenLots.postCollection.mockResolvedValue(posted());
-          await service.recordSemenCollection(collection({ output_item_id: 'item-1' }), 'tenant-1');
+          await service.recordSemenCollection(
+            collection({ output_item_id: 'item-1' }),
+            'tenant-1',
+          );
           expect(lastPost().label).toBe('BOAR-1-41-2026');
         });
 
         it('puts no label on a lot whose line has no template, or no setup', async () => {
           rows.set(schema.animalRegister, [boar]);
           semenLots.postCollection.mockResolvedValue(posted());
-          const out: any = await service.recordSemenCollection(collection({ output_item_id: 'item-1' }), 'tenant-1');
+          const out: any = await service.recordSemenCollection(
+            collection({ output_item_id: 'item-1' }),
+            'tenant-1',
+          );
           expect(out.label).toBeNull();
           expect(lastPost().colorantName).toBeNull();
           expect(out.destination_farm_id).toBeNull();
@@ -1708,50 +1766,117 @@ describe('BreedingService', () => {
 
         it('records the colorant by name only: nothing is issued from stock and the lot costs no more', async () => {
           rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-line' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ colorant_name: 'Red' }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ colorant_name: 'Red' }),
+          );
           semenLots.postCollection.mockResolvedValue(posted());
-          const out: any = await service.recordSemenCollection(collection({ output_item_id: 'item-1', feed_cost_period: 100 }), 'tenant-1');
+          const out: any = await service.recordSemenCollection(
+            collection({ output_item_id: 'item-1', feed_cost_period: 100 }),
+            'tenant-1',
+          );
           expect(lastPost().colorantName).toBe('Red');
           expect(out.colorant_name).toBe('Red');
           expect(out).not.toHaveProperty('colorant_cost');
           expect(out.unit_cost_per_dose).toBe('2.500000');
         });
 
-        it('stores the line\'s one destination on the lot, and the plan\'s when it has one', async () => {
+        it("stores the line's one destination on the lot, and the plan's when it has one", async () => {
           rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-line' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ destination_rule: 'ONE', destination_farm_ids: ['farm-multiplier'] }));
-          const one: any = await service.recordSemenCollection(collection(), 'tenant-1');
+          lineSetups.findEffective.mockResolvedValue(
+            rule({
+              destination_rule: 'ONE',
+              destination_farm_ids: ['farm-multiplier'],
+            }),
+          );
+          const one: any = await service.recordSemenCollection(
+            collection(),
+            'tenant-1',
+          );
           expect(one.destination_farm_id).toBe('farm-multiplier');
-          plans.assertCollectable.mockResolvedValue({ plan: { plan_id: 'plan-1', destination_farm_id: 'farm-chosen' }, warnings: [] });
-          const planned: any = await service.recordSemenCollection(collection({ plan_id: '11111111-1111-4111-8111-111111111111' }), 'tenant-1');
+          plans.assertCollectable.mockResolvedValue({
+            plan: { plan_id: 'plan-1', destination_farm_id: 'farm-chosen' },
+            warnings: [],
+          });
+          const planned: any = await service.recordSemenCollection(
+            collection({ plan_id: '11111111-1111-4111-8111-111111111111' }),
+            'tenant-1',
+          );
           expect(planned.destination_farm_id).toBe('farm-chosen');
         });
       });
 
       // A lot is for the farms its line says (plan 2026-11-02, Phase 5).
       describe('using a lot at a mating, against its destination', () => {
-        const lot = { semen_batch_id: 'sb-1', lot_no: 'LOT-1', boar_animal_id: 'boar-1', company_id: 'co-1', output_item_id: 'item-1', inventory_posted: false, doses_collected: '40', doses_used_internal: '0', doses_sold: '0', collection_date: '2026-10-01', expiry_date: null };
-        const mating = (over: object = {}) => ({ sow_animal_id: 'sow-1', boar_animal_id: 'boar-1', semen_lot_id: 'sb-1', mating_type: 'AI', mating_date: '2026-10-09', semen_dose_qty: 1, ...over }) as any;
+        const lot = {
+          semen_batch_id: 'sb-1',
+          lot_no: 'LOT-1',
+          boar_animal_id: 'boar-1',
+          company_id: 'co-1',
+          output_item_id: 'item-1',
+          inventory_posted: false,
+          doses_collected: '40',
+          doses_used_internal: '0',
+          doses_sold: '0',
+          collection_date: '2026-10-01',
+          expiry_date: null,
+        };
+        const mating = (over: object = {}) =>
+          ({
+            sow_animal_id: 'sow-1',
+            boar_animal_id: 'boar-1',
+            semen_lot_id: 'sb-1',
+            mating_type: 'AI',
+            mating_date: '2026-10-09',
+            semen_dose_qty: 1,
+            ...over,
+          }) as any;
         beforeEach(() => {
           // The same setup the mating-with-a-lot test above uses: the sow is read through resolveSowAndBoar, in batch-1.
-          const sow = { animal_id: 'sow-1', tenant_id: 'tenant-1', company_id: 'co-1', animal_code: 'SOW-001', gender: 'F', parity_count: 0, is_active: true, current_batch_id: 'batch-1' };
+          const sow = {
+            animal_id: 'sow-1',
+            tenant_id: 'tenant-1',
+            company_id: 'co-1',
+            animal_code: 'SOW-001',
+            gender: 'F',
+            parity_count: 0,
+            is_active: true,
+            current_batch_id: 'batch-1',
+          };
           rows.set(schema.animalRegister, [sow]);
           rows.set(schema.breedingRecord, []);
           rows.set(schema.semenBatch, [{ ...lot, tenant_id: 'tenant-1' }]);
-          jest.spyOn(service as any, 'resolveSowAndBoar').mockResolvedValue({ sow, companyId: 'co-1', boarAnimalId: 'boar-1' });
+          jest.spyOn(service as any, 'resolveSowAndBoar').mockResolvedValue({
+            sow,
+            companyId: 'co-1',
+            boarAnimalId: 'boar-1',
+          });
         });
 
         it('refuses a mating on a farm the lot is not for, when the line blocks, and uses no doses', async () => {
-          destination.check.mockResolvedValue({ verdict: 'BLOCK', message: 'Semen lot LOT-1 is for MUL100; POR100 is not its destination.' });
-          await expect(service.recordMating(mating(), 'tenant-1')).rejects.toThrow('Semen lot LOT-1 is for MUL100; POR100 is not its destination.');
+          destination.check.mockResolvedValue({
+            verdict: 'BLOCK',
+            message:
+              'Semen lot LOT-1 is for MUL100; POR100 is not its destination.',
+          });
+          await expect(
+            service.recordMating(mating(), 'tenant-1'),
+          ).rejects.toThrow(
+            'Semen lot LOT-1 is for MUL100; POR100 is not its destination.',
+          );
           expect(semenLots.issueDoses).not.toHaveBeenCalled();
           expect(insertedRows()).toHaveLength(0);
         });
 
         it('lets it through with a warning when the line only warns', async () => {
-          destination.check.mockResolvedValue({ verdict: 'WARN', message: 'Semen lot LOT-1 is for MUL100; POR100 is not its destination.' });
+          destination.check.mockResolvedValue({
+            verdict: 'WARN',
+            message:
+              'Semen lot LOT-1 is for MUL100; POR100 is not its destination.',
+          });
           const out: any = await service.recordMating(mating(), 'tenant-1');
-          expect(out.warnings).toEqual(['Semen lot LOT-1 is for MUL100; POR100 is not its destination.']);
+          expect(out.warnings).toEqual([
+            'Semen lot LOT-1 is for MUL100; POR100 is not its destination.',
+          ]);
           expect(semenLots.issueDoses).toHaveBeenCalled();
         });
 
@@ -1764,51 +1889,112 @@ describe('BreedingService', () => {
       // A collection carries out a plan (plan 2026-11-02, Phase 4).
       describe('against a collection plan', () => {
         const PLAN = '11111111-1111-4111-8111-111111111111';
-        const result = (boarId: string, over: object = {}) => ({ boar_animal_id: boarId, doses: 40, ...over });
+        const result = (boarId: string, over: object = {}) => ({
+          boar_animal_id: boarId,
+          doses: 40,
+          ...over,
+        });
         const noDoses = (over: object = {}) => {
           const { doses_collected, ...rest } = collection(over);
           return rest as any;
         };
         const rule = (over: object = {}) => ({
-          setup_id: 's', breed_id: null, pooling_allowed: true, min_boars_per_lot: null, max_boars_per_lot: null,
-          reference_required: false, reference_label: null, ...over,
+          setup_id: 's',
+          breed_id: null,
+          pooling_allowed: true,
+          min_boars_per_lot: null,
+          max_boars_per_lot: null,
+          reference_required: false,
+          reference_label: null,
+          ...over,
         });
 
         it('checks every boar tapped (the rejected one too) against the plan, stores the plan on the lot, and marks them collected', async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
           const out: any = await service.recordSemenCollection(
-            noDoses({ plan_id: PLAN, boar_results: [result('boar-1'), result('boar-2', { accepted: false, doses: undefined, reject_reason: 'bad' })] }),
+            noDoses({
+              plan_id: PLAN,
+              boar_results: [
+                result('boar-1'),
+                result('boar-2', {
+                  accepted: false,
+                  doses: undefined,
+                  reject_reason: 'bad',
+                }),
+              ],
+            }),
             'tenant-1',
           );
-          const [tapped, date] = plans.assertCollectable.mock.calls[0].slice(1, 3);
+          const [tapped, date] = plans.assertCollectable.mock.calls[0].slice(
+            1,
+            3,
+          );
           expect(plans.assertCollectable.mock.calls[0][0]).toBe(PLAN);
-          expect(tapped.map((b: any) => b.animal_code)).toEqual(['BOAR-1', 'BOAR-2']);
+          expect(tapped.map((b: any) => b.animal_code)).toEqual([
+            'BOAR-1',
+            'BOAR-2',
+          ]);
           expect(date).toBe('2026-10-09');
           expect(insertedRows()[0].plan_id).toBe(PLAN);
-          expect(plans.markCollected).toHaveBeenCalledWith(PLAN, ['boar-1', 'boar-2'], out.semen_batch_id);
+          expect(plans.markCollected).toHaveBeenCalledWith(
+            PLAN,
+            ['boar-1', 'boar-2'],
+            out.semen_batch_id,
+          );
         });
 
-        it('carries the plan\'s own warnings (a different day) into the collection\'s', async () => {
+        it("carries the plan's own warnings (a different day) into the collection's", async () => {
           rows.set(schema.animalRegister, [boar]);
-          plans.assertCollectable.mockResolvedValue({ plan: { plan_id: PLAN }, warnings: ['Plan CP-1 was for 2026-10-10; this collection is dated 2026-10-09.'] });
-          const out: any = await service.recordSemenCollection(collection({ plan_id: PLAN }), 'tenant-1');
-          expect(out.warnings).toEqual(['Plan CP-1 was for 2026-10-10; this collection is dated 2026-10-09.']);
+          plans.assertCollectable.mockResolvedValue({
+            plan: { plan_id: PLAN },
+            warnings: [
+              'Plan CP-1 was for 2026-10-10; this collection is dated 2026-10-09.',
+            ],
+          });
+          const out: any = await service.recordSemenCollection(
+            collection({ plan_id: PLAN }),
+            'tenant-1',
+          );
+          expect(out.warnings).toEqual([
+            'Plan CP-1 was for 2026-10-10; this collection is dated 2026-10-09.',
+          ]);
         });
 
         it('records nothing when the plan refuses the boars', async () => {
           rows.set(schema.animalRegister, [boar]);
-          plans.assertCollectable.mockRejectedValue(new BadRequestException('BOAR-1 is not a boar still to be collected in plan CP-1.'));
-          await expect(service.recordSemenCollection(collection({ plan_id: PLAN }), 'tenant-1')).rejects.toThrow('not a boar still to be collected');
+          plans.assertCollectable.mockRejectedValue(
+            new BadRequestException(
+              'BOAR-1 is not a boar still to be collected in plan CP-1.',
+            ),
+          );
+          await expect(
+            service.recordSemenCollection(
+              collection({ plan_id: PLAN }),
+              'tenant-1',
+            ),
+          ).rejects.toThrow('not a boar still to be collected');
           expect(insertedRows()).toHaveLength(0);
           expect(plans.markCollected).not.toHaveBeenCalled();
         });
 
         it('needs a plan on a line that asks for an outside reference, naming the reference', async () => {
           rows.set(schema.animalRegister, [boar]);
-          lineSetups.findEffective.mockResolvedValue(rule({ reference_required: true, reference_label: 'Breeding Web reference' }));
-          await expect(service.recordSemenCollection(collection(), 'tenant-1')).rejects.toThrow('A Breeding Web reference is required for this line: record the collection against a plan that carries it.');
+          lineSetups.findEffective.mockResolvedValue(
+            rule({
+              reference_required: true,
+              reference_label: 'Breeding Web reference',
+            }),
+          );
+          await expect(
+            service.recordSemenCollection(collection(), 'tenant-1'),
+          ).rejects.toThrow(
+            'A Breeding Web reference is required for this line: record the collection against a plan that carries it.',
+          );
           expect(insertedRows()).toHaveLength(0);
-          await service.recordSemenCollection(collection({ plan_id: PLAN }), 'tenant-1');
+          await service.recordSemenCollection(
+            collection({ plan_id: PLAN }),
+            'tenant-1',
+          );
           expect(insertedRows().length).toBeGreaterThan(0);
         });
 
@@ -1836,14 +2022,17 @@ describe('BreedingService', () => {
           return rest as any;
         };
 
-        it('derives the lot\'s doses and volume from the accepted boars, and stores one result per boar', async () => {
+        it("derives the lot's doses and volume from the accepted boars, and stores one result per boar", async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
           const out: any = await service.recordSemenCollection(
             noDoses({
               pool_boar_animal_ids: ['boar-2'],
               feed_cost_period: 80,
               overhead_cost_period: 20,
-              boar_results: [result('boar-1', { doses: 40, volume_ml: 200.5 }), result('boar-2', { doses: 30, volume_ml: 150.25 })],
+              boar_results: [
+                result('boar-1', { doses: 40, volume_ml: 200.5 }),
+                result('boar-2', { doses: 30, volume_ml: 150.25 }),
+              ],
             }),
             'tenant-1',
           );
@@ -1854,28 +2043,58 @@ describe('BreedingService', () => {
           expect(lot.doses_collected).toBe('70');
           expect(contributors).toHaveLength(2);
           expect(results).toEqual([
-            expect.objectContaining({ semen_batch_id: lot.semen_batch_id, boar_animal_id: 'boar-1', doses: 40, volume_ml: '200.5', morphology_pct: '86', accepted: true, sort_order: 0 }),
-            expect.objectContaining({ boar_animal_id: 'boar-2', doses: 30, volume_ml: '150.25', sort_order: 1 }),
+            expect.objectContaining({
+              semen_batch_id: lot.semen_batch_id,
+              boar_animal_id: 'boar-1',
+              doses: 40,
+              volume_ml: '200.5',
+              morphology_pct: '86',
+              accepted: true,
+              sort_order: 0,
+            }),
+            expect.objectContaining({
+              boar_animal_id: 'boar-2',
+              doses: 30,
+              volume_ml: '150.25',
+              sort_order: 1,
+            }),
           ]);
         });
 
         it('needs no lot doses when results are given, and refuses lot doses that disagree with them', async () => {
           rows.set(schema.animalRegister, [boar]);
           await expect(
-            service.recordSemenCollection(collection({ doses_collected: 99, boar_results: [result('boar-1')] }), 'tenant-1'),
+            service.recordSemenCollection(
+              collection({
+                doses_collected: 99,
+                boar_results: [result('boar-1')],
+              }),
+              'tenant-1',
+            ),
           ).rejects.toThrow("The boars' doses add up to 40, not 99.");
-          await expect(service.recordSemenCollection(noDoses(), 'tenant-1')).rejects.toThrow('Doses collected is required.');
+          await expect(
+            service.recordSemenCollection(noDoses(), 'tenant-1'),
+          ).rejects.toThrow('Doses collected is required.');
           expect(insertedRows()).toHaveLength(0);
         });
 
         it('refuses a lot boar with no result, and accepted doses that are not whole', async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
           await expect(
-            service.recordSemenCollection(noDoses({ pool_boar_animal_ids: ['boar-2'], boar_results: [result('boar-1')] }), 'tenant-1'),
+            service.recordSemenCollection(
+              noDoses({
+                pool_boar_animal_ids: ['boar-2'],
+                boar_results: [result('boar-1')],
+              }),
+              'tenant-1',
+            ),
           ).rejects.toThrow('BOAR-2 is in the lot but has no result.');
           rows.set(schema.animalRegister, [boar]);
           await expect(
-            service.recordSemenCollection(noDoses({ boar_results: [result('boar-1', { doses: 10.5 })] }), 'tenant-1'),
+            service.recordSemenCollection(
+              noDoses({ boar_results: [result('boar-1', { doses: 10.5 })] }),
+              'tenant-1',
+            ),
           ).rejects.toThrow('doses must be a whole number');
           expect(insertedRows()).toHaveLength(0);
         });
@@ -1885,7 +2104,14 @@ describe('BreedingService', () => {
           const out: any = await service.recordSemenCollection(
             noDoses({
               feed_cost_period: 50,
-              boar_results: [result('boar-1'), result('boar-2', { accepted: false, doses: 25, reject_reason: 'discoloured' })],
+              boar_results: [
+                result('boar-1'),
+                result('boar-2', {
+                  accepted: false,
+                  doses: 25,
+                  reject_reason: 'discoloured',
+                }),
+              ],
             }),
             'tenant-1',
           );
@@ -1895,32 +2121,69 @@ describe('BreedingService', () => {
           // the lot and the results: no contributor rows, the lot is a single-boar lot
           expect(rowsOut).toHaveLength(2);
           expect(rowsOut[1]).toEqual([
-            expect.objectContaining({ boar_animal_id: 'boar-1', accepted: true, doses: 40 }),
-            expect.objectContaining({ boar_animal_id: 'boar-2', accepted: false, doses: null, reject_reason: 'discoloured' }),
+            expect.objectContaining({
+              boar_animal_id: 'boar-1',
+              accepted: true,
+              doses: 40,
+            }),
+            expect.objectContaining({
+              boar_animal_id: 'boar-2',
+              accepted: false,
+              doses: null,
+              reject_reason: 'discoloured',
+            }),
           ]);
         });
 
         it('refuses a rejection with no reason, and an accepted result for a boar outside the lot', async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
           await expect(
-            service.recordSemenCollection(noDoses({ boar_results: [result('boar-1'), result('boar-2', { accepted: false })] }), 'tenant-1'),
+            service.recordSemenCollection(
+              noDoses({
+                boar_results: [
+                  result('boar-1'),
+                  result('boar-2', { accepted: false }),
+                ],
+              }),
+              'tenant-1',
+            ),
           ).rejects.toThrow('say why the ejaculate was rejected');
           await expect(
-            service.recordSemenCollection(noDoses({ boar_results: [result('boar-1'), result('boar-2')] }), 'tenant-1'),
-          ).rejects.toThrow("has an accepted result but is not one of the lot's boars");
+            service.recordSemenCollection(
+              noDoses({ boar_results: [result('boar-1'), result('boar-2')] }),
+              'tenant-1',
+            ),
+          ).rejects.toThrow(
+            "has an accepted result but is not one of the lot's boars",
+          );
         });
 
         it('no longer judges rest days or motility: a boar collected the day before with low motility is recorded with no warning', async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
-          rows.set(schema.semenBoarResult, [{ boar: 'boar-2', lot: 'old-lot' }] as any);
-          rows.set(schema.semenBatch, [{ id: 'old-lot', date: '2026-10-08' }] as any);
+          rows.set(schema.semenBoarResult, [
+            { boar: 'boar-2', lot: 'old-lot' },
+          ] as any);
+          rows.set(schema.semenBatch, [
+            { id: 'old-lot', date: '2026-10-08' },
+          ] as any);
           lineSetups.findEffective.mockResolvedValue({
-            setup_id: 's', breed_id: null, pooling_allowed: true, min_boars_per_lot: null, max_boars_per_lot: null,
+            setup_id: 's',
+            breed_id: null,
+            pooling_allowed: true,
+            min_boars_per_lot: null,
+            max_boars_per_lot: null,
           });
           const out: any = await service.recordSemenCollection(
             noDoses({
               feed_cost_period: 0,
-              boar_results: [result('boar-1', { motility_pct: 10 }), result('boar-2', { accepted: false, reject_reason: 'bad', motility_pct: 10 })],
+              boar_results: [
+                result('boar-1', { motility_pct: 10 }),
+                result('boar-2', {
+                  accepted: false,
+                  reject_reason: 'bad',
+                  motility_pct: 10,
+                }),
+              ],
             }),
             'tenant-1',
           );
@@ -1929,9 +2192,18 @@ describe('BreedingService', () => {
 
         it('gives a single-boar lot recorded without results a result of its own, and a pooled one none', async () => {
           rows.set(schema.animalRegister, [boar]);
-          await service.recordSemenCollection(collection({ motility_pct: 80, volume_ml: 120 }), 'tenant-1');
+          await service.recordSemenCollection(
+            collection({ motility_pct: 80, volume_ml: 120 }),
+            'tenant-1',
+          );
           expect(insertedRows()[1]).toEqual([
-            expect.objectContaining({ boar_animal_id: 'boar-1', doses: 40, volume_ml: '120', motility_pct: '80', accepted: true }),
+            expect.objectContaining({
+              boar_animal_id: 'boar-1',
+              doses: 40,
+              volume_ml: '120',
+              motility_pct: '80',
+              accepted: true,
+            }),
           ]);
         });
 
@@ -1939,8 +2211,15 @@ describe('BreedingService', () => {
           rows.set(schema.animalRegister, [boar]);
           rows.set(schema.userMaster, []);
           await expect(
-            service.recordSemenCollection(noDoses({ boar_results: [result('boar-1', { collector_id: 'c-1' })] }), 'tenant-1'),
-          ).rejects.toThrow('Select active users with the Semen Collector role.');
+            service.recordSemenCollection(
+              noDoses({
+                boar_results: [result('boar-1', { collector_id: 'c-1' })],
+              }),
+              'tenant-1',
+            ),
+          ).rejects.toThrow(
+            'Select active users with the Semen Collector role.',
+          );
         });
       });
 
@@ -1957,33 +2236,60 @@ describe('BreedingService', () => {
 
         it('refuses a collection on a day a scheduled line is not collected, and writes nothing', async () => {
           rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-tempo' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ collection_mode: 'SCHEDULED', collection_weekdays: ['SUN', 'SAT'] }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({
+              collection_mode: 'SCHEDULED',
+              collection_weekdays: ['SUN', 'SAT'],
+            }),
+          );
           // 2026-10-09 is a Friday
-          await expect(service.recordSemenCollection(collection({ output_item_id: 'item-1' }), 'tenant-1')).rejects.toThrow(
+          await expect(
+            service.recordSemenCollection(
+              collection({ output_item_id: 'item-1' }),
+              'tenant-1',
+            ),
+          ).rejects.toThrow(
             'This line is collected on Sunday and Saturday; 2026-10-09 is a Friday.',
           );
           expect(semenLots.postCollection).not.toHaveBeenCalled();
           expect(insertedRows()).toHaveLength(0);
         });
 
-        it('records a collection on one of the line\'s days', async () => {
+        it("records a collection on one of the line's days", async () => {
           rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-tempo' }]);
-          lineSetups.findEffective.mockResolvedValue(rule({ collection_mode: 'SCHEDULED', collection_weekdays: ['FRI'] }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({
+              collection_mode: 'SCHEDULED',
+              collection_weekdays: ['FRI'],
+            }),
+          );
           await service.recordSemenCollection(collection(), 'tenant-1');
           expect(insertedRows()).toHaveLength(2);
         });
 
-        it('looks the rules up by the primary boar\'s breed and his company', async () => {
+        it("looks the rules up by the primary boar's breed and his company", async () => {
           rows.set(schema.animalRegister, [{ ...boar, breed_id: 'b-tempo' }]);
           await service.recordSemenCollection(collection(), 'tenant-1');
-          expect(lineSetups.findEffective).toHaveBeenCalledWith('b-tempo', 'tenant-1', 'co-1');
+          expect(lineSetups.findEffective).toHaveBeenCalledWith(
+            'b-tempo',
+            'tenant-1',
+            'co-1',
+          );
         });
 
         it('refuses a pooled lot on a line that is never pooled, and posts nothing', async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
-          lineSetups.findEffective.mockResolvedValue(rule({ pooling_allowed: false }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ pooling_allowed: false }),
+          );
           await expect(
-            service.recordSemenCollection(collection({ output_item_id: 'item-1', pool_boar_animal_ids: ['boar-2'] }), 'tenant-1'),
+            service.recordSemenCollection(
+              collection({
+                output_item_id: 'item-1',
+                pool_boar_animal_ids: ['boar-2'],
+              }),
+              'tenant-1',
+            ),
           ).rejects.toThrow('This line is never pooled');
           expect(semenLots.postCollection).not.toHaveBeenCalled();
           expect(insertedRows()).toHaveLength(0);
@@ -1991,16 +2297,26 @@ describe('BreedingService', () => {
 
         it('refuses more boars than the line allows in a lot', async () => {
           rows.set(schema.animalRegister, [boar, boar2]);
-          lineSetups.findEffective.mockResolvedValue(rule({ max_boars_per_lot: 1 }));
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ max_boars_per_lot: 1 }),
+          );
           await expect(
-            service.recordSemenCollection(collection({ pool_boar_animal_ids: ['boar-2'] }), 'tenant-1'),
+            service.recordSemenCollection(
+              collection({ pool_boar_animal_ids: ['boar-2'] }),
+              'tenant-1',
+            ),
           ).rejects.toThrow('at most 1 boar in a lot; 2 were chosen');
         });
 
         it('lets a single boar through on a line that is never pooled', async () => {
           rows.set(schema.animalRegister, [boar]);
-          lineSetups.findEffective.mockResolvedValue(rule({ pooling_allowed: false, max_boars_per_lot: 1 }));
-          const result: any = await service.recordSemenCollection(collection(), 'tenant-1');
+          lineSetups.findEffective.mockResolvedValue(
+            rule({ pooling_allowed: false, max_boars_per_lot: 1 }),
+          );
+          const result: any = await service.recordSemenCollection(
+            collection(),
+            'tenant-1',
+          );
           expect(result.warnings).toEqual([]);
           expect(insertedRows()).toHaveLength(2);
         });
@@ -2779,10 +3095,17 @@ describe('BreedingService', () => {
       // TDD row 12: a Total Born that is not born alive + born dead + mummified is refused.
       await expect(
         service.recordFarrowing(
-          farrow({ piglets_born_live: 10, piglets_stillborn: 1, piglets_mummified: 1, piglets_total_born: 13 }),
+          farrow({
+            piglets_born_live: 10,
+            piglets_stillborn: 1,
+            piglets_mummified: 1,
+            piglets_total_born: 13,
+          }),
           'tenant-1',
         ),
-      ).rejects.toThrow('must equal born alive 10 + born dead 1 + mummified 1 = 12');
+      ).rejects.toThrow(
+        'must equal born alive 10 + born dead 1 + mummified 1 = 12',
+      );
       await expect(
         service.recordFarrowing(
           farrow({ piglets_born_live: 11.5 }),

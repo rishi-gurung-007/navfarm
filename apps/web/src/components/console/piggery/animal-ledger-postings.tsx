@@ -40,6 +40,12 @@ export function postingLabel(entry: Row): string {
   return `${BIO_DOCUMENT_LABEL[entry.document_type] ?? entry.document_type} · ${formatTransactionType(entry.transaction_type)}`;
 }
 
+/** A posting's parity as it reads on screen and in the file: P0 (the gilt), P1, ...; blank for a male. */
+export const parityText = (entry: Row): string =>
+  entry.parity_number === null || entry.parity_number === undefined
+    ? ''
+    : `P${entry.parity_number}`;
+
 const amountOf = (entry: Row): number =>
   Number(entry.cost_amount ?? (entry.computed_cost || entry.amount) ?? 0) || 0;
 const PAGE_SIZES = [10, 25, 50];
@@ -61,6 +67,7 @@ export function AnimalLedgerPostings({
 }) {
   const [open, setOpen] = useState(true);
   const [kind, setKind] = useState<string>('ALL');
+  const [parity, setParity] = useState<string>('ALL');
   const [newestFirst, setNewestFirst] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -75,6 +82,22 @@ export function AnimalLedgerPostings({
       );
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [entries]);
+
+  // Her parities, in order, each with how many postings fall in it. None for a male.
+  const parities = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const entry of entries)
+      if (entry.parity_number !== null && entry.parity_number !== undefined)
+        counts.set(
+          Number(entry.parity_number),
+          (counts.get(Number(entry.parity_number)) ?? 0) + 1,
+        );
+    return [...counts.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([n, count]) => [`P${n}`, count] as [string, number]);
+  }, [entries]);
+  const hasParity = parities.length > 0;
+  const hasStage = entries.some((entry) => entry.stage_name);
 
   // Her net is what is in her book value; the feed and overhead charged to expense are posted on her too, but add nothing to it.
   const net = useMemo(
@@ -104,10 +127,11 @@ export function AnimalLedgerPostings({
   );
 
   const shown = useMemo(() => {
-    const filtered =
-      kind === 'ALL'
-        ? entries
-        : entries.filter((entry) => postingLabel(entry) === kind);
+    const filtered = entries.filter(
+      (entry) =>
+        (kind === 'ALL' || postingLabel(entry) === kind) &&
+        (parity === 'ALL' || parityText(entry) === parity),
+    );
     // Date, then entry number where the rows carry one, so postings of one day keep the order they were made in.
     const sorted = [...filtered].sort(
       (a, b) =>
@@ -115,11 +139,15 @@ export function AnimalLedgerPostings({
         Number(a.entry_no ?? 0) - Number(b.entry_no ?? 0),
     );
     return newestFirst ? sorted.reverse() : sorted;
-  }, [entries, kind, newestFirst]);
+  }, [entries, kind, parity, newestFirst]);
 
   const pageRows = shown.slice((page - 1) * pageSize, page * pageSize);
   const pickKind = (next: string) => {
     setKind(next);
+    setPage(1);
+  };
+  const pickParity = (next: string) => {
+    setParity(next);
     setPage(1);
   };
   // Every posting, whatever the filter or page, in the order on screen.
@@ -253,12 +281,53 @@ export function AnimalLedgerPostings({
                 </div>
               </div>
 
+              {hasParity && (
+                <div
+                  className="mb-3 flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="Filter postings by parity"
+                >
+                  <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    Parity
+                  </span>
+                  {[
+                    ['ALL', entries.length] as [string, number],
+                    ...parities,
+                  ].map(([label, count]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => pickParity(label)}
+                      aria-pressed={parity === label}
+                      title={
+                        label === 'P0'
+                          ? 'P0: the gilt, from her registration to the day before her first service'
+                          : label === 'ALL'
+                            ? undefined
+                            : `${label}: from the day after the previous weaning to this parity's weaning day`
+                      }
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        parity === label
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]'
+                          : 'border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-raised)]'
+                      }`}
+                    >
+                      {label === 'ALL' ? 'All' : label}{' '}
+                      <span className="font-mono opacity-70">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border)]">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--border)] text-[10px] uppercase font-bold text-[var(--text-muted)] bg-[var(--surface-raised)]">
                       <th className="px-3 py-2">Posting Date</th>
-                      <th className="px-3 py-2">Entry Type</th>
+                      {hasParity && <th className="px-3 py-2">Parity</th>}
+                      {hasStage && <th className="px-3 py-2">Stage</th>}
+                      {/* What the posting was (Acquisition, Consumption, Amortization, ...): the transaction type, as the inventory ledger calls it. */}
+                      <th className="px-3 py-2">Transaction Type</th>
                       <th className="px-3 py-2 text-right">Unit Cost</th>
                       <th className="px-3 py-2 text-right">Quantity</th>
                       <th className="px-3 py-2 text-right">Amount</th>
@@ -277,6 +346,16 @@ export function AnimalLedgerPostings({
                           <td className="px-3 py-2 font-mono text-[var(--text-primary)]">
                             {format.date(entry.posting_date)}
                           </td>
+                          {hasParity && (
+                            <td className="px-3 py-2 font-mono font-semibold text-[var(--text-primary)]">
+                              {parityText(entry) || '—'}
+                            </td>
+                          )}
+                          {hasStage && (
+                            <td className="px-3 py-2 text-[var(--text-secondary)] whitespace-nowrap">
+                              {entry.stage_name || '—'}
+                            </td>
+                          )}
                           <td className="px-3 py-2 font-semibold text-[var(--text-primary)]">
                             {/* The pair of types and the document are the hover text. */}
                             <span
@@ -288,7 +367,7 @@ export function AnimalLedgerPostings({
                             >
                               {postingLabel(entry)}
                             </span>
-                            {entry.expensed && entry.item_name && (
+                            {entry.item_name && (
                               <span className="block text-[10px] font-normal text-[var(--text-muted)]">
                                 {entry.item_name}
                               </span>

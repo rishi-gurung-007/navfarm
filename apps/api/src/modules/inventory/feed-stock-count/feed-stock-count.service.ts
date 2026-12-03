@@ -1549,7 +1549,7 @@ export class FeedStockCountService implements OnModuleInit {
           status: 'POSTED',
           stock_adjustment_id: created[0] ?? null,
           posted_by: posterId,
-          posted_at: postedAt,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           updated_by: posterId,
           updated_at: postedAt,
         })

@@ -165,7 +165,12 @@ const defaultEntryValue = (line: Row) => {
   // a stage's drafts would have recorded an output of the standard for every animal (a 1-piglet farrowing per sow).
   if (line.line_type === 'OUTPUT') return '';
   // A KPI's Expected is its target; the Actual is what was measured, so it starts at none rather than at the target.
-  if (line.line_type === 'DESCRIPTIVE' && line.kpi_metric && !isTextCapture(line)) return '0';
+  if (
+    line.line_type === 'DESCRIPTIVE' &&
+    line.kpi_metric &&
+    !isTextCapture(line)
+  )
+    return '0';
   if (!isTextCapture(line) && line.expected_qty != null) {
     return String(line.expected_qty);
   }
@@ -252,13 +257,27 @@ export default function OperationalBatchDataEntry() {
     enabled: !!companyIdForBatches,
   });
   useEffect(() => {
-    if (!allStatuses && pagedBatches.ready && !pagedBatches.searching && pagedBatches.options.length === 0 && !pagedBatches.error)
+    if (
+      !allStatuses &&
+      pagedBatches.ready &&
+      !pagedBatches.searching &&
+      pagedBatches.options.length === 0 &&
+      !pagedBatches.error
+    )
       setAllStatuses(true);
-  }, [allStatuses, pagedBatches.ready, pagedBatches.searching, pagedBatches.options.length, pagedBatches.error]);
+  }, [
+    allStatuses,
+    pagedBatches.ready,
+    pagedBatches.searching,
+    pagedBatches.options.length,
+    pagedBatches.error,
+  ]);
   // A link may name any batch: past the loaded pages, or no longer active.
   const link = useLinkedBatch(searchParams.get('batchId'), companyIdForBatches);
   // Stage, counts and mortality read back from the batch on screen, laid over its list row.
-  const [batchPatches, setBatchPatches] = useState<Record<string, Partial<BatchMeta>>>({});
+  const [batchPatches, setBatchPatches] = useState<
+    Record<string, Partial<BatchMeta>>
+  >({});
   const batchesLoading = !!companyIdForBatches && !pagedBatches.ready;
   const batchesError = !companyIdForBatches
     ? 'No active company. Please select a company workspace first.'
@@ -329,39 +348,36 @@ export default function OperationalBatchDataEntry() {
     const breedNameById = new Map<string, string>(
       breeds.map((br: any) => [br.breed_id, br.breed_name]),
     );
-      const toMeta = (b: any): BatchMeta => {
-          const st = resolvePiggeryStage(b);
-          return {
-            id: b.batch_id,
-            parentBatchId: b.parent_batch_id ?? null,
-            code: b.batch_no,
-            name: b.remarks || b.batch_no,
-            breed:
-              b.breed_name ||
-              breedNameById.get(b.breed_id) ||
-              b.breed_code ||
-              NA,
-            type: b.lob_name || b.nob_name || 'Piggery Production Batch',
-            startDate: b.start_date || '',
-            currentStage: st.name,
-            currentStageCode: b.current_stage_code ?? null,
-            currentStageId: st.id,
-            stageDay: st.day,
-            stageTotalDays: st.totalDays,
-            stageDates: b.start_date
-              ? `${formatDate(b.start_date)} – ${b.expected_end_date || 'ongoing'}`
-              : '',
-            assignedCount: Number(b.opening_quantity) || 0,
-            currentCount:
-              Number(b.closing_quantity ?? b.opening_quantity ?? 0) || 0,
-            closingKept: b.closing_quantity != null,
-            mortalityCount: 0,
-            transferredCount: 0,
-            lobId: b.lob_id ?? null,
-            breedId: b.breed_id ?? null,
-            trackingMode: b.tracking_mode || 'BATCH_WISE',
-          };
-        };
+    const toMeta = (b: any): BatchMeta => {
+      const st = resolvePiggeryStage(b);
+      return {
+        id: b.batch_id,
+        parentBatchId: b.parent_batch_id ?? null,
+        code: b.batch_no,
+        name: b.remarks || b.batch_no,
+        breed:
+          b.breed_name || breedNameById.get(b.breed_id) || b.breed_code || NA,
+        type: b.lob_name || b.nob_name || 'Piggery Production Batch',
+        startDate: b.start_date || '',
+        currentStage: st.name,
+        currentStageCode: b.current_stage_code ?? null,
+        currentStageId: st.id,
+        stageDay: st.day,
+        stageTotalDays: st.totalDays,
+        stageDates: b.start_date
+          ? `${formatDate(b.start_date)} – ${b.expected_end_date || 'ongoing'}`
+          : '',
+        assignedCount: Number(b.opening_quantity) || 0,
+        currentCount:
+          Number(b.closing_quantity ?? b.opening_quantity ?? 0) || 0,
+        closingKept: b.closing_quantity != null,
+        mortalityCount: 0,
+        transferredCount: 0,
+        lobId: b.lob_id ?? null,
+        breedId: b.breed_id ?? null,
+        trackingMode: b.tracking_mode || 'BATCH_WISE',
+      };
+    };
     return withPicked(pagedBatches.options, link.row, 'batch_id').map(
       (b: any) => ({ ...toMeta(b), ...batchPatches[b.batch_id] }),
     );
@@ -378,7 +394,10 @@ export default function OperationalBatchDataEntry() {
   }, [selectedBatchId, link.held, linkedId, batches]);
 
   const currentBatch = useMemo(
-    () => (link.held ? undefined : batches.find((b) => b.id === selectedBatchId) || batches[0]),
+    () =>
+      link.held
+        ? undefined
+        : batches.find((b) => b.id === selectedBatchId) || batches[0],
     [batches, selectedBatchId, link.held],
   );
   const schedulerPrompt = useSystemSchedulerPrompt();
@@ -961,8 +980,16 @@ export default function OperationalBatchDataEntry() {
         const npd = schedData?.next_pending_date || '';
         if (npd) {
           setNextPendingDate(npd);
-          if (!userPickedDateRef.current && selectedDate !== npd && !autoAdvancedDatesRef.current.has(`${selectedBatchId}|${npd}`)) {
+          if (
+            !userPickedDateRef.current &&
+            selectedDate !== npd &&
+            !autoAdvancedDatesRef.current.has(`${selectedBatchId}|${npd}`)
+          ) {
+            // Go straight to the pending date and stop: this response is for the wrong day, and the date change
+            // reloads. Carrying on let the "day is locked, go to the day after" rules below override this with +1 day,
+            // walking a switched-to batch forward one reload at a time (119 of them for a long-posted batch).
             setSelectedDate(npd);
+            return;
           }
         }
 
@@ -1081,15 +1108,21 @@ export default function OperationalBatchDataEntry() {
           // backwards. Keep whatever stage they had selected; only fall back
           // if that stage genuinely isn't part of this date at all.
           // Only a stage the strip shows can stay selected: one with animals on this date or now.
-          const onStrip = new Set(dataEntryStrip(progress).map((x) => x.stage.stage_id));
-          const firstOnStrip = progress.find((p: Row) => onStrip.has(p.stage_id))?.stage_id;
+          const onStrip = new Set(
+            dataEntryStrip(progress).map((x) => x.stage.stage_id),
+          );
+          const firstOnStrip = progress.find((p: Row) =>
+            onStrip.has(p.stage_id),
+          )?.stage_id;
           setSelectedStageId((prev) => {
             const prevStage =
               prev && onStrip.has(prev)
                 ? stages.find((s) => s.stage_id === prev)
                 : undefined;
             if (userPickedDateRef.current)
-              return prevStage ? prev : firstOnStrip || stages[0]?.stage_id || null;
+              return prevStage
+                ? prev
+                : firstOnStrip || stages[0]?.stage_id || null;
             if (prevStage && prevStage.lock_status !== 'LOCKED') return prev;
             const nextOpen = progress.find(
               (p: Row) =>
@@ -1119,7 +1152,9 @@ export default function OperationalBatchDataEntry() {
               .toISOString()
               .slice(0, 10);
 
-            autoAdvancedDatesRef.current.add(`${selectedBatchId}|${selectedDate}`);
+            autoAdvancedDatesRef.current.add(
+              `${selectedBatchId}|${selectedDate}`,
+            );
             setSelectedDate(dayAfter);
             setDataEntryValues(values);
             setDataEntryLoading(false);
@@ -1166,7 +1201,9 @@ export default function OperationalBatchDataEntry() {
               .slice(0, 10);
 
             if (!userPickedDateRef.current) {
-              autoAdvancedDatesRef.current.add(`${selectedBatchId}|${selectedDate}`);
+              autoAdvancedDatesRef.current.add(
+                `${selectedBatchId}|${selectedDate}`,
+              );
               setSelectedDate(dayAfter);
               setDataEntryValues(values);
               setDataEntryLoading(false);
@@ -2703,7 +2740,9 @@ export default function OperationalBatchDataEntry() {
                 <div className="whitespace-nowrap">
                   <span style={S.muted}>{t('bdeStartDate')} </span>
                   <span className="font-semibold" style={S.primary}>
-                    {currentBatch?.startDate ? formatDate(currentBatch?.startDate) : NA}
+                    {currentBatch?.startDate
+                      ? formatDate(currentBatch?.startDate)
+                      : NA}
                   </span>
                 </div>
                 <div className="whitespace-nowrap">
@@ -2771,28 +2810,35 @@ export default function OperationalBatchDataEntry() {
                   ? `${currentBatch.transferredInCount} in`
                   : undefined,
               },
-            ].map((kpi: { label: string; value: number; color: string; sub?: string }) => (
-              <div
-                key={kpi.label}
-                className="flex min-w-[82px] flex-col items-center justify-center gap-0.5 px-4 py-2.5"
-                style={{ backgroundColor: 'var(--surface-raised)' }}
-              >
-                <p
-                  className="text-[10px] uppercase font-bold tracking-wide"
-                  style={S.muted}
+            ].map(
+              (kpi: {
+                label: string;
+                value: number;
+                color: string;
+                sub?: string;
+              }) => (
+                <div
+                  key={kpi.label}
+                  className="flex min-w-[82px] flex-col items-center justify-center gap-0.5 px-4 py-2.5"
+                  style={{ backgroundColor: 'var(--surface-raised)' }}
                 >
-                  {kpi.label}
-                </p>
-                <p className="text-lg font-bold" style={{ color: kpi.color }}>
-                  {kpi.value}
-                </p>
-                {kpi.sub && (
-                  <p className="text-[10px]" style={S.muted}>
-                    {kpi.sub}
+                  <p
+                    className="text-[10px] uppercase font-bold tracking-wide"
+                    style={S.muted}
+                  >
+                    {kpi.label}
                   </p>
-                )}
-              </div>
-            ))}
+                  <p className="text-lg font-bold" style={{ color: kpi.color }}>
+                    {kpi.value}
+                  </p>
+                  {kpi.sub && (
+                    <p className="text-[10px]" style={S.muted}>
+                      {kpi.sub}
+                    </p>
+                  )}
+                </div>
+              ),
+            )}
           </div>
         </div>
       </div>
@@ -2849,7 +2895,9 @@ export default function OperationalBatchDataEntry() {
                   {t('bdeStartDate')}
                 </p>
                 <p className="font-semibold text-[var(--text-primary)]">
-                  {currentBatch?.startDate ? formatDate(currentBatch?.startDate) : NA}
+                  {currentBatch?.startDate
+                    ? formatDate(currentBatch?.startDate)
+                    : NA}
                 </p>
               </div>
               <div>
@@ -3185,8 +3233,8 @@ export default function OperationalBatchDataEntry() {
                 selectedDate !== nextPendingDate && (
                   <div className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 px-3 py-1 rounded-[var(--radius-sm)] text-xs h-8">
                     <span>
-                      Viewing Past Date: <strong>{formatDate(selectedDate)}</strong>{' '}
-                      (Read-only)
+                      Viewing Past Date:{' '}
+                      <strong>{formatDate(selectedDate)}</strong> (Read-only)
                     </span>
                     <button
                       type="button"
@@ -3196,7 +3244,8 @@ export default function OperationalBatchDataEntry() {
                       }}
                       className="font-bold underline ml-1 hover:text-amber-900 dark:hover:text-amber-200 cursor-pointer"
                     >
-                      Return to Next Pending Date ({formatDate(nextPendingDate)})
+                      Return to Next Pending Date ({formatDate(nextPendingDate)}
+                      )
                     </button>
                   </div>
                 )}
@@ -3468,8 +3517,8 @@ export default function OperationalBatchDataEntry() {
                 {lockInfo.lockedAt
                   ? ` (${String(lockInfo.lockedAt).slice(0, 16).replace('T', ' ')})`
                   : ''}
-                . Fields below are read-only. Pick a different date to enter
-                new data.
+                . Fields below are read-only. Pick a different date to enter new
+                data.
               </span>
             </div>
           )}
@@ -3488,8 +3537,8 @@ export default function OperationalBatchDataEntry() {
                 style={{ color: '#d97706' }}
               />
               <span>
-                Cannot post data entry for future date ({formatDate(selectedDate)}). Today
-                is {todayStr}.
+                Cannot post data entry for future date (
+                {formatDate(selectedDate)}). Today is {todayStr}.
               </span>
             </div>
           )}
@@ -3690,9 +3739,9 @@ export default function OperationalBatchDataEntry() {
                             >
                               Reopening reverses what this day posted. Stock is
                               returned and cost and journals are reversed. It
-                              also puts the entries back to drafts so you can correct
-                              and post again. Transfers and recorded deaths stay
-                              posted.
+                              also puts the entries back to drafts so you can
+                              correct and post again. Transfers and recorded
+                              deaths stay posted.
                             </p>
                             <div className="w-full sm:w-72">
                               <ReasonSelect
@@ -3817,8 +3866,9 @@ export default function OperationalBatchDataEntry() {
                                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
                                   <span style={S.primary}>
                                     All {stageAnimals.length} animals in this
-                                    stage are already posted for {formatDate(selectedDate)}.
-                                    Data entry is locked.
+                                    stage are already posted for{' '}
+                                    {formatDate(selectedDate)}. Data entry is
+                                    locked.
                                   </span>
                                 </div>
                                 <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
@@ -3892,8 +3942,9 @@ export default function OperationalBatchDataEntry() {
                                   <span style={S.primary}>
                                     Data entry for{' '}
                                     <strong>{animal.animal_code}</strong> has
-                                    already been posted on {formatDate(selectedDate)}.
-                                    Fields are read-only.
+                                    already been posted on{' '}
+                                    {formatDate(selectedDate)}. Fields are
+                                    read-only.
                                   </span>
                                 </div>
                                 <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">
@@ -4154,7 +4205,9 @@ export default function OperationalBatchDataEntry() {
                 ? `${animalListJoinedLater[0].animal_code} joined this batch after ${formatDate(selectedDate)}`
                 : `${animalListJoinedLater.length} animals (${animalListJoinedLater
                     .map((a) => a.animal_code)
-                    .join(', ')}) joined this batch after ${formatDate(selectedDate)}`}
+                    .join(
+                      ', ',
+                    )}) joined this batch after ${formatDate(selectedDate)}`}
               {animalListJoinedLater.length === 1 ? ' and is' : ' and are'} not
               part of the entry for this date.
             </p>

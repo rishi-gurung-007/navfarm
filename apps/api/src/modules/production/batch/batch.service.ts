@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { withTenantTransaction } from '../../../common/tenant-transaction';
 import {
+  BIO_DOCUMENT_TYPES,
   bioCodes,
   bioEventCondition,
 } from '../../inventory/bio-asset-ledger/bio-asset-ledger.types';
@@ -43,6 +44,7 @@ import { nextPendingEntryDate } from './next-pending-entry-date';
 import { assertDayNotCosted } from '../../finance/bio-costing/bio-costing-data-entry';
 import {
   herdCarryingAccount,
+  herdClassAccount,
   lotWipAccount,
   pigletLotAccount,
 } from './herd-account';
@@ -2693,23 +2695,7 @@ export class BatchService {
   private async batchClassAccount(
     batchId: string,
   ): Promise<string | undefined> {
-    const rows = await this.db
-      .select({ animal_id: schema.animalRegister.animal_id })
-      .from(schema.animalRegister)
-      .where(
-        and(
-          eq(schema.animalRegister.current_batch_id, batchId),
-          eq(schema.animalRegister.is_active, true),
-        ),
-      );
-    if (!rows.length) return undefined;
-    const accounts = await this.glPostingService.animalAssetAccountIds(
-      rows.map((r) => r.animal_id),
-    );
-    const distinct = new Set(rows.map((r) => accounts.get(r.animal_id) ?? ''));
-    return distinct.size === 1 && !distinct.has('')
-      ? [...distinct][0]
-      : undefined;
+    return herdClassAccount(this.db, this.glPostingService, batchId);
   }
 
   /**
@@ -7676,6 +7662,51 @@ export class BatchService {
     return this.findOne(id);
   }
 
+  /**
+   * A herd as it stood at the end of `day`: today's head and carrying value less what was posted to it after that day, and the date of the latest
+   * fair value posted to it after that day, if any. A fair value, an amortisation charge and the maturity marker carry the head as a label, not a
+   * movement, so they move the value only.
+   */
+  async herdStandingAt(
+    batchId: string,
+    day: string,
+    state: {
+      current_quantity: string | number | null;
+      nca_book_value: string | number | null;
+    },
+  ): Promise<{
+    head: number;
+    carrying_value: number;
+    later_fair_value: string | null;
+  }> {
+    const L = schema.bioAssetLedger;
+    const D = BIO_DOCUMENT_TYPES;
+    const labelOnly = sql.join(
+      [D.BATCH_FAIR_VALUE, D.BATCH_AMORTIZATION, D.BATCH_MATURITY].map(
+        (d) => sql`${d}`,
+      ),
+      sql`, `,
+    );
+    const [after] = await this.db
+      .select({
+        head: sql<string>`COALESCE(SUM(CASE WHEN ${L.document_type} IN (${labelOnly}) THEN 0 ELSE ${L.quantity} END), 0)`,
+        value: sql<string>`COALESCE(SUM(${L.cost_amount}), 0)`,
+        later: sql<
+          string | null
+        >`DATE_FORMAT(MAX(CASE WHEN ${L.document_type} = ${D.BATCH_FAIR_VALUE} THEN ${L.posting_date} END), '%Y-%m-%d')`,
+      })
+      .from(L)
+      .where(and(eq(L.batch_id, batchId), gt(L.posting_date, day)));
+    const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+    return {
+      head: r4(Number(state.current_quantity ?? 0) - Number(after?.head ?? 0)),
+      carrying_value: r4(
+        Number(state.nca_book_value ?? 0) - Number(after?.value ?? 0),
+      ),
+      later_fair_value: after?.later ? String(after.later).slice(0, 10) : null,
+    };
+  }
+
   /** Revalues the herd to a new fair value per unit — gain posts normally, loss reverses (mirrors Phase 7's variance direction). */
   async recordFairValue(
     id: string,
@@ -7702,10 +7733,22 @@ export class BatchService {
     }
     const postingDay = dto.posting_date.slice(0, 10);
     await this.assertBioPeriodOpen(batch, postingDay, tenantId);
-    const currentPerUnit = Number(bioState.nca_book_value) / currentQty;
+    // Measured on the herd as it stood on the posting date. A month valued a few days late used to take today's head and carrying value, which
+    // hold the next month's feed, births and exits.
+    const at = await this.herdStandingAt(id, postingDay, bioState);
+    if (at.later_fair_value) {
+      throw new BadRequestException(
+        `${batch.batch_no} was revalued on ${at.later_fair_value}, after ${postingDay}. A herd is revalued in date order: a valuation posted behind a later one would overwrite it in the carrying value.`,
+      );
+    }
+    if (!(at.head > 0)) {
+      throw new BadRequestException(
+        `No animals were in this herd on ${postingDay}.`,
+      );
+    }
     const gainLoss =
       Math.round(
-        (dto.fair_value_per_unit - currentPerUnit) * currentQty * 1e4,
+        (dto.fair_value_per_unit * at.head - at.carrying_value) * 1e4,
       ) / 1e4;
 
     if (Math.abs(gainLoss) < 0.005) {
@@ -7804,7 +7847,8 @@ export class BatchService {
       batch_no: batch.batch_no,
       posting_date: dto.posting_date,
       stage: bioState.stage,
-      quantity: currentQty.toString(),
+      // The head valued, as of the posting date: the roll-forward reads the valuation back as head x fair value per head.
+      quantity: at.head.toString(),
       cost_amount: gainLoss.toString(),
       cost_amount_each_unit: dto.fair_value_per_unit.toString(),
       costing_method: 'FAIR_VALUE',

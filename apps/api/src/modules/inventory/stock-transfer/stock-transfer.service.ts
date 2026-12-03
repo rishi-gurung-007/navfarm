@@ -111,7 +111,8 @@ import { assertNoBiologicalAssets } from '../../../common/biological-assets';
 import { lotBalances } from '../inventory-ledger/lot-balance';
 
 /** Four places, as the quantity columns store them. */
-const roundQty = (n: number) => Math.round((n + Number.EPSILON) * 10_000) / 10_000;
+const roundQty = (n: number) =>
+  Math.round((n + Number.EPSILON) * 10_000) / 10_000;
 
 const toMysqlTimestamp = (date: Date = new Date()) => {
   return date.toISOString().slice(0, 19).replace('T', ' ');
@@ -152,17 +153,29 @@ export class StockTransferService {
    * this asks one cached question and reads nothing.
    */
   private async assertTripForShipment(
-    transfer: { transfer_id: string; company_id: string | null; trip_id?: string | null },
+    transfer: {
+      transfer_id: string;
+      company_id: string | null;
+      trip_id?: string | null;
+    },
     tenantId: string,
   ): Promise<{ trip_id: string; vehicle_no: string | null } | null> {
     if (!this.logisticsTrips) return null;
     const refusal = 'This transfer needs a planned trip before it can ship.';
     if (!transfer.trip_id) {
-      if (await this.logisticsTrips.tripRequiredToShip(transfer.company_id, tenantId))
+      if (
+        await this.logisticsTrips.tripRequiredToShip(
+          transfer.company_id,
+          tenantId,
+        )
+      )
         throw new BadRequestException(refusal);
       return null;
     }
-    const trip = await this.logisticsTrips.assertTripFor(transfer.transfer_id, tenantId);
+    const trip = await this.logisticsTrips.assertTripFor(
+      transfer.transfer_id,
+      tenantId,
+    );
     if (!trip) throw new BadRequestException(refusal);
     // A trip is attached but is past (or short of) shipping: say which, rather than that there is no trip.
     if (!['PLANNED', 'CONFIRMED', 'IN_TRANSIT'].includes(trip.status))
@@ -194,7 +207,11 @@ export class StockTransferService {
    * a shipment of it is costed from the lot's own receipt, not the item's oldest (D3, 24 Nov 2026; as a mating's issue is,
    * SemenLotService.issueDoses). Any other lot follows the item's costing method (decision of 8 Oct).
    */
-  private async isSemenLot(itemId: string | null, lotNo: string | null | undefined, tenantId: string): Promise<boolean> {
+  private async isSemenLot(
+    itemId: string | null,
+    lotNo: string | null | undefined,
+    tenantId: string,
+  ): Promise<boolean> {
     if (!itemId || !lotNo) return false;
     const [lot] = await this.db
       .select({ id: schema.semenBatch.semen_batch_id })
@@ -211,14 +228,20 @@ export class StockTransferService {
   }
 
   private async qcRequired(itemIds: string[]): Promise<Set<string>> {
-    return this.qcInspections ? this.qcInspections.qcRequiredItemIds([...new Set(itemIds)]) : new Set<string>();
+    return this.qcInspections
+      ? this.qcInspections.qcRequiredItemIds([...new Set(itemIds)])
+      : new Set<string>();
   }
 
   /**
    * Receipts waiting on their QC inspection, shaped like the ledger rows they will become, so a transfer's received and in-transit quantities count
    * them: what has arrived and is being inspected is no longer in transit. Once the inspection is closed its real ledger rows take over.
    */
-  private async pendingQcReceipts(transferNo: string, companyId: string, tenantId: string) {
+  private async pendingQcReceipts(
+    transferNo: string,
+    companyId: string,
+    tenantId: string,
+  ) {
     const rows = await this.db
       .select()
       .from(schema.qcInspection)
@@ -330,11 +353,17 @@ export class StockTransferService {
 
       // A semen lot is only sent where its line's setup says: refused, or warned about, as the setup says.
       const semenWarnings =
-        (await this.semenDestination?.assertTransferAllowed(dto.to_warehouse_id, dto.lines.map((l) => l.lot_no), tenantId)) ?? [];
+        (await this.semenDestination?.assertTransferAllowed(
+          dto.to_warehouse_id,
+          dto.lines.map((l) => l.lot_no),
+          tenantId,
+        )) ?? [];
 
       const created = await this.createRecord(dto, tenantId, userPayload);
       const transfer = await this.findOne(created.transfer_id);
-      return semenWarnings.length ? { ...transfer, warnings: semenWarnings } : transfer;
+      return semenWarnings.length
+        ? { ...transfer, warnings: semenWarnings }
+        : transfer;
     });
   }
 
@@ -647,7 +676,11 @@ export class StockTransferService {
    * A transfer the caller's company holds but whose acting store is on another farm than the active one: says which farm
    * acts on it (the source ships and edits, the destination receives) instead of a bare "not found".
    */
-  private async explainWrongFarm(id: string, tenantId: string, side: 'from' | 'to') {
+  private async explainWrongFarm(
+    id: string,
+    tenantId: string,
+    side: 'from' | 'to',
+  ) {
     const scope = farmScope(this.cls);
     if (!scope.farmId) return;
     const [row] = await this.db
@@ -939,10 +972,15 @@ export class StockTransferService {
   }
 
   /** What receipts against a shipment line that are still waiting on QC have taken out of In Transit. */
-  private async pendingQcAmount(receiptNos: string[], lineId: string): Promise<number> {
+  private async pendingQcAmount(
+    receiptNos: string[],
+    lineId: string,
+  ): Promise<number> {
     if (!receiptNos.length) return 0;
     const [row] = await this.db
-      .select({ amount: sql<string>`COALESCE(SUM(${schema.qcInspection.amount}), 0)` })
+      .select({
+        amount: sql<string>`COALESCE(SUM(${schema.qcInspection.amount}), 0)`,
+      })
       .from(schema.qcInspection)
       .where(
         and(
@@ -1175,7 +1213,14 @@ export class StockTransferService {
     );
     const enrichedLines = this.enrichLinesWithQuantities(
       lines,
-      [...ledgerEntries, ...(await this.pendingQcReceipts(transfer.transfer_no, transfer.company_id, transfer.tenant_id))],
+      [
+        ...ledgerEntries,
+        ...(await this.pendingQcReceipts(
+          transfer.transfer_no,
+          transfer.company_id,
+          transfer.tenant_id,
+        )),
+      ],
       transfer.status,
     );
     const [shipped, received] = await Promise.all([
@@ -1208,7 +1253,10 @@ export class StockTransferService {
         ),
       );
     const place = (pid: string | null) => places.find((p) => p.id === pid);
-    const qcs = await this.receiptQcs([transfer.transfer_no], transfer.tenant_id);
+    const qcs = await this.receiptQcs(
+      [transfer.transfer_no],
+      transfer.tenant_id,
+    );
     return {
       ...transfer,
       qc_inspections: qcs.get(transfer.transfer_no) ?? [],
@@ -1430,15 +1478,28 @@ export class StockTransferService {
     );
     // Both ends by code and name, on the row: the page's own store list holds only the farm in view, so a transfer from another
     // farm (semen sent from the AI Station's farm) would otherwise show its other end as "Not available".
-    const placeIds = [...new Set(rows.flatMap((r: any) => [r.from_warehouse_id, r.to_warehouse_id]).filter(Boolean))] as string[];
+    const placeIds = [
+      ...new Set(
+        rows
+          .flatMap((r: any) => [r.from_warehouse_id, r.to_warehouse_id])
+          .filter(Boolean),
+      ),
+    ] as string[];
     const places = placeIds.length
       ? await this.db
-          .select({ id: schema.locationMaster.location_id, code: schema.locationMaster.location_code, name: schema.locationMaster.location_name })
+          .select({
+            id: schema.locationMaster.location_id,
+            code: schema.locationMaster.location_code,
+            name: schema.locationMaster.location_name,
+          })
           .from(schema.locationMaster)
           .where(inArray(schema.locationMaster.location_id, placeIds))
       : [];
     const place = (id: string | null) => places.find((p) => p.id === id);
-    const qcs = await this.receiptQcs(rows.map((r: any) => r.transfer_no), tenantId);
+    const qcs = await this.receiptQcs(
+      rows.map((r: any) => r.transfer_no),
+      tenantId,
+    );
     return rows.map((r: any) => ({
       ...r,
       qc_inspections: qcs.get(r.transfer_no) ?? [],
@@ -1455,7 +1516,18 @@ export class StockTransferService {
    * What was received is not stock until its inspection accepts it, so the receiver needs to see each one and where it stands.
    */
   private async receiptQcs(transferNos: string[], tenantId: string) {
-    const byTransfer = new Map<string, { inspection_id: string; inspection_no: string; status: string; result: string | null; item_id: string; lot_no: string | null; quantity: string }[]>();
+    const byTransfer = new Map<
+      string,
+      {
+        inspection_id: string;
+        inspection_no: string;
+        status: string;
+        result: string | null;
+        item_id: string;
+        lot_no: string | null;
+        quantity: string;
+      }[]
+    >();
     if (!transferNos.length) return byTransfer;
     const rows = await this.db
       .select({
@@ -1472,7 +1544,10 @@ export class StockTransferService {
       .where(
         and(
           eq(schema.qcInspection.tenant_id, tenantId),
-          inArray(schema.qcInspection.source_doc_type, ['TRANSFER_RECEIPT', 'TRANSFER_EVENT']),
+          inArray(schema.qcInspection.source_doc_type, [
+            'TRANSFER_RECEIPT',
+            'TRANSFER_EVENT',
+          ]),
           inArray(schema.qcInspection.parent_doc_no, transferNos),
         ),
       )
@@ -1780,7 +1855,7 @@ export class StockTransferService {
       updated_at: toMysqlTimestamp(),
     };
     if (status === 'POSTED') {
-      statusUpdate.posted_at = toMysqlTimestamp();
+      statusUpdate.posted_at = sql`CURRENT_TIMESTAMP`; // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
       statusUpdate.posted_by = userPayload?.userId || null;
     }
     const [claim] = await this.db
@@ -1829,8 +1904,17 @@ export class StockTransferService {
       if (dto.lines || dto.to_warehouse_id !== undefined) {
         const lotNos = dto.lines
           ? dto.lines.map((l) => l.lot_no)
-          : (await this.db.select({ lot_no: schema.stockTransferLine.lot_no }).from(schema.stockTransferLine).where(eq(schema.stockTransferLine.transfer_id, id))).map((l) => l.lot_no);
-        await this.semenDestination?.assertTransferAllowed(toWarehouseId, lotNos, tenantId);
+          : (
+              await this.db
+                .select({ lot_no: schema.stockTransferLine.lot_no })
+                .from(schema.stockTransferLine)
+                .where(eq(schema.stockTransferLine.transfer_id, id))
+            ).map((l) => l.lot_no);
+        await this.semenDestination?.assertTransferAllowed(
+          toWarehouseId,
+          lotNos,
+          tenantId,
+        );
       }
 
       const updates: any = {
@@ -2421,7 +2505,10 @@ export class StockTransferService {
       });
       const qcItems = await this.qcRequired(
         dto.lines
-          .map((l) => transfer.lines.find((tl) => tl.line_id === l.line_id)?.item_id)
+          .map(
+            (l) =>
+              transfer.lines.find((tl) => tl.line_id === l.line_id)?.item_id,
+          )
           .filter((id): id is string => !!id),
       );
       let qcSeries: string | null = null;
@@ -2517,7 +2604,10 @@ export class StockTransferService {
                 0,
                 Math.round(
                   (remainingValue -
-                    (await this.pendingQcAmount(prior.receiptNos, line.line_id))) *
+                    (await this.pendingQcAmount(
+                      prior.receiptNos,
+                      line.line_id,
+                    ))) *
                     10000,
                 ) / 10000,
               );
@@ -2657,7 +2747,11 @@ export class StockTransferService {
       );
       // Logistics Phase 2: the receipt that completes the TO means its trip has arrived.
       if (status === 'POSTED' && transfer.trip_id && this.logisticsTrips)
-        await this.logisticsTrips.onArrived(transfer.trip_id, tenantId, userPayload);
+        await this.logisticsTrips.onArrived(
+          transfer.trip_id,
+          tenantId,
+          userPayload,
+        );
 
       await this.auditService.log({
         tenantId,
@@ -3244,7 +3338,7 @@ export class StockTransferService {
           vehicle_no: trip?.vehicle_no || dto.vehicle_no?.trim() || null,
           posting_date: shipmentPostingDate,
           remarks: formattedRemarks,
-          posted_at: toMysqlTimestamp() as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: user?.userId || null,
           updated_by: user?.userId || null,
         })
@@ -3520,7 +3614,8 @@ export class StockTransferService {
         const arrivedQty = item.receivedQty + item.doaQty;
         // QC required: the good quantity is not stock yet. An inspection holds it (it has left transit, so the transfer counts it as received),
         // and its entry is written when the inspection is accepted. Only the DOA part, if any, is written now: it is received and written off at once.
-        const heldForQc = qcItems.has(item.line.item_id) && item.receivedQty > 0;
+        const heldForQc =
+          qcItems.has(item.line.item_id) && item.receivedQty > 0;
         if (heldForQc) {
           qcSeries ??= await this.qcInspections!.resolveSeries(
             tenantId,
@@ -3633,14 +3728,22 @@ export class StockTransferService {
         .update(schema.stockTransfer)
         .set({
           status: postReceiptStatus,
-          posted_at: toMysqlTimestamp() as any,
+          posted_at: sql`CURRENT_TIMESTAMP`, // The database's clock, as created_at is: a UTC string bound here is read as IST and lands 5½ hours early.
           posted_by: userPayload?.userId || null,
           updated_by: userPayload?.userId || null,
         })
         .where(eq(schema.stockTransfer.transfer_id, id));
       // Logistics Phase 2: received in full, the trip has arrived.
-      if (postReceiptStatus === 'RECEIVED' && transfer.trip_id && this.logisticsTrips)
-        await this.logisticsTrips.onArrived(transfer.trip_id, tenantId, userPayload);
+      if (
+        postReceiptStatus === 'RECEIVED' &&
+        transfer.trip_id &&
+        this.logisticsTrips
+      )
+        await this.logisticsTrips.onArrived(
+          transfer.trip_id,
+          tenantId,
+          userPayload,
+        );
 
       await this.auditService.log({
         tenantId,
@@ -3826,7 +3929,13 @@ export class StockTransferService {
               );
             }
           }
-          await this.clearEventInTransit(transfer, eventInTransit, 'WRITE_OFF', tenantId, userPayload?.userId);
+          await this.clearEventInTransit(
+            transfer,
+            eventInTransit,
+            'WRITE_OFF',
+            tenantId,
+            userPayload?.userId,
+          );
         } else if (body?.returnToSource) {
           const returnReason =
             body.reason?.trim() || 'Returned In-Transit Stock to Source';
@@ -3915,7 +4024,13 @@ export class StockTransferService {
               );
             }
           }
-          await this.clearEventInTransit(transfer, eventInTransit, 'RETURN', tenantId, userPayload?.userId);
+          await this.clearEventInTransit(
+            transfer,
+            eventInTransit,
+            'RETURN',
+            tenantId,
+            userPayload?.userId,
+          );
         } else {
           throw new BadRequestException(
             `Cannot close Transfer Order while ${inTransitTotal} units are still In Transit. Receive, return to source, or write off in-transit discrepancy first.`,
@@ -3955,7 +4070,10 @@ export class StockTransferService {
    * value still in GL In Transit for it (transferShipmentRemainingValue) and the lot/serials not yet received.
    */
   private async eventInTransit(
-    transfer: { transfer_id: string; lines: Array<typeof schema.stockTransferLine.$inferSelect> },
+    transfer: {
+      transfer_id: string;
+      lines: Array<typeof schema.stockTransferLine.$inferSelect>;
+    },
     tenantId: string,
   ) {
     const shipmentLines = await this.db
@@ -3971,7 +4089,10 @@ export class StockTransferService {
       .from(schema.transferShipmentLine)
       .innerJoin(
         schema.transferShipment,
-        eq(schema.transferShipmentLine.shipment_id, schema.transferShipment.shipment_id),
+        eq(
+          schema.transferShipmentLine.shipment_id,
+          schema.transferShipment.shipment_id,
+        ),
       )
       .where(
         and(
@@ -3988,11 +4109,19 @@ export class StockTransferService {
       lotNo: string | null;
       serialNo: string | null;
     }> = [];
-    const byShipment = new Map<string, Awaited<ReturnType<StockTransferService['receivedAgainstShipment']>>>();
+    const byShipment = new Map<
+      string,
+      Awaited<ReturnType<StockTransferService['receivedAgainstShipment']>>
+    >();
     for (const sl of shipmentLines ?? []) {
       if (!byShipment.has(sl.shipment_id))
-        byShipment.set(sl.shipment_id, await this.receivedAgainstShipment(sl.shipment_id, tenantId));
-      const received = byShipment.get(sl.shipment_id)!.get(sl.shipment_line_id) ?? { qty: 0, receiptNos: [] };
+        byShipment.set(
+          sl.shipment_id,
+          await this.receivedAgainstShipment(sl.shipment_id, tenantId),
+        );
+      const received = byShipment
+        .get(sl.shipment_id)!
+        .get(sl.shipment_line_id) ?? { qty: 0, receiptNos: [] };
       const qty = roundQty(Number(sl.quantity) - received.qty);
       if (!(qty > 0)) continue;
       const line = transfer.lines.find((l) => l.line_id === sl.line_id);
@@ -4010,7 +4139,12 @@ export class StockTransferService {
             await this.db
               .select({ serial_no: schema.transferReceiptLine.serial_no })
               .from(schema.transferReceiptLine)
-              .where(eq(schema.transferReceiptLine.shipment_line_id, sl.shipment_line_id))
+              .where(
+                eq(
+                  schema.transferReceiptLine.shipment_line_id,
+                  sl.shipment_line_id,
+                ),
+              )
           )
             .flatMap((r) => (r.serial_no ?? '').split(','))
             .map((x) => x.trim())
@@ -4023,7 +4157,14 @@ export class StockTransferService {
             .filter((x) => x && !receivedSerials.has(x))
             .join(', ') || null;
       }
-      out.push({ line, shipmentNo: sl.shipment_no, qty, value, lotNo: sl.lot_no, serialNo });
+      out.push({
+        line,
+        shipmentNo: sl.shipment_no,
+        qty,
+        value,
+        lotNo: sl.lot_no,
+        serialNo,
+      });
     }
     return out;
   }
@@ -4034,7 +4175,11 @@ export class StockTransferService {
    * the shipment no., so the value leaves GL In Transit for the shipment that put it there.
    */
   private async clearEventInTransit(
-    transfer: { company_id: string; from_warehouse_id: string; to_warehouse_id: string },
+    transfer: {
+      company_id: string;
+      from_warehouse_id: string;
+      to_warehouse_id: string;
+    },
     pending: Awaited<ReturnType<StockTransferService['eventInTransit']>>,
     mode: 'WRITE_OFF' | 'RETURN',
     tenantId: string,
@@ -4042,7 +4187,10 @@ export class StockTransferService {
   ) {
     const today = new Date().toISOString().slice(0, 10);
     for (const p of pending) {
-      const warehouseId = mode === 'RETURN' ? transfer.from_warehouse_id : transfer.to_warehouse_id;
+      const warehouseId =
+        mode === 'RETURN'
+          ? transfer.from_warehouse_id
+          : transfer.to_warehouse_id;
       const receipt = await this.ledgerService.writePositiveEntry({
         tenantId,
         companyId: transfer.company_id,

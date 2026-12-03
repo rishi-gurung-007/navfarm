@@ -148,7 +148,10 @@ export function DeathRecord({ activity }: { activity: Row | null }) {
     ['Cause of death', dash(m.cause_of_death)],
     ['Post-mortem findings', dash(m.post_mortem_notes)],
     ['Weight at death', m.weight_kg != null ? `${m.weight_kg} kg` : NA],
-    ['Book value at death', m.book_value_at_death != null ? money(m.book_value_at_death) : NA],
+    [
+      'Book value at death',
+      m.book_value_at_death != null ? money(m.book_value_at_death) : NA,
+    ],
     ['Disposal destination', dash(m.disposal_method)],
     ['Pen', dash(m.pen)],
     ['Remarks', dash(m.remarks)],
@@ -265,8 +268,9 @@ export function SemenLots({ activity }: { activity: Row | null }) {
 }
 
 /**
- * A sow's cost, parity by parity. Each parity's window runs from its mating to its weaning (to today while the litter is not weaned); cost on the days
- * outside every window has its own row, so the rows always add up to the total. The window is ours, awaiting Rishi / Finance.
+ * A sow's cost, parity by parity (rule of 2 Dec 2026, ours, awaiting Rishi / Finance): P0 is the gilt, from her registration to the day before her first
+ * service; P1 starts on her first service; every parity ends on its weaning day and the next starts the day after, so there is no gap and the rows always
+ * add up to the total.
  */
 export function ParityExpense({
   data,
@@ -277,7 +281,7 @@ export function ParityExpense({
 }) {
   const rows: Row[] = data?.rows ?? [];
   const total: Row | null = data?.total ?? null;
-  const hasParity = rows.some((r) => r.row_type === 'PARITY');
+  const onlyGilt = rows.length === 1 && rows[0].parity_number === 0;
   const cell = 'px-3 py-2.5 text-right font-mono whitespace-nowrap';
   return (
     <div className={card}>
@@ -295,13 +299,14 @@ export function ParityExpense({
       ) : (
         <>
           <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-            A parity runs from its mating date to its weaning date (to today
-            while the litter is not weaned).{' '}
+            P0 is the gilt, up to the day before her first service. Each parity
+            after it runs from the day after the previous weaning (her first
+            service, for P1) to its own weaning day, to today while the litter
+            is not weaned.{' '}
             {data?.costing_start_date
               ? `Feed and overhead before ${day(data.costing_start_date)} (her costing start date) went into her book value; from it, and every amortisation charge, they are expensed.`
               : 'She has no costing start date, so her feed and overhead went into her book value.'}
-            {!hasParity &&
-              ' She has no confirmed service yet, so all of it falls outside a parity.'}
+            {onlyGilt && ' She has not been served yet, so all of it is in P0.'}
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
@@ -311,7 +316,9 @@ export function ParityExpense({
                   <th className={th}>Window</th>
                   <th className={`${th} text-right`}>Days</th>
                   <th className={`${th} text-right`}>Feed</th>
-                  <th className={`${th} text-right`}>Medicine, Semen & Other</th>
+                  <th className={`${th} text-right`}>
+                    Medicine, Semen & Other
+                  </th>
                   <th className={`${th} text-right`}>Overhead</th>
                   <th className={`${th} text-right`}>Amortisation</th>
                   <th className={`${th} text-right`}>Total</th>
@@ -324,25 +331,18 @@ export function ParityExpense({
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
                 {rows.map((r, i) => (
-                  <tr key={r.row_type === 'PARITY' ? `p${r.parity_number}-${i}` : 'outside'}>
+                  <tr key={`p${r.parity_number}-${i}`}>
                     <td className="px-3 py-2.5 font-bold text-[var(--text-primary)] whitespace-nowrap">
-                      {r.row_type === 'PARITY' ? (
-                        <>
-                          Parity {r.parity_number}
-                          {r.status === 'IN_PROGRESS' && (
-                            <span className="ml-1.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                              In progress
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          Outside a parity
-                          <span className="block text-[10px] font-normal text-[var(--text-muted)]">
-                            Before her first service, and the days between a
-                            weaning and the next service
-                          </span>
-                        </>
+                      P{r.parity_number}
+                      {r.status === 'IN_PROGRESS' && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                          In progress
+                        </span>
+                      )}
+                      {r.parity_number === 0 && (
+                        <span className="block text-[10px] font-normal text-[var(--text-muted)]">
+                          Gilt, before her first service
+                        </span>
                       )}
                     </td>
                     <td className="px-3 py-2.5 font-mono whitespace-nowrap">
@@ -355,7 +355,9 @@ export function ParityExpense({
                     <td className={cell}>{money(r.other_consumption)}</td>
                     <td className={cell}>{money(r.overhead)}</td>
                     <td className={cell}>{money(r.amortisation)}</td>
-                    <td className={`${cell} font-bold text-[var(--text-primary)]`}>
+                    <td
+                      className={`${cell} font-bold text-[var(--text-primary)]`}
+                    >
                       {money(r.total)}
                     </td>
                     <td className={cell}>{money(r.capitalised)}</td>

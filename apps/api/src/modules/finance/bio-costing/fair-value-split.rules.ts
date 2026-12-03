@@ -20,6 +20,8 @@ export interface FairValueMeasure {
   quantity_kg: number;
   /** Price per kg net of costs to sell. */
   net_price_per_kg: number;
+  /** The head measured (1 for an animal). */
+  head?: number;
 }
 
 export interface FairValueSplitInput {
@@ -53,32 +55,74 @@ const TOL = 0.01;
 export function measureOf(rate: FairValueRate, head: number): FairValueMeasure {
   return {
     quantity_kg: head * pricedWeightKg(rate),
-    net_price_per_kg: Number(rate.price_per_kg) * (1 - (rate.costs_to_sell_pct ?? 0) / 100),
+    net_price_per_kg:
+      Number(rate.price_per_kg) * (1 - (rate.costs_to_sell_pct ?? 0) / 100),
+    head,
   };
 }
 
-/** A measure explains a value only when it multiplies out to it (a manual revaluation, or a rate changed by hand, does not). */
-const explains = (m: FairValueMeasure | null, value: number): m is FairValueMeasure => !!m && Math.abs(m.quantity_kg * m.net_price_per_kg - value) <= TOL;
+/**
+ * A measure explains a value only when it multiplies out to it (a manual revaluation, or a rate changed by hand, does not). A lot's value is read back as head x its
+ * fair value per head, which is stored to 4 decimals, so it can be off by half of 0.0001 a head: on a lot of 800 that is 0.04, and with the cent alone allowed most
+ * large lots fell to "not split".
+ */
+const explains = (
+  m: FairValueMeasure | null,
+  value: number,
+): m is FairValueMeasure =>
+  !!m &&
+  Math.abs(m.quantity_kg * m.net_price_per_kg - value) <=
+    TOL + Math.abs(m.head ?? 0) * 0.00005;
 
 export function splitFairValue(i: FairValueSplitInput): FairValueSplit {
-  const zero: FairValueSplit = { weight_and_head: 0, price: 0, cost_and_exits: 0, first_valuation: 0, not_split: 0 };
+  const zero: FairValueSplit = {
+    weight_and_head: 0,
+    price: 0,
+    cost_and_exits: 0,
+    first_valuation: 0,
+    not_split: 0,
+  };
   if (!i.before) return { ...zero, first_valuation: r4(i.adjustment) };
 
   const carryingBefore = i.fair_value_now - i.adjustment;
   const costAndExits = r4(i.before.fair_value - carryingBefore);
   // What is left after the cost and exits is the change in fair value itself; computing it as a remainder keeps the parts summing to the posting to the cent.
   const fairValueChange = r4(i.adjustment - costAndExits);
-  if (!explains(i.now, i.fair_value_now) || !explains(i.before.measure, i.before.fair_value)) {
-    return { ...zero, cost_and_exits: costAndExits, not_split: fairValueChange };
+  if (
+    !explains(i.now, i.fair_value_now) ||
+    !explains(i.before.measure, i.before.fair_value)
+  ) {
+    return {
+      ...zero,
+      cost_and_exits: costAndExits,
+      not_split: fairValueChange,
+    };
   }
-  const weightAndHead = r4((i.now.quantity_kg - i.before.measure.quantity_kg) * i.before.measure.net_price_per_kg);
-  return { ...zero, cost_and_exits: costAndExits, weight_and_head: weightAndHead, price: r4(fairValueChange - weightAndHead) };
+  const weightAndHead = r4(
+    (i.now.quantity_kg - i.before.measure.quantity_kg) *
+      i.before.measure.net_price_per_kg,
+  );
+  return {
+    ...zero,
+    cost_and_exits: costAndExits,
+    weight_and_head: weightAndHead,
+    price: r4(fairValueChange - weightAndHead),
+  };
 }
 
 /** Adds splits together, rounded. */
 export function sumSplits(parts: FairValueSplit[]): FairValueSplit {
-  const out: FairValueSplit = { weight_and_head: 0, price: 0, cost_and_exits: 0, first_valuation: 0, not_split: 0 };
-  for (const p of parts) for (const k of Object.keys(out) as Array<keyof FairValueSplit>) out[k] += p[k];
-  for (const k of Object.keys(out) as Array<keyof FairValueSplit>) out[k] = r4(out[k]);
+  const out: FairValueSplit = {
+    weight_and_head: 0,
+    price: 0,
+    cost_and_exits: 0,
+    first_valuation: 0,
+    not_split: 0,
+  };
+  for (const p of parts)
+    for (const k of Object.keys(out) as Array<keyof FairValueSplit>)
+      out[k] += p[k];
+  for (const k of Object.keys(out) as Array<keyof FairValueSplit>)
+    out[k] = r4(out[k]);
   return out;
 }

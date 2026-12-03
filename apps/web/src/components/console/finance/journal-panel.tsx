@@ -2,7 +2,6 @@
 
 import { DateInput } from '@/components/ui/date-input';
 import { formatDate } from '@/utils/date-short';
-import { NA } from '@/utils/na';
 import { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -15,6 +14,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  Download,
 } from 'lucide-react';
 import { api } from '@/services/api-client';
 import { Dialog } from '@/components/ui/dialog';
@@ -38,6 +38,12 @@ import {
 import { useLanguage } from '@/hooks/useLanguage';
 import { formatAmount } from '@/lib/utils';
 import { JournalSourceDialog } from './journal-source-dialog';
+import {
+  JournalEntryDetails,
+  JOURNAL_STATUS_VARIANT,
+} from './journal-entry-details';
+import { buildJournalCsv, journalCsvFileName } from './journal-export';
+import { downloadCsvFile } from '@/modules/master-data/utils/master-csv';
 
 const PAGE_SIZE = 25;
 // The accounts the overheads are posted to: Other Overheads and Staff Overheads.
@@ -75,11 +81,7 @@ const emptyLine = () => ({
   description: '',
 });
 
-const STATUS_VARIANT: Record<string, 'neutral' | 'success' | 'danger'> = {
-  DRAFT: 'neutral',
-  POSTED: 'success',
-  CANCELLED: 'danger',
-};
+const STATUS_VARIANT = JOURNAL_STATUS_VARIANT;
 
 type JournalSort = { key: string; dir: 'asc' | 'desc' };
 
@@ -102,16 +104,26 @@ function SortHead({
   return (
     <TableHead
       className={`whitespace-nowrap ${right ? 'text-right' : ''}`}
-      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      aria-sort={
+        active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+      }
     >
       <button
         type="button"
-        onClick={() => onSort({ key: field, dir: active && sort.dir === 'desc' ? 'asc' : 'desc' })}
+        onClick={() =>
+          onSort({
+            key: field,
+            dir: active && sort.dir === 'desc' ? 'asc' : 'desc',
+          })
+        }
         className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer hover:text-[var(--text-primary)] ${right ? 'flex-row-reverse' : ''}`}
         style={active ? { color: 'var(--accent)' } : undefined}
       >
         {children}
-        <Icon className="h-3 w-3" style={active ? undefined : { opacity: 0.5 }} />
+        <Icon
+          className="h-3 w-3"
+          style={active ? undefined : { opacity: 0.5 }}
+        />
       </button>
     </TableHead>
   );
@@ -138,7 +150,10 @@ export default function JournalPanel() {
   const [dateFrom, setDateFrom] = useState(drill.from);
   const [dateTo, setDateTo] = useState(drill.to);
   // Newest first until a column is chosen: the list is cut at 200, so the order is the API's, not the browser's.
-  const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' }>({ key: 'posting_date', dir: 'desc' });
+  const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' }>({
+    key: 'posting_date',
+    dir: 'desc',
+  });
   const [sourceOf, setSourceOf] = useState<Row | null>(null);
 
   const [glAccounts, setGlAccounts] = useState<Row[]>([]);
@@ -160,20 +175,29 @@ export default function JournalPanel() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
 
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  // The filters in force, shared by the list and the export so the file always holds what the page lists.
+  const filterParams = () => {
+    const params = new URLSearchParams();
+    if (companyId) params.set('companyId', companyId);
+    if (search) params.set('search', search);
+    if (statusFilter) params.set('status', statusFilter);
+    if (dateFrom) params.set('dateFrom', dateFrom);
+    if (dateTo) params.set('dateTo', dateTo);
+    if (accountCodes) params.set('accountCodes', accountCodes);
+    if (farmId) params.set('farmId', farmId);
+    params.set('sort', sort.key);
+    params.set('dir', sort.dir);
+    return params;
+  };
+
   const load = async () => {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams();
-      if (companyId) params.set('companyId', companyId);
-      if (search) params.set('search', search);
-      if (statusFilter) params.set('status', statusFilter);
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      if (dateTo) params.set('dateTo', dateTo);
-      if (accountCodes) params.set('accountCodes', accountCodes);
-      if (farmId) params.set('farmId', farmId);
-      params.set('sort', sort.key);
-      params.set('dir', sort.dir);
+      const params = filterParams();
       params.set('limit', '200');
       const res = await api.get(`/journal?${params.toString()}`);
       setRows(unwrap<Row[]>(res) || []);
@@ -191,7 +215,16 @@ export default function JournalPanel() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, accountCodes, farmId, dateFrom, dateTo, pageSize, sort]);
+  }, [
+    search,
+    statusFilter,
+    accountCodes,
+    farmId,
+    dateFrom,
+    dateTo,
+    pageSize,
+    sort,
+  ]);
   const openedByNo = useRef(false);
   useEffect(() => {
     if (!openNo || openedByNo.current) return;
@@ -282,6 +315,27 @@ export default function JournalPanel() {
     }
   };
 
+  // Every entry the filters match, not only the 200 listed, one row per line with its account, cost centre and amounts.
+  const handleExport = async () => {
+    setExporting(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.get(`/journal/export?${filterParams().toString()}`);
+      const result = unwrap<Row>(res) || {};
+      downloadCsvFile(
+        journalCsvFileName(dateFrom, dateTo),
+        buildJournalCsv(result.rows || []),
+      );
+      if (result.truncated)
+        setNotice(t('jpExportTruncated', { count: result.limit }));
+    } catch (err: any) {
+      setError(err?.message || t('jpExportFailed'));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const openView = async (row: Row) => {
     try {
       const res = await api.get(`/journal/${row.journal_id}`);
@@ -314,12 +368,6 @@ export default function JournalPanel() {
     const name = glAccounts.find((a) => a.account_code === code)?.account_name;
     return name ? `${code} · ${name}` : code;
   };
-
-  // Code and name are two columns (Rishi, 14 Oct).
-  const accountCode = (id: string) =>
-    glAccounts.find((a) => a.gl_account_id === id)?.account_code || NA;
-  const accountName = (id: string) =>
-    glAccounts.find((a) => a.gl_account_id === id)?.account_name || NA;
 
   return (
     <div className="flex flex-col gap-4">
@@ -398,6 +446,20 @@ export default function JournalPanel() {
           onChange={(e) => setDateTo(e.target.value)}
         />
         <div className="ml-auto flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={handleExport}
+            disabled={exporting || loading || rows.length === 0}
+          >
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}{' '}
+            {exporting ? t('jpExporting') : t('jpExportCsv')}
+          </Button>
           <Button onClick={openCreate} size="sm" className="shrink-0">
             <Plus className="h-3.5 w-3.5" /> {t('jpNewJournalEntry')}
           </Button>
@@ -405,6 +467,7 @@ export default function JournalPanel() {
       </div>
 
       <Toast variant="danger" message={error} onClose={() => setError('')} />
+      <Toast variant="warning" message={notice} onClose={() => setNotice('')} />
 
       <div
         className="overflow-hidden rounded-[var(--radius-md)] border"
@@ -426,10 +489,20 @@ export default function JournalPanel() {
                 <SortHead field="source" sort={sort} onSort={setSort}>
                   {t('jpSource')}
                 </SortHead>
-                <SortHead field="total_debit" sort={sort} onSort={setSort} right>
+                <SortHead
+                  field="total_debit"
+                  sort={sort}
+                  onSort={setSort}
+                  right
+                >
                   {t('jpDebit')}
                 </SortHead>
-                <SortHead field="total_credit" sort={sort} onSort={setSort} right>
+                <SortHead
+                  field="total_credit"
+                  sort={sort}
+                  onSort={setSort}
+                  right
+                >
                   {t('jpCredit')}
                 </SortHead>
                 <SortHead field="status" sort={sort} onSort={setSort} right>
@@ -483,7 +556,9 @@ export default function JournalPanel() {
                           onClick={() => setSourceOf(row)}
                           className="font-medium hover:underline"
                           style={S.accent}
-                          title={t('jsdOpenSource', { no: row.source_document_no })}
+                          title={t('jsdOpenSource', {
+                            no: row.source_document_no,
+                          })}
                         >
                           {row.source_document_no}
                         </button>
@@ -749,107 +824,14 @@ export default function JournalPanel() {
         }
       >
         {viewing && (
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-              <div>
-                <p
-                  className="font-semibold uppercase tracking-wider"
-                  style={S.muted}
-                >
-                  {t('jpStatus')}
-                </p>
-                <Badge
-                  variant={STATUS_VARIANT[viewing.status] || 'neutral'}
-                  className="mt-1"
-                >
-                  {viewing.status}
-                </Badge>
-              </div>
-              <div>
-                <p
-                  className="font-semibold uppercase tracking-wider"
-                  style={S.muted}
-                >
-                  {t('jpPostingDate')}
-                </p>
-                <p style={S.primary}>{formatDate(viewing.posting_date)}</p>
-              </div>
-              <div>
-                <p
-                  className="font-semibold uppercase tracking-wider"
-                  style={S.muted}
-                >
-                  {t('jpSource')}
-                </p>
-                <p style={S.primary}>{viewing.source}</p>
-              </div>
-              {viewing.source_document_no && (
-                <div>
-                  <p
-                    className="font-semibold uppercase tracking-wider"
-                    style={S.muted}
-                  >
-                    {t('jpSourceDocument')}
-                  </p>
-                  <p style={S.primary}>{viewing.source_document_no}</p>
-                </div>
-              )}
-            </div>
-
-            <div
-              className="overflow-x-auto rounded-[var(--radius-sm)] border"
-              style={S.surface}
-            >
-              <table className="w-full border-collapse text-left text-xs">
-                <TableHeader>
-                  <tr
-                    className="border-b"
-                    style={{ borderColor: 'var(--row-border)' }}
-                  >
-                    <TableHead className="h-auto px-3 py-2">
-                      Account Code
-                    </TableHead>
-                    <TableHead className="h-auto px-3 py-2">
-                      Account Name
-                    </TableHead>
-                    <TableHead className="h-auto px-3 py-2">
-                      {t('jpDebit')}
-                    </TableHead>
-                    <TableHead className="h-auto px-3 py-2">
-                      {t('jpCredit')}
-                    </TableHead>
-                    <TableHead className="h-auto px-3 py-2">
-                      {t('jpDescription')}
-                    </TableHead>
-                  </tr>
-                </TableHeader>
-                <TableBody>
-                  {(viewing.lines || []).map((l: Row) => (
-                    <TableRow key={l.line_id}>
-                      <TableCell
-                        className="px-3 py-2 whitespace-nowrap"
-                        style={S.primary}
-                      >
-                        {accountCode(l.gl_account_id)}
-                      </TableCell>
-                      <TableCell className="px-3 py-2" style={S.primary}>
-                        {accountName(l.gl_account_id)}
-                      </TableCell>
-                      <TableCell className="px-3 py-2" style={S.primary}>
-                        {Number(l.debit_amount) > 0 ? l.debit_amount : NA}
-                      </TableCell>
-                      <TableCell className="px-3 py-2" style={S.primary}>
-                        {Number(l.credit_amount) > 0 ? l.credit_amount : NA}
-                      </TableCell>
-                      <TableCell className="px-3 py-2" style={S.sub}>
-                        {l.description || NA}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </table>
-            </div>
-          </div>
+          <JournalEntryDetails
+            entry={viewing}
+            onOpenSource={
+              viewing.source_document_no
+                ? () => setSourceOf(viewing)
+                : undefined
+            }
+          />
         )}
       </Dialog>
 

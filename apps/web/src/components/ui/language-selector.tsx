@@ -1,5 +1,6 @@
 'use client';
 
+import type { CSSProperties } from 'react';
 import { Globe, ChevronDown } from 'lucide-react';
 import { useLanguage } from '../../hooks/useLanguage';
 import { Select } from './select';
@@ -19,13 +20,18 @@ const NATIVE_NAMES: Record<string, string> = {
 };
 
 /**
- * Hover and focus are CSS state, not JS state. This used to mutate
- * `style.borderColor` from onMouseEnter/onMouseLeave — opening the native
- * dropdown swallows the matching mouseleave, so the accent border stayed
- * painted on afterwards and looked like a stuck error ring. It also set
- * `outline: none` with nothing in its place, which apple.design.md §29 rules
- * out. Both are handled by the shared `.nf-lang-select` class in global.css.
+ * The shared <Select> trigger writes its background, border and text colour
+ * inline (an opaque input fill). This pill is transparent and changes colour on
+ * hover, open and focus, so it hands those three back as CSS variables that the
+ * `.nf-lang` rules in global.css set per state — never JS hover handlers, which
+ * left a stuck accent border when the dropdown swallowed the mouseleave.
  */
+const TRIGGER_STYLE: CSSProperties = {
+  backgroundColor: 'var(--nf-lang-bg)',
+  borderColor: 'var(--nf-lang-border)',
+  color: 'var(--nf-lang-fg)',
+};
+
 export function LanguageSelector() {
   const { language, setLanguage, t } = useLanguage();
   return (
@@ -37,6 +43,7 @@ export function LanguageSelector() {
         onChange={(e) => setLanguage(e.target.value as any)}
         aria-label={t('settingsLanguage')}
         className="nf-lang-select"
+        style={TRIGGER_STYLE}
       >
         {Object.entries(NATIVE_NAMES).map(([code, name]) => (
           <option key={code} value={code}>
