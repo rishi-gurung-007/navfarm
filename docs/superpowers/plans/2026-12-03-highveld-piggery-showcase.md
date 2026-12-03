@@ -13,7 +13,7 @@ database `nf_example`, "Highveld Pork Producers"), keeping everything already th
 
 `db-seed-triplec-showcase` rebuilds a tenant from nothing (`--recreate` drops the database) and loads Triple C's
 submitted sheets (MULTIPLIER, PORTA). Run on `example` it would destroy the logistics work and put the client's
-own data under a made-up company. The pipeline's *machinery* is sound and reused. Only its data and its
+own data under a made-up company. The pipeline's _machinery_ is sound and reused. Only its data and its
 tenant-provisioning steps change.
 
 ## Approach
@@ -105,6 +105,7 @@ tenant-provisioning steps change.
   ```
 
   Run from `apps/api`. It takes about 2 hours. `SIM_END` stops it early.
+
 - **Highveld layout:**
   - Feed is bought into the Green Valley store and sent on to the farm stores, 10 t at a time.
   - A weaner cohort forms every fortnight. It moves to Riverside's grower houses on day 49 from weaning (a cross-farm
@@ -121,17 +122,17 @@ tenant-provisioning steps change.
     nothing on ccc, whose codes and reasons are unique.
 - **Result:**
 
-  | | Figure |
-  |---|---|
-  | Entries | 61,154 |
-  | Batch-days posted | 10,029 |
-  | Failures | 2 (one creep-feed rollback on 1 Jun; that day posted on the retry) |
-  | Services | 309: 199 AI, every one naming one of 53 semen lots; 110 seller's; 18 repeats |
-  | Litters | 178, 15.1 born alive on average |
-  | Piglets weaned | 2,008 |
-  | Batches sold | 11 |
-  | Batches | 55 active (every one locked through 2 Dec), 181 closed |
-  | Journals | 28,473, all balanced |
+  |                   | Figure                                                                       |
+  | ----------------- | ---------------------------------------------------------------------------- |
+  | Entries           | 61,154                                                                       |
+  | Batch-days posted | 10,029                                                                       |
+  | Failures          | 2 (one creep-feed rollback on 1 Jun; that day posted on the retry)           |
+  | Services          | 309: 199 AI, every one naming one of 53 semen lots; 110 seller's; 18 repeats |
+  | Litters           | 178, 15.1 born alive on average                                              |
+  | Piglets weaned    | 2,008                                                                        |
+  | Batches sold      | 11                                                                           |
+  | Batches           | 55 active (every one locked through 2 Dec), 181 closed                       |
+  | Journals          | 28,473, all balanced                                                         |
 
 - **Checks:**
   - Through the API as Chipo: the same animals, services and litters as MySQL.
@@ -162,6 +163,7 @@ Backup from before: `exports/nf_example-before-highveld-stage4-2026-12-03.sql.gz
   - the 3 boars dewormed on 1 Dec
 
   Recording a treatment takes no stock.
+
 - **Feed forecast:** inputs were already in place (company feed settings from the logistics build, feed per head
   from the lifecycle). Runs saved for Hillside and Riverside as of 3 Dec. Riverside's grower meal runs out on 7 Dec.
 - **KPI targets:** already in the lifecycle bands from stage 1; nothing added.
