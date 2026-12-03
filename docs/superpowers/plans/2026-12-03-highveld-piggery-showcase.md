@@ -77,49 +77,74 @@ tenant-provisioning steps change.
   `HIGHVELD_PASSWORD=<test password> node --env-file-if-exists=.env --import tsx src/scripts/seed-highveld.ts --apply`
   from `apps/api`, with the API running.
 
-### Stage 2, opening herd: done 3 Dec 2026
+### Stage 2, opening herd: done 3 Dec 2026 (reworked during stage 3)
 
-- **What was placed on 1 Jun 2026:**
-  - 136 TN70 females, each registered as an animal: 120 sows across service, gestation, farrowing and lactation,
-    plus 16 replacement gilts.
-  - 1,206 weaners, growers and finishers in counted batches.
-  - Together these make 17 batches and 1,342 head.
-  - Tags HVG1nnn/HVG2nnn (gilts) and HVS1nnn–HVS6nnn (sows).
-  - Sow and gilt houses:
+- **Placed on 1 Jun 2026:**
+  - 136 TN70 females (120 sows, 16 gilts) and 3 Tempo boars, registered and bought in on posted goods receipts.
+  - 1,206 weaners, growers and finishers in nine counted batches.
+- **Intake first.** Every bought-in animal is registered into one quarantine batch (`HV-OPEN-INTAKE`). Each group is
+  then moved by batch transfer into its stage batch, and the intake batch is closed.
+  - A batch's carrying value comes only from what arrives by transfer.
+  - With animals put straight into a gestation or lactation batch, that batch has nothing on its ledger, and the app
+    refuses its feed ("no carrying value ... its mature herd cannot be opened").
+- **Boars:** three Tempo boars (HVB1001–003) in their own batch at the Insemination stage, as ccc keeps its boars. The
+  app has no boar stage. Semen comes from their collections.
+- **Semen item:** HV-AI-TEMPO is marked as the semen item, which a collection needs.
 
-    | House | Animals | Stage |
-    |---|---|---|
-    | Gilt Development Unit | 12 | gilt rearing |
-    | Service House | 4 | flush |
-    | Service House | 8 | insemination |
-    | Service House | 2 | weaned |
-    | Gestation 1 and 2 | 42 each | gestation |
-    | Farrowing 1 | 6 | farrowing |
-    | Farrowing 2 | 20 | lactation |
+### Stage 3, history 1 Jun – 2 Dec 2026: done 3 Dec 2026
 
-  - Counted batches, three of each:
-    - Hillside weaner houses 1–3: 140, 138 and 142.
-    - Riverside grower houses 1–3: 132, 134 and 136.
-    - Riverside finisher houses 1–3: 126, 128 and 130.
-- **No boars.** Service is by AI (the semen item), and the app has no boar stage. The plan's "6 Tempo boars" was
-  dropped.
-- **How it was written:** through the API as Chipo Ndlovu, the way `seed-triplec.ts` does it.
-  - The sows and gilts came in as living assets on 8 posted goods receipts (GR-000003..10) into the Hillside store,
-    at 320 a gilt and 380 a sow. Journals JE-000085..92 balance.
-  - Each animal was registered against its receipt, then the batches were created and activated.
-  - Activation created the 17 scheduler headers (82 lines). No separate generate call was needed.
-- **No feed stock was added here.** The history engine buys feed in as it draws (stage 3).
+- **Engine:** `seed-triplec-history.ts` reads its farm from `lib/history-layouts.ts`.
+  - `HISTORY_LAYOUT=highveld` plays Highveld. Triple C is the default and keeps exactly its old values.
+  - The ccc showcase was not re-run here: the safety check refused a planner run against ccc.
+- **Run:**
+
+  ```
+  HISTORY_LAYOUT=highveld TRIPLEC_TENANT_CODE=example TRIPLEC_EMAIL_DOMAIN=highveldpork.co.zw \
+    node --env-file-if-exists=.env ../../node_modules/ts-node/dist/bin.js --transpile-only \
+    --project tsconfig.scripts.json src/scripts/seed-triplec-history.ts --apply
+  ```
+
+  Run from `apps/api`. It takes about 2 hours. `SIM_END` stops it early.
+- **Highveld layout:**
+  - Feed is bought into the Green Valley store and sent on to the farm stores, 10 t at a time.
+  - A weaner cohort forms every fortnight. It moves to Riverside's grower houses on day 49 from weaning (a cross-farm
+    batch transfer into a new batch, since a batch's shed stays on its farm), to finisher on day 98, and is sold on
+    day 147.
+  - The boars are collected Monday and Thursday (30 doses), and each AI service names the newest lot still in date.
+- **Engine changes the current app needed** (all off for Triple C unless noted):
+  - Semen collections, with semen lots on AI services.
+  - The seller's services of sows bought in pregnant or nursing are recorded on 1 June as natural matings with a
+    Highveld boar. The sow moves to Insemination and back, a second apart, because the movement log orders a day's
+    moves by `created_at`.
+  - Company rows win over tenant templates with the same code. Mortality reasons are the company's own when it has
+    them. A refused feed draw buys into the warehouse the refusal names. These three apply to every layout and change
+    nothing on ccc, whose codes and reasons are unique.
+- **Result:**
+
+  | | Figure |
+  |---|---|
+  | Entries | 61,154 |
+  | Batch-days posted | 10,029 |
+  | Failures | 2 (one creep-feed rollback on 1 Jun; that day posted on the retry) |
+  | Services | 309: 199 AI, every one naming one of 53 semen lots; 110 seller's; 18 repeats |
+  | Litters | 178, 15.1 born alive on average |
+  | Piglets weaned | 2,008 |
+  | Batches sold | 11 |
+  | Batches | 55 active (every one locked through 2 Dec), 181 closed |
+  | Journals | 28,473, all balanced |
+
 - **Checks:**
-  - MySQL holds 136 ACTIVE animals in the right houses and 17 ACTIVE batches.
-  - Listed through the API as Chipo: 17 batches, 136 animals, 17 schedulers.
-  - A second run creates nothing.
-- **Backup:** `exports/nf_example-before-highveld-stage2-2026-12-03.sql.gz`.
+  - Through the API as Chipo: the same animals, services and litters as MySQL.
+  - The logistics trip register is unchanged: 18 trips, 4,818.50 actual.
+  - Green Valley's feed balances are unchanged.
+- **Backups:**
+  - `exports/nf_example-before-highveld-stage3-2026-12-03.sql.gz` (herd placed, no history).
+  - `exports/nf_example-after-highveld-stage3-2026-12-03.sql.gz`.
 
-### Next: stage 3, history from 1 Jun 2026
+### Next: stage 4
 
-`seed-triplec-history.ts` is hard-wired to Triple C: SERVICE_SHED, STAGE_HOUSE, HOUSES, store `MST1`, the admin login,
-the `REARING` stage code and the DOUBLE_STOCK/GROWER cohort moves. It needs a layout it reads, with Triple C as the
-default, then a short `SIM_END` trial before the full June-to-yesterday run.
+Feed forecast inputs, GM budget, KPI targets, customers and sales, diseases and treatments, alert rules. Then open each
+main screen as each user.
 
 ## Risks and how they are handled
 

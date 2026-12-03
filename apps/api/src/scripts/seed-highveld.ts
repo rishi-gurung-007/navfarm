@@ -20,6 +20,8 @@ import { BBP_STAGE_SEED } from '../core/database/piggery-bbp-stage-seed';
 import {
   HV_EXTRA_STAGES,
   HV_HERD_START,
+  HV_INTAKE,
+  HV_BOAR_BREED,
   HV_OPENING_BATCHES,
   HV_FARMS,
   HV_ITEM_CATEGORIES,
@@ -337,9 +339,21 @@ async function ensureItems(company: string): Promise<void> {
       withdrawal_days: item.withdrawalDays,
       feed_form: item.feedForm,
       reorder_level: item.reorderLevel,
+      ...(item.semen ? { is_semen: true } : {}),
     });
     if (!ok(r)) throw new Error(`Item ${item.code}: ${why(r)}`);
     created += 1;
+  }
+  // An item made before the flag was in this list: switched on as the item card does it.
+  for (const item of HV_ITEMS.filter((x) => x.semen)) {
+    const [row] = await rows(
+      'SELECT item_id, is_semen FROM item_master WHERE item_code = ? AND company_id = ? AND deleted_at IS NULL',
+      [item.code, company],
+    );
+    if (!row || Number(row.is_semen) === 1) continue;
+    const r = await call('PUT', `/item/${row.item_id}`, { is_semen: true });
+    if (!ok(r)) throw new Error(`Semen flag on ${item.code}: ${why(r)}`);
+    console.log(`  ${item.code}: marked as the semen item`);
   }
   console.log(
     `  items: ${created} created of ${HV_ITEMS.length} (feeds, medicines, vaccines, semen, living assets)`,
@@ -583,29 +597,58 @@ async function ensureHerd(company: string): Promise<void> {
     ).map((b) => String(b.remarks ?? '')),
   );
 
-  let batches = 0;
+  const [boarBreed] = await rows(
+    'SELECT breed_id FROM breed_master WHERE company_id = ? AND UPPER(breed_code) = UPPER(?) AND deleted_at IS NULL',
+    [company, HV_BOAR_BREED],
+  );
+  if (!breed || !boarBreed)
+    throw new Error('Breeds TN70 and TEMPO are missing.');
+  const areaFields = {
+    company_id: company,
+    lob_id: LOB_PIGGERY,
+    operational_area_id: area.area_id,
+    costing_method: 'BIO_ASSET',
+    start_date: HV_HERD_START,
+    uom: 'HEAD',
+  };
+  const batchByRemarks = async (key: string) =>
+    (
+      await rows(
+        'SELECT batch_id, batch_no, status FROM batch_header WHERE remarks = ? AND deleted_at IS NULL',
+        [key],
+      )
+    )[0];
+
+  // 1. Bought in: each group on its own goods receipt into the Hillside store, every animal registered into quarantine.
+  const groups = HV_OPENING_BATCHES.filter(
+    (p) => p.animalWise && !made.has(p.key),
+  );
+  const intakeStage = stages.get(HV_INTAKE.stage);
+  const intakeShed = places.get(HV_INTAKE.shed);
+  if (!intakeStage || !intakeShed)
+    throw new Error('Quarantine stage or intake house missing.');
+  const idsOf = new Map<string, string[]>();
   let animals = 0;
-  for (const plan of HV_OPENING_BATCHES) {
-    if (made.has(plan.key)) continue;
-    const stageId = stages.get(plan.stage);
-    const shed = places.get(plan.shed);
+  for (const plan of groups) {
     const itemId = items.get(plan.itemCode);
-    if (!stageId || !shed || !itemId)
-      throw new Error(`${plan.key}: stage, house or item missing.`);
-    const common = {
-      company_id: company,
-      lob_id: LOB_PIGGERY,
-      operational_area_id: area.area_id,
-      costing_method: 'BIO_ASSET',
-      breed_id: breed.breed_id,
-      stage_id: stageId,
-      shed_id: shed.location_id,
-      start_date: HV_HERD_START,
-      uom: 'HEAD',
-      remarks: plan.key,
-    };
-    let body: Json;
-    if (plan.animalWise) {
+    if (!itemId) throw new Error(`${plan.key}: item ${plan.itemCode} missing.`);
+    const codes = Array.from(
+      { length: plan.head },
+      (_, i) => `${plan.tagPrefix}${String(i + 1).padStart(3, '0')}`,
+    );
+    const known = new Map(
+      (
+        await rows(
+          `SELECT animal_code, animal_id FROM animal_register WHERE animal_code IN (${codes.map(() => '?').join(',')})`,
+          codes,
+        )
+      ).map((a) => [a.animal_code, a.animal_id]),
+    );
+    if (known.size < codes.length && known.size > 0)
+      throw new Error(
+        `${plan.key}: only some of its animals are registered; restore the backup and run again.`,
+      );
+    if (!known.size) {
       const receipt = await call('POST', '/goods-receipt', {
         company_id: company,
         warehouse_id: store.location_id,
@@ -626,44 +669,121 @@ async function ensureHerd(company: string): Promise<void> {
       const posted = await call('POST', `/goods-receipt/${receiptId}/post`, {});
       if (!ok(posted))
         throw new Error(`${plan.key} receipt post: ${why(posted)}`);
-      const ids: string[] = [];
-      for (let n = 1; n <= plan.head; n += 1) {
-        const code = `${plan.tagPrefix}${String(n).padStart(3, '0')}`;
+      for (const [i, code] of codes.entries()) {
         const r = await call('POST', '/animal', {
           company_id: company,
           nob_id: NOB_LIVESTOCK,
           lob_id: LOB_PIGGERY,
           animal_code: code,
           animal_type: plan.animalType,
-          breed_id: breed.breed_id,
-          gender: 'F',
+          breed_id:
+            plan.animalType === 'BOAR' ? boarBreed.breed_id : breed.breed_id,
+          gender: plan.gender ?? 'F',
           // A few days apart, so the gilts reach service on different days.
-          dob: addDays(HV_HERD_START, -(plan.ageDays + n * 3)),
+          dob: addDays(HV_HERD_START, -(plan.ageDays + (i + 1) * 3)),
           entry_type: 'PURCHASED_LOCAL',
           entry_date: HV_HERD_START,
           source_receipt_id: receiptId,
           item_id: itemId,
-          current_stage_id: stageId,
-          current_location_id: shed.location_id,
-          no_of_teats: 14,
+          current_stage_id: intakeStage,
+          current_location_id: intakeShed.location_id,
+          ...(plan.gender === 'M' ? {} : { no_of_teats: 14 }),
           rfid_tag: code,
         });
         const id = payload(r)?.animal_id;
         if (!ok(r) || !id) throw new Error(`Animal ${code}: ${why(r)}`);
-        ids.push(id);
+        known.set(code, id);
         animals += 1;
       }
-      body = { ...common, tracking_mode: 'ANIMAL_WISE', animal_ids: ids };
-    } else {
-      body = {
-        ...common,
-        tracking_mode: 'BATCH_WISE',
-        opening_quantity: plan.head,
-        input_lines: [
-          { item_id: itemId, quantity: plan.head, uom: 'HEAD', rate: 0 },
-        ],
-      };
     }
+    idsOf.set(
+      plan.key,
+      codes.map((c) => known.get(c)!),
+    );
+  }
+
+  // 2. The quarantine batch, holding every animal that arrived.
+  let intake = await batchByRemarks(HV_INTAKE.key);
+  if (groups.length && !intake) {
+    const r = await call('POST', '/batch', {
+      ...areaFields,
+      breed_id: breed.breed_id,
+      stage_id: intakeStage,
+      shed_id: intakeShed.location_id,
+      remarks: HV_INTAKE.key,
+      tracking_mode: 'ANIMAL_WISE',
+      animal_ids: [...idsOf.values()].flat(),
+    });
+    if (!ok(r)) throw new Error(`Intake batch: ${why(r)}`);
+    intake = await batchByRemarks(HV_INTAKE.key);
+    const a = await call('POST', `/batch/${intake.batch_id}/activate`, {});
+    if (!ok(a)) throw new Error(`Intake activate: ${why(a)}`);
+  }
+
+  // 3. Each group out of quarantine into its stage batch: a draft at the stage, the animals transferred in, then opened.
+  let batches = 0;
+  for (const plan of groups) {
+    const stageId = stages.get(plan.stage);
+    const shed = places.get(plan.shed);
+    if (!stageId || !shed)
+      throw new Error(`${plan.key}: stage or house missing.`);
+    let target = await batchByRemarks(plan.key);
+    if (!target) {
+      const r = await call('POST', '/batch', {
+        ...areaFields,
+        breed_id:
+          plan.animalType === 'BOAR' ? boarBreed.breed_id : breed.breed_id,
+        stage_id: stageId,
+        shed_id: shed.location_id,
+        remarks: plan.key,
+        tracking_mode: 'ANIMAL_WISE',
+        animal_ids: [],
+      });
+      if (!ok(r)) throw new Error(`Batch ${plan.key}: ${why(r)}`);
+      target = await batchByRemarks(plan.key);
+      batches += 1;
+    }
+    const t = await call('POST', `/batch-transfer/from/${intake.batch_id}`, {
+      company_id: company,
+      to_batch_id: target.batch_id,
+      transfer_date: HV_HERD_START,
+      animal_ids: idsOf.get(plan.key),
+      to_stage_id: stageId,
+      to_location_id: shed.location_id,
+      reason: 'Out of quarantine',
+    });
+    if (!ok(t)) throw new Error(`Transfer ${plan.key}: ${why(t)}`);
+  }
+  if (intake && intake.status !== 'CLOSED' && groups.length) {
+    const c = await call('POST', `/batch/${intake.batch_id}/close`, {
+      actual_end_date: HV_HERD_START,
+    });
+    if (!ok(c)) throw new Error(`Close intake: ${why(c)}`);
+  }
+
+  for (const plan of HV_OPENING_BATCHES) {
+    if (made.has(plan.key) || plan.animalWise) continue;
+    const stageId = stages.get(plan.stage);
+    const shed = places.get(plan.shed);
+    const itemId = items.get(plan.itemCode);
+    if (!stageId || !shed || !itemId)
+      throw new Error(`${plan.key}: stage, house or item missing.`);
+    const common = {
+      ...areaFields,
+      breed_id: breed.breed_id,
+      stage_id: stageId,
+      shed_id: shed.location_id,
+      remarks: plan.key,
+    };
+    // Home-bred and counted by head: no purchase, so the input line carries no rate.
+    const body: Json = {
+      ...common,
+      tracking_mode: 'BATCH_WISE',
+      opening_quantity: plan.head,
+      input_lines: [
+        { item_id: itemId, quantity: plan.head, uom: 'HEAD', rate: 0 },
+      ],
+    };
     const b = await call('POST', '/batch', body);
     if (!ok(b)) throw new Error(`Batch ${plan.key}: ${why(b)}`);
     batches += 1;
@@ -673,7 +793,7 @@ async function ensureHerd(company: string): Promise<void> {
   );
 
   const opened = await rows(
-    `SELECT batch_id, batch_no, status, remarks FROM batch_header WHERE deleted_at IS NULL AND remarks LIKE 'HV-OPEN-%'`,
+    `SELECT batch_id, batch_no, status, remarks FROM batch_header WHERE deleted_at IS NULL AND remarks LIKE 'HV-OPEN-%' AND status <> 'CLOSED'`,
   );
   let activated = 0;
   for (const b of opened.filter((x) => x.status !== 'ACTIVE')) {

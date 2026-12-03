@@ -232,6 +232,8 @@ export interface HvItem {
   shelfLifeDays?: number;
   reorderLevel?: number;
   bio?: boolean;
+  /** Semen item: what a boar collection is posted to stock as (Switch on Semen item on the item card). */
+  semen?: boolean;
 }
 
 /** The three bagged feeds the trucks already carry; the lifecycle uses them by these names. */
@@ -368,6 +370,7 @@ export const HV_ITEMS: HvItem[] = [
     valuation: 'FIFO',
     standardCost: 6.5,
     shelfLifeDays: 5,
+    semen: true,
     reorderLevel: 20,
   },
   // The living assets an animal or a batch is registered against. Generic codes, as every piggery tenant uses.
@@ -826,6 +829,15 @@ export const HV_REPORTING_MONTHS = { first: '2026-04', months: 12 };
 
 /** Stage 2: the herd on the day the history begins. */
 export const HV_HERD_START = '2026-06-01';
+/**
+ * Bought-in stock arrives in quarantine: every animal is registered into this one batch, then moved by batch transfer
+ * into its stage batch, which is how a batch takes on its animals' value (a mature herd's feed is refused without it).
+ */
+export const HV_INTAKE = {
+  key: 'HV-OPEN-INTAKE',
+  stage: 'QUARANTINE',
+  shed: 'HS-SVC',
+};
 
 export interface HvOpeningBatch {
   /** Kept in batch_header.remarks so a second run finds the batch. */
@@ -836,7 +848,9 @@ export interface HvOpeningBatch {
   /** ANIMAL_WISE: each animal registered and bought in. BATCH_WISE: home-bred, counted by head. */
   animalWise: boolean;
   itemCode: string;
-  animalType?: 'SOW' | 'GILT';
+  animalType?: 'SOW' | 'GILT' | 'BOAR';
+  /** F unless given: the boars are M. */
+  gender?: 'F' | 'M';
   tagPrefix?: string;
   /** Purchase price a head (DEMO), for the bought-in breeding stock. */
   rate?: number;
@@ -851,6 +865,21 @@ export interface HvOpeningBatch {
  * apart in age. Service is by bought-in Tempo AI doses, so no boars are kept.
  */
 export const HV_OPENING_BATCHES: HvOpeningBatch[] = [
+  // Three Tempo boars kept for semen: Hillside collects them twice a week and serves by AI. Housed with their own
+  // batch in the boar pen, at the Insemination stage as Triple C keeps its boars (the app has no boar stage).
+  {
+    key: 'HV-OPEN-BOARS',
+    stage: 'INSEMINATION',
+    shed: 'HS-BOAR',
+    head: 3,
+    animalWise: true,
+    itemCode: 'BIO-SWINE-BOAR',
+    animalType: 'BOAR',
+    gender: 'M',
+    tagPrefix: 'HVB1',
+    rate: 650,
+    ageDays: 540,
+  },
   {
     key: 'HV-OPEN-GILT-REARING',
     stage: 'GILT_REARING',

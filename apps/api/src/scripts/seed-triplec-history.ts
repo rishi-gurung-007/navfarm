@@ -48,12 +48,20 @@ import { lotBalances } from '../modules/inventory/inventory-ledger/lot-balance';
 import { BatchTransferService } from '../modules/production/batch/batch-transfer.service';
 import { StockTransferService } from '../modules/inventory/stock-transfer/stock-transfer.service';
 import { PORTA_ANIMALS } from './lib/porta-animal-seed-data';
+import { HISTORY_LAYOUTS } from './lib/history-layouts';
 
 // No default: this writes a year and more of history, so the tenant is always named (24 Oct: a bare
 // run once played the old 'triplec' tenant forward instead of 'ccc'). The showcase runner sets it.
 const TENANT_CODE = process.env.TRIPLEC_TENANT_CODE || '';
 const EMAIL_DOMAIN = process.env.TRIPLEC_EMAIL_DOMAIN || 'ccc.local';
-const START = '2025-01-01';
+/** HISTORY_LAYOUT=highveld plays Highveld Pork Producers' farm; Triple C's is the default. */
+const LAYOUT_NAME = (process.env.HISTORY_LAYOUT || 'triplec').toLowerCase();
+const LAYOUT = HISTORY_LAYOUTS[LAYOUT_NAME];
+if (!LAYOUT)
+  throw new Error(
+    `HISTORY_LAYOUT=${LAYOUT_NAME} is not a layout: ${Object.keys(HISTORY_LAYOUTS).join(', ')}.`,
+  );
+const START = LAYOUT.start;
 const YESTERDAY = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
 /** SIM_PLAN_DAYS=n plans n days past yesterday and stops before writing anything — a check of the planner. */
 const PLAN_DAYS = Number(process.env.SIM_PLAN_DAYS || 0);
@@ -78,26 +86,22 @@ const RESUME = process.argv.includes('--resume');
 const GESTATION = 115;
 const NURSING = 26;
 const WEAN_TO_SERVICE = 5;
-const COHORT_WINDOW = 28;
+const COHORT_WINDOW = LAYOUT.cohortWindow;
 /**
  * Sows served in the same ISO week on a farm, of one breed, make one service batch — the batch the Farrowing
  * Report reads, and the one a year later is matched to. Each is housed in its farm's service line.
  */
-const SERVICE_SHED: Record<string, string> = { MUL100: 'MU1', POR100: 'PSL' };
+const SERVICE_SHED: Record<string, string> = LAYOUT.serviceShed;
 /**
- * Where a MULTIPLIER service batch's sows are for each stage — the houses the old stage batches used.
- * A stage's scheduler is placed there, so data entry and the Feed Forecast find the house's silo;
+ * Where a service batch's sows are for each stage on the layout's breeding farm — the houses the old stage batches
+ * used. A stage's scheduler is placed there, so data entry and the Feed Forecast find the house's silo;
  * left at the service shed, the farrowing and gestation silos had no batch to feed.
  */
-const STAGE_HOUSE: Record<string, string> = {
-  REARING: 'MUGR1',
-  FLUSH: 'MUGR2',
-  GESTATION: 'MUDSW 1-1',
-  FARROWING: 'MUFHE1',
-  LACTATION: 'MUFHE2',
-};
+const STAGE_HOUSE: Record<string, string> = LAYOUT.stageHouse;
+/** The stage a replacement gilt is reared in (REARING at Triple C, GILT_REARING at Highveld). */
+const REARING = LAYOUT.rearingStage;
 const SOW_STAGES = [
-  'REARING',
+  REARING,
   'FLUSH',
   'INSEMINATION',
   'GESTATION',
@@ -106,37 +110,19 @@ const SOW_STAGES = [
   'PRODUCTIVE_SOW',
 ];
 /** Days from a cohort's weaning to each move; sold at 18 weeks on the farm. */
-const COHORT_MOVES: Array<{ day: number; to: string }> = [
-  { day: 42, to: 'DOUBLE_STOCK' },
-  { day: 70, to: 'GROWER' },
-];
-const COHORT_SALE_DAY = 126;
+const COHORT_MOVES: Array<{ day: number; to: string }> = LAYOUT.cohortMoves;
+const COHORT_SALE_DAY = LAYOUT.cohortSaleDay;
 /**
- * The houses a cohort moves through, from the location template: weaner houses
- * for Weaner, double-stock houses for Double Stock, grower houses for Grower
- * (MUGR1-3 hold the gilt batches). A cohort takes the next house in turn, and
- * the move is the batch's shed change, as a user records it — a stage transfer
- * alone leaves the litter in the farrowing house it was born in, where the
- * forecast finds no silo with its feed.
+ * The houses a cohort moves through, from the location template (Triple C: weaner houses for Weaner, double-stock
+ * houses for Double Stock, grower houses for Grower; MUGR1-3 hold the gilt batches). A cohort takes the next house in
+ * turn, and the move is the batch's shed change, as a user records it — a stage transfer alone leaves the litter in
+ * the farrowing house it was born in, where the forecast finds no silo with its feed. A house on another farm is
+ * reached by a batch transfer instead, since a batch's shed stays on its own farm.
  */
-const HOUSES: Record<string, string[]> = {
-  WEANER: ['MUWN1', 'MUWN2', 'MUWN3', 'MUWN4', 'MUWN5', 'MUWN6'],
-  DOUBLE_STOCK: ['MUDST1P1', 'MUDST2P1', 'MUDST3P1', 'MUDST4P1'],
-  GROWER: ['MUGR4', 'MUGR5', 'MUGR6', 'MUGR7', 'MUGR8', 'MUGR9', 'MUGR10'],
-};
+const HOUSES: Record<string, string[]> = LAYOUT.houses;
 /** Daily death risk a head, by stage of a batch-wise batch. */
-const DAILY_DEATH_RISK: Record<string, number> = {
-  LACTATION: 0.003,
-  WEANER: 0.0004,
-  DOUBLE_STOCK: 0.0004,
-  GROWER: 0.0002,
-};
-const DEAD_WEIGHT_KG: Record<string, number> = {
-  LACTATION: 2,
-  WEANER: 14,
-  DOUBLE_STOCK: 38,
-  GROWER: 75,
-};
+const DAILY_DEATH_RISK: Record<string, number> = LAYOUT.dailyDeathRisk;
+const DEAD_WEIGHT_KG: Record<string, number> = LAYOUT.deadWeightKg;
 /** Sale price a kilogram live weight, and the weight a finished pig leaves at. */
 const SALE_PRICE_PER_KG = 2.1;
 const SALE_WEIGHT_KG = 118;
@@ -296,9 +282,9 @@ async function simulate(
   const [admin] = await t
     .select()
     .from(schema.userMaster)
-    .where(eq(schema.userMaster.email, `company.admin@${EMAIL_DOMAIN}`))
+    .where(eq(schema.userMaster.email, LAYOUT.adminEmail(EMAIL_DOMAIN)))
     .limit(1);
-  if (!admin) throw new Error(`company.admin@${EMAIL_DOMAIN} is missing.`);
+  if (!admin) throw new Error(`${LAYOUT.adminEmail(EMAIL_DOMAIN)} is missing.`);
   companyId = admin.company_id;
   actor = {
     userId: admin.user_id,
@@ -307,10 +293,17 @@ async function simulate(
     email: admin.email,
   };
 
-  const stageRows = await t.select().from(schema.stageMaster);
+  // A code may be both a tenant template and the company's own copy (Highveld's stages): the company's row wins, as
+  // it does in the app's own lookups. Ordered so it is the one a Map keeps. A tenant with no copies is unaffected.
+  const own = <T extends { company_id?: string | null }>(rows: T[]) =>
+    [...rows].sort(
+      (a, z) =>
+        Number(a.company_id === companyId) - Number(z.company_id === companyId),
+    );
+  const stageRows = own(await t.select().from(schema.stageMaster));
   const stageId = new Map(stageRows.map((s) => [s.stage_code, s.stage_id]));
   const stageCode = new Map(stageRows.map((s) => [s.stage_id, s.stage_code]));
-  const items = await t.select().from(schema.itemMaster);
+  const items = own(await t.select().from(schema.itemMaster));
   const itemByCode = new Map(items.map((i) => [i.item_code, i]));
   const itemById = new Map(items.map((i) => [i.item_id, i]));
   const breedById = new Map(
@@ -319,7 +312,7 @@ async function simulate(
       b.breed_code,
     ]),
   );
-  const locationRows = await t.select().from(schema.locationMaster);
+  const locationRows = own(await t.select().from(schema.locationMaster));
   const locationByCode = new Map(
     locationRows.map((l) => [l.location_code, l.location_id]),
   );
@@ -327,32 +320,129 @@ async function simulate(
     locationRows.map((l) => [l.location_id, l.location_code]),
   );
   let housed = 0;
-  /** The next house of a stage, in turn. */
+  const housedIn = new Map<string, number>();
+  /** The next house of a stage, in turn: one turn for every stage, or each stage its own (LAYOUT.houseTurnPerStage). */
   const houseFor = (stage: string) => {
     const list = HOUSES[stage];
     if (!list) return null;
-    return locationByCode.get(list[housed++ % list.length]) ?? null;
+    let n: number;
+    if (LAYOUT.houseTurnPerStage) {
+      n = housedIn.get(stage) ?? 0;
+      housedIn.set(stage, n + 1);
+    } else n = housed++;
+    return locationByCode.get(list[n % list.length]) ?? null;
+  };
+  /** The farm a house (or pen) stands on: its farm_id, else the FARM found by walking up its parents. */
+  const locationById = new Map(locationRows.map((l) => [l.location_id, l]));
+  const farmOfLocation = {
+    get(id: string): string | null {
+      let l = locationById.get(id);
+      for (let hop = 0; l && hop < 6; hop += 1) {
+        if (l.location_type === 'FARM') return l.location_id;
+        if (l.farm_id) return l.farm_id;
+        l = locationById.get(l.parent_location_id ?? '');
+      }
+      return null;
+    },
   };
   const pigletItem = itemByCode.get('BIO-SWINE-PIGLET');
   if (!pigletItem)
     throw new Error(
       'The piglet living-asset item BIO-SWINE-PIGLET is missing.',
     );
-  // MULTIPLIER's store: with Porta's store (PST1) in the tenant, "the first store" could be Porta's.
+  // The layout names its store (Triple C: MULTIPLIER's, since with Porta's store PST1 in the tenant "the first store"
+  // could be Porta's; Highveld: the Green Valley central store).
   const [store] = await t
     .select()
     .from(schema.locationMaster)
     .where(
       and(
         eq(schema.locationMaster.location_type, 'STORE'),
-        eq(schema.locationMaster.location_code, 'MST1'),
+        eq(schema.locationMaster.location_code, LAYOUT.storeCode),
       ),
     )
     .limit(1);
   if (!store) throw new Error('The farm store is missing.');
-  const reasons = (await t.select().from(schema.reasonMaster)).filter(
+  // The farm's own boars: their semen for AI (LAYOUT.semen), and the sire named on a seller's service.
+  const boars = (await t.select().from(schema.animalRegister))
+    .filter(
+      (a) =>
+        a.animal_type === 'BOAR' &&
+        a.status === 'ACTIVE' &&
+        !!a.current_batch_id,
+    )
+    .sort((a, z) => a.animal_code.localeCompare(z.animal_code));
+  const semenItem = LAYOUT.semen
+    ? itemByCode.get(LAYOUT.semen.itemCode)
+    : undefined;
+  if (LAYOUT.semen && (!semenItem || !boars.length))
+    throw new Error(
+      `AI needs the semen item ${LAYOUT.semen.itemCode} and a boar in a batch.`,
+    );
+  /** Lots collected so far: the newest in date with doses left serves the day's AI services. */
+  const semenLots: Array<{ id: string; date: string; left: number }> = [];
+  let collections = 0;
+  async function collectSemen(day: string) {
+    if (!LAYOUT.semen || !semenItem) return;
+    const weekday = ((new Date(day).getUTCDay() + 6) % 7) + 1;
+    if (!LAYOUT.semen.weekdays.includes(weekday)) return;
+    const boar = boars[collections++ % boars.length];
+    try {
+      await breeding.recordSemenCollection(
+        {
+          company_id: companyId,
+          boar_animal_id: boar.animal_id,
+          boar_batch_id: boar.current_batch_id,
+          collection_date: day,
+          doses_collected: LAYOUT.semen.doses,
+          output_item_id: semenItem.item_id,
+          volume_ml: 250 + Math.round(draw(`${day}:vol`) * 100),
+          motility_pct: 78 + Math.round(draw(`${day}:mot`) * 12),
+        } as any,
+        tenantId,
+        actor,
+      );
+      const [lot] = await t
+        .select()
+        .from(schema.semenBatch)
+        .where(
+          and(
+            eq(schema.semenBatch.boar_animal_id, boar.animal_id),
+            sql`${schema.semenBatch.collection_date} = ${day}`,
+          ),
+        )
+        .limit(1);
+      if (lot)
+        semenLots.push({
+          id: lot.semen_batch_id,
+          date: day,
+          left: LAYOUT.semen.doses,
+        });
+      stats.events += 1;
+    } catch (error) {
+      fail(`semen collection ${boar.animal_code} ${day}`, error);
+    }
+  }
+  /** The newest lot collected on or before the day, still in date (shelf life), with a dose left; the dose is taken. */
+  function semenLotFor(day: string): string | undefined {
+    const shelf = Number(semenItem?.shelf_life_days ?? 5);
+    for (let i = semenLots.length - 1; i >= 0; i -= 1) {
+      const lot = semenLots[i];
+      if (lot.date > day || lot.left < 1) continue;
+      if (daysBetween(lot.date, day) >= shelf) break;
+      lot.left -= 1;
+      return lot.id;
+    }
+    return undefined;
+  }
+
+  const allReasons = (await t.select().from(schema.reasonMaster)).filter(
     (r) => r.category === 'MORTALITY' && !r.deleted_at,
   );
+  // The company's own reasons when it has them: a tenant template beside them is refused as "not available in this
+  // workspace" (Highveld has both; Triple C only its own, so nothing changes there).
+  const ownReasons = allReasons.filter((r) => r.company_id === companyId);
+  const reasons = ownReasons.length ? ownReasons : allReasons;
   const reasonFor = (stage: string, key: string) => {
     const fits = reasons.filter((r) =>
       JSON.stringify(r.applicable_stages ?? '').includes(stage),
@@ -519,7 +609,7 @@ async function simulate(
         .sort((x, y) => iso(y.mating_date).localeCompare(iso(x.mating_date)));
       if (!last) {
         // Never served: a rearing gilt flushes at 26 weeks and is served a fortnight later.
-        if (stage === 'REARING') {
+        if (stage === REARING) {
           const dob = iso(a.dob) || addDays(FROM, -140);
           const flush = later(addDays(dob, 182));
           if (flush <= END)
@@ -599,7 +689,7 @@ async function simulate(
     const sheet = porta.get(code);
     if (sheet) {
       // A Porta animal is served on the day her breeding record gives; a gilt is flushed a fortnight before it.
-      if (stage === 'REARING') {
+      if (stage === REARING) {
         const flush = addDays(sheet.service.matingDate, -14);
         if (flush >= floor && flush <= END)
           events.push({
@@ -615,13 +705,13 @@ async function simulate(
         code,
         sheet.service.matingDate,
         floor,
-        stage === 'REARING' ? 'FLUSH' : stage,
+        stage === REARING ? 'FLUSH' : stage,
         true,
       );
       continue;
     }
     switch (stage) {
-      case 'REARING': {
+      case REARING: {
         const dob = iso(a.dob) || addDays(floor, -140);
         const flush = addDays(dob, 182);
         if (flush <= END)
@@ -736,11 +826,7 @@ async function simulate(
   };
   const cohorts: Cohort[] = [];
   const cohortOpenFor = new Map<string, Cohort>();
-  const pipelineStart: Record<string, number> = {
-    WEANER: 0,
-    DOUBLE_STOCK: -42,
-    GROWER: -70,
-  };
+  const pipelineStart: Record<string, number> = LAYOUT.pipelineStart;
   if (!RESUME) {
     for (const b of herdBatches.filter(
       (x) => x.tracking_mode === 'BATCH_WISE',
@@ -749,7 +835,12 @@ async function simulate(
       cohorts.push({
         batchId: b.batch_id,
         breedId: b.breed_id,
-        start: addDays(iso(b.start_date), pipelineStart[stage] ?? 0),
+        start: addDays(
+          iso(b.start_date),
+          LAYOUT.pipelineStartByRemarks[b.remarks ?? ''] ??
+            pipelineStart[stage] ??
+            0,
+        ),
         key: `pipeline:${b.batch_no}`,
       });
     }
@@ -763,7 +854,7 @@ async function simulate(
         !(RESUME && frozen(x)),
     )) {
       const stage = stageCode.get(b.stage_id ?? '') ?? '';
-      if (!['WEANER', 'DOUBLE_STOCK', 'GROWER'].includes(stage)) continue;
+      if (!LAYOUT.cohortStages.includes(stage)) continue;
       const opened = farrows
         .filter(
           (f) =>
@@ -822,7 +913,7 @@ async function simulate(
       try {
         await schedulers.createForStage(id, sid, tenantId, actor);
         const house =
-          farm === 'MUL100'
+          farm === LAYOUT.stageHouseFarm
             ? locationByCode.get(STAGE_HOUSE[code] ?? '')
             : undefined;
         if (house)
@@ -921,21 +1012,56 @@ async function simulate(
         }
         case 'MATE': {
           // A service before the history began (the seller's) stays where it is.
-          const batchId =
-            e.date >= START
-              ? await toServiceBatch(animal, e.date)
-              : animal.current_batch_id;
+          const seller = e.date < START;
+          const batchId = !seller
+            ? await toServiceBatch(animal, e.date)
+            : animal.current_batch_id;
+          const insemination = stageId.get('INSEMINATION');
+          const back = animal.current_stage_id;
+          const detour =
+            seller &&
+            LAYOUT.sellerServicesNatural &&
+            !!insemination &&
+            back !== insemination;
+          const move = (to: string, reason: string) =>
+            animals.transitionStage(
+              e.animalId,
+              { to_stage_id: to, transition_date: START, reason } as any,
+              tenantId,
+              actor,
+            );
+          if (detour)
+            await move(insemination!, 'Service before purchase recorded');
+          const natural = seller && LAYOUT.sellerServicesNatural;
+          const lotId =
+            !natural && LAYOUT.semen ? semenLotFor(e.date) : undefined;
+          if (!natural && LAYOUT.semen && !lotId)
+            throw new Error(`no semen lot in date for ${e.date}`);
           const made: any = await breeding.recordMating(
             {
               sow_animal_id: e.animalId,
               batch_id: batchId,
-              mating_type: 'AI' as any,
+              mating_type: (natural ? 'NATURAL_MATING' : 'AI') as any,
+              ...(natural
+                ? {
+                    boar_animal_id:
+                      boars[between(`${e.animalId}:sire`, 0, boars.length - 1)]
+                        ?.animal_id,
+                  }
+                : {}),
+              ...(lotId ? { semen_lot_id: lotId, semen_dose_qty: 1 } : {}),
               mating_date: e.date,
               expected_farrowing_date: addDays(e.date, GESTATION),
             } as any,
             tenantId,
             actor,
           );
+          if (detour && back) {
+            // The movement log orders one day's moves by created_at, to the second: the move back must be a second
+            // later than the move out, or her stage that day reads as either.
+            await new Promise((r) => setTimeout(r, 1100));
+            await move(back, 'Back to her stage');
+          }
           const id = made?.breeding_id ?? made?.data?.breeding_id;
           if (id) matingOf.set(`${e.animalId}:${e.cycle}`, id);
           lastService.set(e.animalId, e.date);
@@ -1073,6 +1199,72 @@ async function simulate(
     }
   }
 
+  /**
+   * Moves a cohort to a house on another farm (Highveld: Hillside weaners to Riverside's grower houses). The app keeps
+   * a batch on its own farm, so the head go by a head-count batch transfer into a batch opened there at the new stage,
+   * opened empty the way a farrowing's weaner batch is, and the old batch is closed. The transfer carries their value.
+   */
+  async function moveToFarm(
+    b: typeof schema.batchHeader.$inferSelect,
+    stage: string,
+    shedId: string,
+    day: string,
+  ): Promise<string> {
+    const head = Math.floor(
+      Number(b.closing_quantity ?? b.opening_quantity ?? 0),
+    );
+    const [line] = await t
+      .select()
+      .from(schema.batchInputLine)
+      .where(eq(schema.batchInputLine.batch_id, b.batch_id))
+      .limit(1);
+    if (!line) throw new Error(`${b.batch_no} has no input line to copy.`);
+    const made: any = await batches.create(
+      {
+        company_id: companyId,
+        lob_id: b.lob_id,
+        operational_area_id: b.operational_area_id,
+        costing_method: 'BIO_ASSET',
+        tracking_mode: 'BATCH_WISE',
+        breed_id: b.breed_id,
+        stage_id: stageId.get(stage),
+        shed_id: shedId,
+        start_date: day,
+        uom: 'HEAD',
+        opening_quantity: 0,
+        input_lines: [
+          { item_id: line.item_id, quantity: 0, uom: 'HEAD', rate: 0 },
+        ],
+        remarks: `${b.batch_no} moved on to ${stage}`,
+      } as any,
+      tenantId,
+      actor,
+      { opensEmpty: true },
+    );
+    const id = made?.batch_id ?? made?.data?.batch_id;
+    await batches.activate(id, tenantId, actor);
+    if (head > 0)
+      await transfers.create(
+        {
+          company_id: companyId,
+          to_batch_id: id,
+          transfer_date: day,
+          quantity: head,
+          reason: `Moved to ${stage.toLowerCase()} house`,
+        } as any,
+        tenantId,
+        b.batch_id,
+        actor,
+      );
+    await batches.close(
+      b.batch_id,
+      { actual_end_date: day } as any,
+      tenantId,
+      actor,
+    );
+    return id;
+  }
+
   async function cohortMoves(day: string) {
     for (const c of cohorts) {
       const age = daysBetween(c.start, day);
@@ -1093,6 +1285,13 @@ async function simulate(
             // The house is the move's destination, so the new stage's scheduler — where data entry and the
             // feed forecast place the batch — starts there; the shed change keeps the batch record in step.
             const house = houseFor(m.to);
+            const houseFarm = house ? farmOfLocation.get(house) : null;
+            if (house && b.farm_id && houseFarm && houseFarm !== b.farm_id) {
+              // A batch's shed stays on its farm, so the cohort goes on in a batch of its own there.
+              c.batchId = await moveToFarm(b, m.to, house, day);
+              stats.events += 1;
+              break;
+            }
             await batches.transferStage(
               c.batchId,
               {
@@ -1216,9 +1415,16 @@ async function simulate(
         if (room < Math.ceil(needed))
           throw new Error(`silo full: ${room} kg free, ${needed} kg needed`);
       }
+      // A farm's own store fed from the central one (Highveld) is sent a lorry-load: 10 t, or more if a draw needs it.
+      const farmStore =
+        LAYOUT.farmStoresFedFromCentral &&
+        silo &&
+        locationRows.find((l) => l.location_id === warehouseId)
+          ?.location_type === 'STORE';
       // A silo is filled a few days ahead, the store a month.
-      const qty =
-        warehouseId === store!.location_id
+      const qty = farmStore
+        ? Math.max(10000, Math.ceil(needed * 10))
+        : warehouseId === store!.location_id
           ? Math.max(20000, Math.ceil(needed * 40))
           : Math.min(room, Math.max(2000, Math.ceil(needed * 10)));
       const made: any = await receipts.create(
@@ -1226,7 +1432,7 @@ async function simulate(
           company_id: companyId,
           warehouse_id: store!.location_id,
           posting_date: day,
-          remarks: 'Triple C showcase — feed bought in',
+          remarks: LAYOUT.receiptRemark,
           lines: [
             {
               item_id: itemId,
@@ -1253,7 +1459,7 @@ async function simulate(
             from_warehouse_id: store!.location_id,
             to_warehouse_id: warehouseId,
             posting_date: day,
-            remarks: 'Triple C showcase — silo filled',
+            remarks: LAYOUT.transferRemark,
             lines: [
               {
                 item_id: itemId,
@@ -1397,7 +1603,12 @@ async function simulate(
             if (namedId)
               warehouseOf.set(`${b.batch_id}:${line.item_id}`, namedId);
             const lots = await lotsFor(b, line, day, qty);
-            await buyIn(line.item_id, day, qty * 3, lots.warehouseId);
+            await buyIn(
+              line.item_id,
+              day,
+              qty * 3,
+              namedId ?? lots.warehouseId,
+            );
             const again = await lotsFor(b, line, day, qty);
             if (again.lotNo) dto.lot_no = again.lotNo;
             await entries.postEntry(b.batch_id, dto as any, tenantId, actor);
@@ -1654,6 +1865,7 @@ async function simulate(
       for (const e of events) if (e.date < START) todays.push(e);
     while (cursor < events.length && events[cursor].date === day)
       todays.push(events[cursor++]);
+    await isolated(() => collectSemen(day));
     for (const e of todays) await isolated(() => runEvent(e));
     await isolated(() => cohortMoves(day));
 
