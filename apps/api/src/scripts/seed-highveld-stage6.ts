@@ -13,6 +13,7 @@ const API = (
   process.env.NAVFARM_API_URL || 'http://localhost:2877/api/v1'
 ).replace(/\/$/, '');
 const TENANT_CODE = 'example';
+const TENANT_ADMIN = 'farai.mutasa@highveldpork.co.zw';
 const COMPANY_ADMIN = 'chipo.ndlovu@highveldpork.co.zw';
 const PASSWORD = process.env.HIGHVELD_PASSWORD || '';
 
@@ -371,6 +372,71 @@ async function apply() {
       made += 1;
     }
     return `${made} created (switched off)`;
+  });
+
+  // The feed requisition drafted by stage 5 can be sent only on the farm's Sunday, after a stock count posted that day.
+  // On a Sunday this posts that count (approved by the tenant admin, as the app requires) and sends the requisition.
+  // HIGHVELD_ANY_DAY=1 runs the count part on any day to rehearse it; the send is then refused by the app.
+  await step('requisition send', async () => {
+    const draft = await one(
+      "SELECT requisition_id FROM requisition WHERE status = 'DRAFT' AND req_no LIKE 'REQ-LOC-003-%' ORDER BY created_at LIMIT 1",
+    );
+    if (!draft) return 'no draft requisition to send';
+    const ev = await must(
+      'GET',
+      `/feed-stock-count/evidence?companyId=${company}&farmId=${riverside}`,
+    );
+    const sunday = new Date(`${ev.postingDate}T00:00:00Z`).getUTCDay() === 0;
+    if (!sunday && !process.env.HIGHVELD_ANY_DAY)
+      return 'waiting for a Sunday: run this script again then';
+    const postedToday = await one(
+      "SELECT 1 x FROM feed_stock_count WHERE farm_id = ? AND status = 'POSTED' AND DATE(posted_at) = CURDATE() LIMIT 1",
+      [riverside],
+    );
+    if (!postedToday) {
+      const reason = (
+        await one(
+          "SELECT reason_id FROM reason_master WHERE reason_code = 'ADJ-002' AND company_id IS NOT NULL AND deleted_at IS NULL",
+        )
+      ).reason_id;
+      const count = await must('POST', '/feed-stock-count', {
+        companyId: company,
+        farmId: riverside,
+        countedAt: ev.countedAt,
+        scheduleSource: 'ON_DEMAND',
+        countType: 'WEEKLY',
+        lines: ev.pairs.map((p: any) => ({
+          siloId: p.siloId,
+          itemId: p.itemId,
+          countedQtyKg: Math.round(p.systemQtyKg * 0.995),
+          reasonId: reason,
+        })),
+      });
+      const submitted = await must(
+        'POST',
+        `/feed-stock-count/${count.count_id}/submit`,
+        {},
+      );
+      const admin = await call('POST', '/auth/login', {
+        email: TENANT_ADMIN,
+        password: PASSWORD,
+      });
+      if (admin.status >= 300) throw new Error('tenant admin login failed');
+      const keep = token;
+      token = admin.data.access_token ?? admin.data.accessToken;
+      try {
+        await must(
+          'POST',
+          `/approval/${submitted.approval_request_id}/approve`,
+          {},
+        );
+      } finally {
+        token = keep;
+      }
+      await must('POST', `/feed-stock-count/${count.count_id}/post`, {});
+    }
+    await must('POST', `/feed-requisition/${draft.requisition_id}/submit`, {});
+    return 'count posted and requisition sent for approval';
   });
 
   await db.end();

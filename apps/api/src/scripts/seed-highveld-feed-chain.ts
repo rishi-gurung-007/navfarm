@@ -257,7 +257,7 @@ async function apply() {
         )
       )
         continue;
-      const ingredients = [];
+      const ingredients: Record<string, unknown>[] = [];
       for (const [i, r] of RAW.entries())
         ingredients.push({
           item_id: await itemId(r.code),
@@ -323,7 +323,7 @@ async function apply() {
     let made = 0;
     for (const f of BULK) {
       if (await locationId(f.silo)) continue;
-      const sheds = [];
+      const sheds: (string | undefined)[] = [];
       for (const s of f.sheds) sheds.push(await locationId(s));
       const silo = await must('POST', '/location', {
         company_id: company,
