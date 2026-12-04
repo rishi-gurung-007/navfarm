@@ -189,7 +189,10 @@ async function apply() {
     const best = new Map<string, any>();
     for (const r of sources) {
       const key = `${r.stage_id}|${r.breed_id}`;
-      if (r.n_lines > 0 && (!best.has(key) || r.n_lines > best.get(key).n_lines))
+      if (
+        r.n_lines > 0 &&
+        (!best.has(key) || r.n_lines > best.get(key).n_lines)
+      )
         best.set(key, r);
     }
     let made = 0;
@@ -214,10 +217,14 @@ async function apply() {
         data_entry_level: 'SHED',
         notes: 'Copied from the batch schedulers in use',
       });
-      await must('POST', `/system-scheduler/${created.system_scheduler_id}/copy-lines`, {
-        source_type: 'BATCH',
-        source_id: r.scheduler_id,
-      });
+      await must(
+        'POST',
+        `/system-scheduler/${created.system_scheduler_id}/copy-lines`,
+        {
+          source_type: 'BATCH',
+          source_id: r.scheduler_id,
+        },
+      );
       made += 1;
     }
     return `${made} created from ${best.size} stages`;
