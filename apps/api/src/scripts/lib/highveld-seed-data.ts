@@ -161,9 +161,9 @@ export const HV_EXTRA_STAGES = [
     next_stage_code: 'GROWER',
     stage_category: 'PRODUCTIVE',
     stage_sequence: 9,
-    typical_duration_days: 42,
+    typical_duration_days: 49,
     stage_description:
-      'Weaned pigs, 4 to 10 weeks of age, in the Hillside weaner houses.',
+      'Weaned pigs, 4 to 11 weeks of age, in the Hillside weaner houses.',
   },
   {
     stage_code: 'GROWER',
@@ -171,17 +171,17 @@ export const HV_EXTRA_STAGES = [
     next_stage_code: 'FINISHER',
     stage_category: 'PRODUCTIVE',
     stage_sequence: 10,
-    typical_duration_days: 42,
-    stage_description: 'Growers, 10 to 16 weeks of age, at Riverside.',
+    typical_duration_days: 49,
+    stage_description: 'Growers, 11 to 18 weeks of age, at Riverside.',
   },
   {
     stage_code: 'FINISHER',
     stage_name: 'Finisher',
     stage_category: 'OUTPUT',
     stage_sequence: 11,
-    typical_duration_days: 42,
+    typical_duration_days: 49,
     stage_description:
-      'Finishers, 16 to 22 weeks of age, at Riverside, sold at about 110 kg.',
+      'Finishers, 18 to 25 weeks of age, at Riverside, sold at about 110 kg.',
   },
 ];
 
@@ -547,7 +547,7 @@ export const HV_LIFECYCLE: HvLifecycleRow[] = [
     stage: 'WEANER',
     farm: 'HILLSIDE',
     from: 3,
-    to: 6,
+    to: 7,
     feed: HV_FEED.SOW_WEANER,
     feedKg: 1.0,
     bodyWeightKg: 28,
@@ -559,7 +559,7 @@ export const HV_LIFECYCLE: HvLifecycleRow[] = [
     stage: 'GROWER',
     farm: 'RIVERSIDE',
     from: 0,
-    to: 6,
+    to: 7,
     feed: HV_FEED.GROWER,
     feedKg: 1.9,
     bodyWeightKg: 62,
@@ -571,9 +571,9 @@ export const HV_LIFECYCLE: HvLifecycleRow[] = [
     stage: 'FINISHER',
     farm: 'RIVERSIDE',
     from: 0,
-    to: 6,
+    to: 7,
     feed: HV_FEED.FINISHER,
-    feedKg: 2.7,
+    feedKg: 2.5,
     bodyWeightKg: 110,
     adgKg: 0.95,
     fcr: 2.8,
@@ -720,7 +720,7 @@ export const HV_KPIS: Array<{
   {
     stage: 'WEANER',
     from: 3,
-    to: 6,
+    to: 7,
     kpis: [
       { metric: 'BODY_WEIGHT', uom: 'KG', average_value: 28, lower_limit: 25 },
       { metric: 'ADG', uom: 'KG', average_value: 0.55, lower_limit: 0.48 },
@@ -736,7 +736,7 @@ export const HV_KPIS: Array<{
   {
     stage: 'GROWER',
     from: 0,
-    to: 6,
+    to: 7,
     kpis: [
       { metric: 'BODY_WEIGHT', uom: 'KG', average_value: 62, lower_limit: 58 },
       { metric: 'ADG', uom: 'KG', average_value: 0.8, lower_limit: 0.72 },
@@ -752,7 +752,7 @@ export const HV_KPIS: Array<{
   {
     stage: 'FINISHER',
     from: 0,
-    to: 6,
+    to: 7,
     kpis: [
       {
         metric: 'BODY_WEIGHT',
@@ -1086,6 +1086,25 @@ export const HV_BUDGET = {
     'LOC-002': { staff: 6800, other: 3600 },
     'LOC-003': { staff: 4200, other: 2400 },
   } as Record<string, { staff: number; other: number }>,
+};
+
+/**
+ * The company's registration number: a made-up value in the Zimbabwe Companies Registry's number/year form, in place
+ * of the keyboard filler typed at signup.
+ */
+export const HV_REGISTRATION_NO = '4127/2011';
+
+/**
+ * Overheads are posted by journal, one per farm and reporting period from the herd's first period to the last one
+ * that has closed by stage 4: staff to 4610 and other overheads to 4600 under the farm's cost centre (CC-<farm code>),
+ * paid from 1100 Cash at Bank, on the period's last day. Amounts are HV_BUDGET.overheadsPer4Weeks scaled to the
+ * period's length.
+ */
+export const HV_OVERHEADS = {
+  firstPeriod: '2026-06',
+  staffAccount: '4610',
+  otherAccount: '4600',
+  bankAccount: '1100',
 };
 
 /** Who buys Highveld's finished pigs. */

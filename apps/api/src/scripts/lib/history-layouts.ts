@@ -58,6 +58,19 @@ export interface HistoryLayout {
    * service only with a lot collected before it. She is moved to Insemination for it and back to her stage.
    */
   sellerServicesNatural: boolean;
+  /**
+   * After a batch-wise batch changes stage, start that stage's scheduler on the day of the move, through the same
+   * scheduler edit a user makes. The app dates every stage's scheduler from the batch's start and re-dates only
+   * animal-wise batches (alignToStageEntry), while the lifecycle's weeks count from the day a stage is entered. Without
+   * this, a litter lot's weaner lines and a Riverside batch's finisher lines fall before the move, and the stage is
+   * played with no feed and no weights. False keeps Triple C's history as it was.
+   */
+  alignBatchWiseStageSchedulers: boolean;
+  /**
+   * A batch-wise cohort's live weight through a stage: from `fromKg` on the day it enters to `toKg` after `days`,
+   * evenly. Its weighings take this (within 3%) instead of the stage's one weight target. Absent: the target, as before.
+   */
+  growthCurve?: Record<string, { fromKg: number; toKg: number; days: number }>;
 }
 
 export const TRIPLEC_LAYOUT: HistoryLayout = {
@@ -103,6 +116,7 @@ export const TRIPLEC_LAYOUT: HistoryLayout = {
   deadWeightKg: { LACTATION: 2, WEANER: 14, DOUBLE_STOCK: 38, GROWER: 75 },
   semen: null,
   sellerServicesNatural: false,
+  alignBatchWiseStageSchedulers: false,
 };
 
 /** Days a Highveld litter nurses before weaning (the engine's NURSING). */
@@ -160,6 +174,13 @@ export const HIGHVELD_LAYOUT: HistoryLayout = {
   deadWeightKg: { LACTATION: 2, WEANER: 14, GROWER: 45, FINISHER: 90 },
   semen: { itemCode: 'HV-AI-TEMPO', weekdays: [1, 4], doses: 30 },
   sellerServicesNatural: true,
+  alignBatchWiseStageSchedulers: true,
+  // Weaned at 7 kg; about 28 kg at 70 days (the weaner target), 32 kg at 11 weeks; 70 kg off grower; sold at 110 kg.
+  growthCurve: {
+    WEANER: { fromKg: 7, toKg: 32, days: 49 },
+    GROWER: { fromKg: 32, toKg: 70, days: 49 },
+    FINISHER: { fromKg: 70, toKg: 112, days: 49 },
+  },
 };
 
 export const HISTORY_LAYOUTS: Record<string, HistoryLayout> = {

@@ -844,6 +844,21 @@ async function simulate(
         key: `pipeline:${b.batch_no}`,
       });
     }
+    // An opening cohort is already part-way through its stage on the first day, so its scheduler starts on the day the
+    // cohort entered that stage (its weaning plus the stage's move day), as a user would set it: a grower in its fourth
+    // week is fed and weighed by the fourth week's band.
+    for (const c of cohorts) {
+      const b = herdBatches.find((x) => x.batch_id === c.batchId);
+      const stage = stageCode.get(b?.stage_id ?? '') ?? '';
+      if (!LAYOUT.cohortStages.includes(stage)) continue;
+      // Never after the first day: a cohort a few days short of its stage on paper is fed by that stage from day one.
+      const entered = addDays(c.start, -(pipelineStart[stage] ?? 0));
+      await alignStageScheduler(
+        c.batchId,
+        stage,
+        entered < FROM ? entered : FROM,
+      );
+    }
   } else {
     // The cohorts still on the farm, each dated from the weaning that opened it.
     const farrows = await t.select().from(schema.farrowingRecord);
@@ -1179,6 +1194,7 @@ async function simulate(
               tenantId,
               actor,
             );
+            await alignStageScheduler(f.lotId!, 'WEANER', e.date);
             if (house)
               await batches.changeShed(f.lotId!, house, tenantId, actor);
             const cohort = {
@@ -1302,6 +1318,7 @@ async function simulate(
               tenantId,
               actor,
             );
+            await alignStageScheduler(c.batchId, m.to, day);
             if (house)
               await batches.changeShed(c.batchId, house, tenantId, actor);
             stats.events += 1;
@@ -1347,6 +1364,51 @@ async function simulate(
     if (d.is_active !== false) customDays.get(d.line_id)!.add(d.day_number);
   }
   /** Mirrors BatchService.loadScheduleLinesForHeader: the lines of a header due on a date. */
+  /**
+   * A batch-wise batch's new stage starts its scheduler on the day of the move (LAYOUT.alignBatchWiseStageSchedulers),
+   * through the scheduler edit a user makes on the Schedulers page; the app re-dates only animal-wise batches.
+   */
+  async function alignStageScheduler(
+    batchId: string,
+    code: string,
+    day: string,
+  ) {
+    if (!LAYOUT.alignBatchWiseStageSchedulers) return;
+    const [batch] = await t
+      .select({ tracking_mode: schema.batchHeader.tracking_mode })
+      .from(schema.batchHeader)
+      .where(eq(schema.batchHeader.batch_id, batchId))
+      .limit(1);
+    if (!batch || batch.tracking_mode === 'ANIMAL_WISE') return;
+    const [row] = await t
+      .select({ header: schema.schedulerHeader })
+      .from(schema.schedulerHeader)
+      .innerJoin(
+        schema.stageMaster,
+        eq(schema.schedulerHeader.stage_id, schema.stageMaster.stage_id),
+      )
+      .where(
+        and(
+          eq(schema.schedulerHeader.batch_id, batchId),
+          eq(schema.stageMaster.stage_code, code),
+        ),
+      )
+      .limit(1);
+    if (!row) return;
+    const from = iso(row.header.effective_from);
+    if (from === day) return;
+    const to = row.header.effective_to ? iso(row.header.effective_to) : null;
+    await schedulers.updateHeader(
+      row.header.scheduler_id,
+      {
+        effective_from: day,
+        ...(to ? { effective_to: addDays(day, daysBetween(from, to)) } : {}),
+      } as any,
+      tenantId,
+      actor,
+    );
+  }
+
   async function dueLines(
     header: typeof schema.schedulerHeader.$inferSelect,
     day: string,
@@ -1731,7 +1793,28 @@ async function simulate(
           );
           continue;
         }
-        const body = valueFor(line, head, key, stage);
+        // A cohort's weighing follows its growth through the stage (from the day it entered it), not the stage's
+        // single target, so the 70-day weight and the feed conversion read off real gain.
+        const curve =
+          line.kpi_metric === 'BODY_WEIGHT'
+            ? LAYOUT.growthCurve?.[stage]
+            : undefined;
+        const grown = curve
+          ? curve.fromKg +
+            ((curve.toKg - curve.fromKg) *
+              Math.min(
+                curve.days,
+                Math.max(0, daysBetween(iso(header.effective_from), day)),
+              )) /
+              curve.days
+          : null;
+        const body =
+          grown != null
+            ? {
+                entered_value:
+                  Math.round(grown * (0.97 + draw(key) * 0.06) * 100) / 100,
+              }
+            : valueFor(line, head, key, stage);
         if (body)
           await enter(
             b,
