@@ -46,6 +46,8 @@ import {
   HV_STAGE4_DAY,
   HV_FORECAST_FARMS,
   HV_HEAD_OF_FARM_GRANTS,
+  HV_OVERHEADS,
+  HV_REGISTRATION_NO,
 } from './lib/highveld-seed-data';
 import { buildKillSheet, HV_ABATTOIR } from './lib/highveld-kill-sheets';
 
@@ -730,6 +732,10 @@ async function ensureHerd(company: string): Promise<void> {
     intake = await batchByRemarks(HV_INTAKE.key);
     const a = await call('POST', `/batch/${intake.batch_id}/activate`, {});
     if (!ok(a)) throw new Error(`Intake activate: ${why(a)}`);
+    // Who was where on a day is read from the movement log in the order the rows were written, to the second. The
+    // arrival and the move out of quarantine share a date, so the move is written in a later second than the arrival:
+    // in the same second, data entry may place an animal in quarantine still and refuse her stage's entries.
+    await new Promise((done) => setTimeout(done, 1100));
   }
 
   // 3. Each group out of quarantine into its stage batch: a draft at the stage, the animals transferred in, then opened.
@@ -1209,11 +1215,152 @@ async function ensureKillSheets(): Promise<void> {
   );
 }
 
+/** The company's registration number (HV_REGISTRATION_NO), set through the company edit a user makes. */
+async function ensureRegistrationNo(company: string): Promise<void> {
+  const [c] = await rows(
+    'SELECT registration_no FROM company_master WHERE company_id = ?',
+    [company],
+  );
+  if (c?.registration_no === HV_REGISTRATION_NO) {
+    console.log(`  registration number: already ${HV_REGISTRATION_NO}`);
+    return;
+  }
+  const r = await call('PUT', `/company/${company}`, {
+    registration_no: HV_REGISTRATION_NO,
+  });
+  if (!ok(r)) throw new Error(`Company registration number: ${why(r)}`);
+  console.log(`  registration number: set to ${HV_REGISTRATION_NO}`);
+}
+
+/** One FARM cost centre per farm, coded CC-<farm code>, which the GM dashboard reads overheads by. */
+async function ensureFarmCostCentres(
+  company: string,
+): Promise<Map<string, string>> {
+  const farms = await rows(
+    `SELECT location_code, location_name FROM location_master WHERE location_type = 'FARM' AND deleted_at IS NULL ORDER BY location_code`,
+  );
+  const have = new Map<string, string>(
+    (
+      await rows(
+        'SELECT cost_center_id, cost_center_code FROM cost_center_master WHERE company_id = ? AND deleted_at IS NULL',
+        [company],
+      )
+    ).map((c) => [c.cost_center_code, c.cost_center_id]),
+  );
+  let created = 0;
+  for (const f of farms) {
+    const code = `CC-${f.location_code}`;
+    if (have.has(code)) continue;
+    const r = await call('POST', '/cost-center', {
+      company_id: company,
+      cost_center_code: code,
+      cost_center_name: f.location_name,
+      cost_center_type: 'FARM',
+    });
+    if (!ok(r)) throw new Error(`Cost centre ${code}: ${why(r)}`);
+    have.set(code, payload(r).cost_center_id);
+    created += 1;
+  }
+  console.log(`  farm cost centres: ${created} created, ${farms.length} farms`);
+  return have;
+}
+
+/**
+ * Staff and other overheads for each farm and closed reporting period (HV_OVERHEADS), entered as a journal and posted.
+ * A period whose journal for the farm already exists is skipped; one left as a draft is posted.
+ */
+async function ensureOverheads(company: string): Promise<void> {
+  const centres = await ensureFarmCostCentres(company);
+  const { staffAccount, otherAccount, bankAccount } = HV_OVERHEADS;
+  const accounts = new Map<string, string>(
+    (
+      await rows(
+        'SELECT gl_account_id, account_code FROM gl_account_master WHERE company_id = ? AND account_code IN (?, ?, ?)',
+        [company, staffAccount, otherAccount, bankAccount],
+      )
+    ).map((a) => [a.account_code, a.gl_account_id]),
+  );
+  for (const code of [staffAccount, otherAccount, bankAccount])
+    if (!accounts.has(code))
+      throw new Error(`No GL account ${code} for the company.`);
+  const periods = await rows(
+    `SELECT period_code, DATE_FORMAT(end_date, '%Y-%m-%d') e, DATEDIFF(end_date, start_date) + 1 days
+       FROM reporting_period
+      WHERE deleted_at IS NULL AND period_code >= ? AND end_date < ? ORDER BY start_date`,
+    [HV_OVERHEADS.firstPeriod, HV_STAGE4_DAY],
+  );
+  const existing = new Map<string, { journal_id: string; status: string }>(
+    (
+      await rows(
+        `SELECT journal_id, description, status FROM journal_header WHERE company_id = ? AND description LIKE 'Overheads %'`,
+        [company],
+      )
+    ).map((j) => [j.description, j]),
+  );
+  const money = (n: number) => Math.round(n * 100) / 100;
+  let created = 0;
+  let posted = 0;
+  let total = 0;
+  for (const p of periods)
+    for (const [farm, o] of Object.entries(HV_BUDGET.overheadsPer4Weeks)) {
+      const description = `Overheads ${farm} ${p.period_code}`;
+      let j = existing.get(description);
+      if (!j) {
+        const cc = centres.get(`CC-${farm}`);
+        if (!cc) throw new Error(`No cost centre CC-${farm}.`);
+        const scale = Number(p.days) / 28;
+        const staff = money(o.staff * scale);
+        const other = money(o.other * scale);
+        const r = await call('POST', '/journal', {
+          company_id: company,
+          posting_date: p.e,
+          description,
+          lines: [
+            {
+              gl_account_id: accounts.get(staffAccount),
+              cost_center_id: cc,
+              debit_amount: staff,
+              credit_amount: 0,
+              description: `Staff overheads ${p.period_code}`,
+            },
+            {
+              gl_account_id: accounts.get(otherAccount),
+              cost_center_id: cc,
+              debit_amount: other,
+              credit_amount: 0,
+              description: `Other overheads ${p.period_code}`,
+            },
+            {
+              gl_account_id: accounts.get(bankAccount),
+              debit_amount: 0,
+              credit_amount: money(staff + other),
+              description: `Overheads paid ${p.period_code}`,
+            },
+          ],
+        });
+        if (!ok(r)) throw new Error(`${description}: ${why(r)}`);
+        j = { journal_id: payload(r).journal_id, status: 'DRAFT' };
+        created += 1;
+        total += staff + other;
+      }
+      if (j.status !== 'POSTED') {
+        const r = await call('POST', `/journal/${j.journal_id}/post`, {});
+        if (!ok(r)) throw new Error(`Post ${description}: ${why(r)}`);
+        posted += 1;
+      }
+    }
+  console.log(
+    `  overheads: ${created} journals created (${money(total)}), ${posted} posted, over ${periods.length} periods`,
+  );
+}
+
 async function stage4(): Promise<void> {
   console.log(`Highveld stage 4 on tenant ${TENANT_CODE}, against ${API}`);
   await login();
   const company = await companyId();
   await ensureAccountingMonths(company);
+  await ensureRegistrationNo(company);
+  await ensureOverheads(company);
   await ensureStage4Masters();
   await ensureBudget();
   await ensureTreatments();
@@ -1249,6 +1396,10 @@ async function stage4(): Promise<void> {
       'SELECT COUNT(*) n FROM gm_budget WHERE is_active = 1 AND deleted_at IS NULL',
     ],
     ['treatments', 'SELECT COUNT(*) n FROM animal_medication_log'],
+    [
+      'posted overhead journals',
+      "SELECT COUNT(*) n FROM journal_header WHERE description LIKE 'Overheads %' AND status = 'POSTED'",
+    ],
     [
       'forecast runs',
       'SELECT COUNT(*) n FROM feed_forecast_run WHERE archived_at IS NULL',
