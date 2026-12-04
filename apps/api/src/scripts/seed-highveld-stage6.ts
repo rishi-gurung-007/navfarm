@@ -230,6 +230,149 @@ async function apply() {
     return `${made} created from ${best.size} stages`;
   });
 
+  // Riverside's two silos: feed reaches a silo only through a Transfer Order receipt, so a bought-in delivery is
+  // received into the farm store and transferred on. One feed item per silo.
+  const SILOS = [
+    {
+      silo: 'RS-SILO-GRW',
+      item: 'HV-FEED-GRW-BULK',
+      kg: 6000,
+      rate: 0.39,
+      counted: 5880,
+    },
+    {
+      silo: 'RS-SILO-FIN',
+      item: 'HV-FEED-FIN-BULK',
+      kg: 9000,
+      rate: 0.37,
+      counted: 8920,
+    },
+  ];
+  const riverside = (
+    await one(
+      "SELECT location_id FROM location_master WHERE location_code = 'LOC-003' AND deleted_at IS NULL",
+    )
+  ).location_id;
+  const today = new Date().toISOString().slice(0, 10);
+
+  await step('silo stock', async () => {
+    const store = (
+      await one(
+        "SELECT location_id FROM location_master WHERE location_code = 'LOC-003/STORE-001' AND deleted_at IS NULL",
+      )
+    ).location_id;
+    let made = 0;
+    for (const x of SILOS) {
+      const silo = (
+        await one(
+          'SELECT location_id FROM location_master WHERE location_code = ? AND deleted_at IS NULL',
+          [x.silo],
+        )
+      ).location_id;
+      if (
+        await one(
+          'SELECT 1 x FROM inventory_ledger WHERE warehouse_id = ? LIMIT 1',
+          [silo],
+        )
+      )
+        continue;
+      const item = (
+        await one(
+          'SELECT item_id FROM item_master WHERE item_code = ? AND company_id IS NOT NULL AND deleted_at IS NULL',
+          [x.item],
+        )
+      ).item_id;
+      const grn = await must('POST', '/goods-receipt', {
+        company_id: company,
+        warehouse_id: store,
+        posting_date: today,
+        external_reference_no: 'Bought-in feed delivery (DEMO)',
+        lines: [{ item_id: item, quantity: x.kg, uom: 'KG', rate: x.rate }],
+      });
+      await must('POST', `/goods-receipt/${grn.receipt_id}/post`, {});
+      const to = await must('POST', '/stock-transfer', {
+        company_id: company,
+        from_warehouse_id: store,
+        to_warehouse_id: silo,
+        posting_date: today,
+        remarks: 'Store to silo (DEMO)',
+        lines: [{ item_id: item, quantity: x.kg, uom: 'KG' }],
+      });
+      await must('POST', `/stock-transfer/${to.transfer_id}/ship`, {});
+      await must('POST', `/stock-transfer/${to.transfer_id}/receive`, {});
+      made += 1;
+    }
+    return `${made} silos filled`;
+  });
+
+  await step('silo stock count', async () => {
+    if (
+      await one('SELECT 1 x FROM feed_stock_count WHERE farm_id = ? LIMIT 1', [
+        riverside,
+      ])
+    )
+      return 'already there';
+    const reason = (
+      await one(
+        "SELECT reason_id FROM reason_master WHERE reason_code = 'ADJ-002' AND company_id IS NOT NULL AND deleted_at IS NULL",
+      )
+    ).reason_id;
+    const ev = await must(
+      'GET',
+      `/feed-stock-count/evidence?companyId=${company}&farmId=${riverside}`,
+    );
+    if (!ev.pairs.length) throw new Error('no silo stock to count');
+    const counted = new Map(SILOS.map((x) => [x.item, x.counted]));
+    const count = await must('POST', '/feed-stock-count', {
+      companyId: company,
+      farmId: riverside,
+      countedAt: ev.countedAt,
+      scheduleSource: 'ON_DEMAND',
+      countType: 'WEEKLY',
+      lines: ev.pairs.map((p: any) => ({
+        siloId: p.siloId,
+        itemId: p.itemId,
+        countedQtyKg: counted.get(p.itemCode),
+        reasonId: reason,
+      })),
+    });
+    await must('POST', `/feed-stock-count/${count.count_id}/submit`, {});
+    // Left waiting for approval on purpose: approving and posting it is a step in the demo.
+    return 'created and submitted (waiting for approval)';
+  });
+
+  await step('notification settings', async () => {
+    let made = 0;
+    for (const n of [
+      {
+        channel: 'EMAIL',
+        smtp_host: 'smtp.example.com',
+        smtp_port: 587,
+        from_email: 'alerts@example.com',
+        from_name: 'NAVFarm Highveld (DEMO)',
+      },
+      {
+        channel: 'WEBHOOK',
+        webhook_url: 'https://example.com/navfarm-webhook',
+      },
+    ]) {
+      if (
+        await one('SELECT 1 x FROM notification_config WHERE channel = ?', [
+          n.channel,
+        ])
+      )
+        continue;
+      // Switched off: these are placeholders, so nothing is ever sent to an outside server.
+      await must('POST', '/notification', {
+        company_id: company,
+        is_enabled: false,
+        ...n,
+      });
+      made += 1;
+    }
+    return `${made} created (switched off)`;
+  });
+
   await db.end();
   if (failures.length) {
     console.log(`\n${failures.length} step(s) failed: ${failures.join(', ')}`);
